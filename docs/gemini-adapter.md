@@ -6,32 +6,51 @@ changes.
 
 ## DOM selectors
 
-| Purpose           | Selector / rule                                                                                                      |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Visible root      | the page itself; the adapter scopes history to `bard-sidenav`                                                        |
-| Conversation ID   | pathname `/app/<id>`; `/app` and `/app/` are new chats; `/app/<id>/extra` is ignored                                 |
-| Composer          | `rich-textarea .ql-editor[contenteditable="true"][role="textbox"]`                                                   |
-| Send / stop       | `button[aria-label="Send message"]`, `button[aria-label="Stop response"]`                                            |
-| Message nodes     | `<user-query>` and `<model-response>`                                                                                |
-| Turn container    | `.conversation-container[id]`; the user query and model response share one container                                 |
-| User text         | `.query-text-line` paragraphs; the `.screen-reader-user-query-label` ("You said …") is always stripped               |
-| Assistant content | `message-content .markdown`; the content id is `message-content-id-r_<containerId>`                                  |
-| Message ID        | `<containerId>:user` / `<containerId>:assistant`; an orphan assistant falls back to its `message-content` element id |
-| History list      | unique `a[href^="/app/"]` anchors inside `bard-sidenav`                                                              |
-| Native actions    | none exposed by this adapter                                                                                         |
+| Purpose           | Selector / rule                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Visible root      | the page itself; the adapter scopes history to `bard-sidenav`                                                                                                             |
+| Conversation ID   | pathname `/app/<id>`, `/u/<n>/app/<id>`, `/b/<n>/app/<id>`, `/gem/<gemId>/<id>`, or `/share/<id>`; `/app` and `/app/` are new chats                                       |
+| Composer          | `rich-textarea .ql-editor[contenteditable="true"][role="textbox"]`                                                                                                        |
+| Send / stop       | `button[aria-label="Send message"]`, `button[aria-label="Stop response"]`                                                                                                 |
+| Message nodes     | classic `<user-query>` / `<model-response>` and Island UI `[data-test-id="user-query"]` / `[data-test-id="model-response"]` (plus `data-testid` variants)                 |
+| Turn container    | `.conversation-container[id]` (classic) or individual `<section>` turn nodes inside `<declared-route-island-page>` (Island UI)                                            |
+| User text         | `.query-text-line` (classic) or `[data-testid="user-prompt-content"]` (Island UI); `.screen-reader-user-query-label` ("You said …") is always stripped                    |
+| Assistant content | `message-content .markdown` (classic) or Island `model-response` with `[data-testid="spark-thinking-steps"]`, `[data-testid="chat-response-action-bar"]`, and chrome stripped |
+| Message ID        | `<containerId>:user` / `<containerId>:assistant`, `data-message-id` / `data-turn-id` / `data-ve-uid`, or deterministic positional `turn-<index>:user|assistant` fallback |
+| Code turns        | structural `hasCode` check (`pre, code, code-block`) on each message node so minimap code filtering works on rendered DOM text                                            |
+| History list      | `.conversation` or `[data-test-id="conversation"]` rows inside `bard-sidenav`; id from `jslog` (`c_<id>`) or `data-conversation-id`, anchors as fallback                  |
+| Native actions    | none exposed by this adapter                                                                                                                                              |
 
 `probeCapabilities()` reports `sidebar`, `composer`, `messageIds`, `streaming`, and
-`assistantContent`. It always reports `timestamps: false`, `toolbar: false`, `historyApi: false`,
+`assistantContent`, plus diagnostic counters `historyRows`, `historyItems`, `messageNodes`, and
+`sidebarState`. It always reports `timestamps: false`, `toolbar: false`, `historyApi: false`,
 and `nativeMutations: false`. `hasNativeConversationActions()` returns `false`; the UI must not
 render star, rename, archive, or delete controls.
 
 ## History and detail
 
-- `listConversationPage` scrapes the unique conversation anchors Gemini has rendered in its
-  sidebar, in DOM order, and prepends the open conversation when it is not listed. The title comes
-  from the sidebar, then the first user query, then `document.title`.
-- `searchConversationPage` filters those scraped titles; it cannot search message content or
-  off-screen chats. Search copy says "loaded".
+- `listConversationPage` reads the unique conversation rows Gemini has rendered in its sidebar, in
+  DOM order, and prepends the open conversation when it is not listed. Current rows are
+  `div.conversation` buttons or `gem-nav-list-item[data-test-id="conversation"]` with the id in
+  `jslog` or `data-conversation-id`; older builds and Gem conversations still expose an
+  `a[href*="/app/"]` or `a[href*="/gem/"]` link, which the adapter also accepts. The title comes
+  from `.conversation-title`, `.title-text`, or the row's `aria-label`, then the first user query,
+  then `document.title`.
+- Gemini sometimes loads with its sidebar collapsed to a 52px rail, which removes every history row
+  from the DOM. When no rows are readable, the adapter clicks the rail's `aria-expanded="false"`
+  header toggle, waits up to five seconds for the rows, reads them, and clicks the close control so
+  the user's collapsed state is restored. Rows stay mounted after the collapse.
+- Titles the adapter has seen are kept in `browser.storage.local` under
+  `anexo:gemini-conversation-cache` (500 entries, titles only, debounced writes). The organizer
+  merges live rows with that cache, so known history survives reloads and browser restarts even
+  while the rail is collapsed. Blank titles from a collapsed re-render never replace cached titles.
+- Gemini renders roughly twenty older conversations each time its native history list reaches the
+  bottom. When the organizer requests a page past the current snapshot, the adapter scrolls that
+  list, waits for the batch, and restores the collapsed rail after a quiet moment. Pages continue
+  until Gemini has no more rows; the cache makes the full list instant on later visits. Index
+  invalidations are suppressed while an index surface is open so paging is not reset.
+- `searchConversationPage` filters those scraped and cached titles; it cannot search message
+  content or chats never rendered while Anexo was loaded. Search copy says "loaded".
 - `getConversation` returns a detail only when the requested id is the conversation currently in
   the URL. It reads every rendered `user-query` and `model-response`; off-screen ids return `null`.
 - `patchConversation` and `deleteConversation` are no-ops. Gemini exposes no supported mutation
@@ -53,21 +72,23 @@ selected chat.
   `execCommand('insertText')` with a textContent fallback and dispatches `input`.
 - `getConversationContext` reads the rendered turns for Side Chat, follow-ups, and the optimizer.
   User text never includes the screen-reader label.
-- Selection actions resolve the host with `closest('user-query, model-response')` and the message id
-  helpers above.
+- Selection actions resolve the host with `closest(MESSAGE_SELECTOR)` (covering both classic and
+  Island UI turn nodes) and the message id helpers above.
 
 ## Navigation and theme
 
-- The page is an Angular SPA. `popstate` plus a bounded URL poll cover navigation.
+- The page is an Angular SPA (with Island UI routes mounted under `<declared-route-island-page>`).
+  `popstate` plus a bounded URL poll cover navigation.
 - Gemini toggles `dark-theme` on `<body>`, not `<html>`. The theme resolver checks both and observes
   body class changes.
 
 ## Jump
 
-`src/app/rail/jump.ts` matches `<containerId>:user|assistant` back to the message element, scrolls
-the `infinite-scroller.chat-history` (scoped to the chat window), and flashes the target with
-Google blue `#0b57d0`. Text matching remains as a fallback when Gemini re-renders a turn without its
-container id.
+`src/app/rail/jump.ts` matches message ids (including positional `turn-<index>:user|assistant` ids
+on Island UI) back to the message element, scrolls `infinite-scroller.chat-history` (classic) or
+walks ancestors from rendered message nodes to the nearest vertically scrollable container (Island
+UI), and flashes the target with Google blue (`#0b57d0` in light, `#a8c7fa` in dark). Text matching
+remains as a fallback when Gemini re-renders a turn without its container id.
 
 ## Known limits
 

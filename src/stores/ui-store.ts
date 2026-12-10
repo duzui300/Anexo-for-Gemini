@@ -21,6 +21,7 @@ interface UiState {
   commandCenterOpen: boolean;
   commandCenterSection: CommandCenterSection;
   boardOpen: boolean;
+  organizerOpen: boolean;
   optimizerOpen: boolean;
   optimizerInput: string;
   promptPaletteOpen: boolean;
@@ -28,6 +29,7 @@ interface UiState {
   organizerRequest: { folderId: string; nonce: number } | null;
   noteTarget: NoteTarget | null;
   promptDraft: PromptDraft | null;
+  setOrganizerOpen: (open: boolean) => void;
   openCommandCenter: (section?: CommandCenterSection) => void;
   closeCommandCenter: () => void;
   openBoard: () => void;
@@ -51,6 +53,7 @@ export const useUiStore = create<UiState>((set) => ({
   commandCenterOpen: false,
   commandCenterSection: 'general',
   boardOpen: false,
+  organizerOpen: false,
   optimizerOpen: false,
   optimizerInput: '',
   promptPaletteOpen: false,
@@ -69,6 +72,7 @@ export const useUiStore = create<UiState>((set) => ({
   closePromptPalette: () => set({ promptPaletteOpen: false }),
   openPalette: () => set({ paletteOpen: true }),
   closePalette: () => set({ paletteOpen: false }),
+  setOrganizerOpen: (open) => set({ organizerOpen: open }),
   requestOrganizer: (folderId = 'all') =>
     set({ organizerRequest: { folderId, nonce: (organizerRequestNonce += 1) } }),
   openNoteTarget: (target) => set({ noteTarget: target }),

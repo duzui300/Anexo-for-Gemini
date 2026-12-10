@@ -3,6 +3,7 @@ import {
   checkBackend,
   deleteConversation,
   getConversation,
+  getSidebarConversationSignature,
   listConversationPage,
   listConversations,
   patchConversation,
@@ -25,6 +26,26 @@ function renderSidebar(): void {
         <a href="/app/">New chat slash</a>
         <a href="/app/aaaaaaaaaaaaaaaa">First chat duplicate</a>
         <a href="/app/bbbbbbbbbbbbbbbb">Second chat</a>
+      </div>
+    </bard-sidenav>
+  `,
+  );
+}
+
+function renderCurrentSidebar(): void {
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    `
+    <bard-sidenav>
+      <div class="overflow-container">
+        <div class="conversation" jslog='["c_aaaaaaaaaaaaaaaa"]'>
+          <span class="conversation-title">First chat</span>
+          <button aria-label="More options for First chat"></button>
+        </div>
+        <div class="conversation" jslog='["c_bbbbbbbbbbbbbbbb",null]'>
+          <span class="title-text">Second chat</span>
+        </div>
+        <div class="conversation"><a href="/app/cccccccccccccccc">Third chat</a></div>
       </div>
     </bard-sidenav>
   `,
@@ -78,7 +99,8 @@ describe('listConversationPage', () => {
     expect(page.total).toBe(2);
     expect(page.offset).toBe(0);
     expect(page.limit).toBe(20);
-    expect(page.cursor).toBeNull();
+    // A rendered sidebar may hold older rows that scroll in later.
+    expect(page.cursor).toBe('bbbbbbbbbbbbbbbb');
     expect(page.items[0]).toMatchObject({
       createTime: null,
       updateTime: null,
@@ -86,6 +108,152 @@ describe('listConversationPage', () => {
       isStarred: false,
       gizmoId: null,
     });
+  });
+
+  it('reads current Gemini rows from jslog when they are not anchors', async () => {
+    setPath('/app/dddddddddddddddd');
+    renderCurrentSidebar();
+
+    const page = await listConversationPage();
+    expect(page.items.map((item) => item.id)).toEqual([
+      'aaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbb',
+      'cccccccccccccccc',
+    ]);
+    expect(page.items.map((item) => item.title)).toEqual([
+      'First chat',
+      'Second chat',
+      'Third chat',
+    ]);
+  });
+
+  it('finds a conversation by its jslog when the row wrapper is unknown', async () => {
+    setPath('/app/0000000000000000');
+    document.body.innerHTML = `
+      <bard-sidenav>
+        <div data-testid="history-item">
+          <div jslog='["c_ffffffffffffffff"]'>
+            <span data-testid="conversation-title">React row</span>
+          </div>
+        </div>
+      </bard-sidenav>
+    `;
+
+    const items = await listConversations();
+    expect(items.map((item) => ({ id: item.id, title: item.title }))).toEqual([
+      { id: 'ffffffffffffffff', title: 'React row' },
+    ]);
+  });
+
+  it('reads the id from data-conversation-id when jslog is empty', async () => {
+    setPath('/app/dddddddddddddddd');
+    document.body.innerHTML = `
+      <bard-sidenav>
+        <gem-nav-list-item data-test-id="conversation" data-conversation-id="c_9999999999999999">
+          <span class="conversation-title">Collapsed row chat</span>
+        </gem-nav-list-item>
+      </bard-sidenav>
+    `;
+
+    const items = await listConversations();
+    expect(items.map((item) => ({ id: item.id, title: item.title }))).toEqual([
+      { id: '9999999999999999', title: 'Collapsed row chat' },
+    ]);
+  });
+
+  it('finds the id on a nested element inside a row', async () => {
+    setPath('/app/dddddddddddddddd');
+    document.body.innerHTML = `
+      <bard-sidenav>
+        <div data-test-id="conversation">
+          <span jslog='["c_7777777777777777"]'></span>
+          <span class="conversation-title">Nested id chat</span>
+        </div>
+      </bard-sidenav>
+    `;
+
+    const items = await listConversations();
+    expect(items.map((item) => ({ id: item.id, title: item.title }))).toEqual([
+      { id: '7777777777777777', title: 'Nested id chat' },
+    ]);
+  });
+
+  it('skips rows without an id and dedupes rows that share one', async () => {
+    setPath('/app/dddddddddddddddd');
+    renderCurrentSidebar();
+    document.querySelector('bard-sidenav')!.insertAdjacentHTML(
+      'beforeend',
+      `
+      <div class="conversation"><span class="conversation-title">No id</span></div>
+      <div class="conversation" jslog='["c_aaaaaaaaaaaaaaaa"]'>
+        <span class="conversation-title">First chat repeated</span>
+      </div>
+    `,
+    );
+
+    const page = await listConversationPage();
+    expect(page.items.map((item) => item.title)).toEqual([
+      'First chat',
+      'Second chat',
+      'Third chat',
+    ]);
+  });
+
+  it('invalidates when a rendered row is added or renamed', () => {
+    setPath('/app/dddddddddddddddd');
+    renderCurrentSidebar();
+    const before = getSidebarConversationSignature();
+    expect(before).toContain('aaaaaaaaaaaaaaaa:First chat');
+
+    document.querySelector('.conversation-title')!.textContent = 'Renamed chat';
+    expect(getSidebarConversationSignature()).not.toBe(before);
+
+    document.querySelector('bard-sidenav')!.insertAdjacentHTML(
+      'beforeend',
+      `<div class="conversation" jslog='["c_eeeeeeeeeeeeeeee"]'>
+        <span class="conversation-title">New chat</span>
+      </div>`,
+    );
+    expect(getSidebarConversationSignature()).toContain('eeeeeeeeeeeeeeee:New chat');
+  });
+
+  it('advertises more pages while a native sidebar can scroll', async () => {
+    setPath('/app/cccccccccccccccc');
+    renderSidebar();
+
+    const page = await listConversationPage();
+    // The cursor is the id of the last item handed out.
+    expect(page.cursor).toBe('bbbbbbbbbbbbbbbb');
+  });
+
+  it('continues after the cursor id', async () => {
+    setPath('/app/cccccccccccccccc');
+    renderSidebar();
+
+    const first = await listConversationPage({ limit: 1 });
+    expect(first.items.map((item) => item.id)).toEqual(['aaaaaaaaaaaaaaaa']);
+    expect(first.cursor).toBe('aaaaaaaaaaaaaaaa');
+
+    const second = await listConversationPage({ cursor: first.cursor, limit: 1 });
+    expect(second.items.map((item) => item.id)).toEqual(['bbbbbbbbbbbbbbbb']);
+    expect(second.cursor).toBeNull();
+  });
+
+  it('stops paging when there is no native sidebar', async () => {
+    setPath('/app/cccccccccccccccc');
+
+    const page = await listConversationPage();
+    expect(page.items).toEqual([]);
+    expect(page.cursor).toBeNull();
+  });
+
+  it('returns no cursor past the end of the known list', async () => {
+    setPath('/app/cccccccccccccccc');
+    renderSidebar();
+
+    const page = await listConversationPage({ offset: 5 });
+    expect(page.items).toEqual([]);
+    expect(page.cursor).toBeNull();
   });
 
   it('applies offset and limit after computing the total', async () => {
@@ -193,16 +361,33 @@ describe('getConversation', () => {
         id: 'aaaaaaaaaaaaaaaa:user',
         role: 'user',
         text: 'Reply with exactly the word: hello',
+        hasCode: false,
         createTime: null,
       },
       {
         id: 'aaaaaaaaaaaaaaaa:assistant',
         role: 'assistant',
         text: 'hello',
+        hasCode: false,
         createTime: null,
       },
     ]);
     expect(detail?.messages[0]?.text).not.toContain('You said');
+  });
+
+  it('marks messages containing rendered code blocks with hasCode: true', async () => {
+    setPath('/app/dddddddddddddddd');
+    document.body.innerHTML = `
+      <div class="conversation-container" id="turn-code">
+        <user-query><div class="query-text"><p class="query-text-line">寫個範例</p></div></user-query>
+        <model-response>
+          <message-content><div class="markdown"><pre><code>const x = 1;</code></pre></div></message-content>
+        </model-response>
+      </div>
+    `;
+    const detail = await getConversation('dddddddddddddddd');
+    expect(detail?.messages[0]?.hasCode).toBe(false);
+    expect(detail?.messages[1]?.hasCode).toBe(true);
   });
 
   it('returns null for an off-screen conversation', async () => {

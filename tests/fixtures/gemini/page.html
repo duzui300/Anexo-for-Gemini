@@ -40,6 +40,7 @@
         color: var(--m-text);
       }
       bard-sidenav {
+        position: relative;
         display: flex;
         width: 288px;
         flex: 0 0 288px;
@@ -48,10 +49,50 @@
         background: var(--m-surface);
         border-right: 1px solid var(--m-border);
       }
+      bard-sidenav.collapsed {
+        width: 52px;
+        flex-basis: 52px;
+      }
+      bard-sidenav.collapsed .side-brand,
+      bard-sidenav.collapsed .side-nav {
+        display: none;
+      }
+      .side-toggle {
+        position: absolute;
+        top: 8px;
+        display: flex;
+        width: 36px;
+        height: 36px;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        border-radius: 50%;
+        background: var(--m-sunken);
+        color: var(--m-text);
+        cursor: pointer;
+        font-size: 16px;
+        z-index: 2;
+      }
+      .side-toggle-expand {
+        left: 8px;
+      }
+      .side-toggle-close {
+        right: 8px;
+      }
+      .side-toggle[hidden] {
+        display: none;
+      }
       .side-brand {
         padding: 16px 16px 8px;
         font-size: 18px;
         font-weight: 600;
+      }
+      .side-scroll {
+        display: flex;
+        min-height: 0;
+        flex: 1;
+        flex-direction: column;
+        overflow-y: auto;
       }
       .side-nav {
         display: flex;
@@ -59,7 +100,8 @@
         gap: 2px;
         padding: 8px;
       }
-      .side-nav a {
+      .side-nav a,
+      .side-nav .conversation {
         border-radius: 999px;
         padding: 8px 12px;
         color: var(--m-text);
@@ -69,14 +111,18 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .side-nav a:hover {
+      .side-nav a:hover,
+      .side-nav .conversation:hover {
         background: var(--m-sunken);
+        cursor: pointer;
       }
-      .side-nav a[aria-current='page'] {
+      .side-nav a[aria-current='page'],
+      .side-nav .conversation[aria-current='page'] {
         background: #d3e3fd;
         color: #0842a0;
       }
-      body.dark-theme .side-nav a[aria-current='page'] {
+      body.dark-theme .side-nav a[aria-current='page'],
+      body.dark-theme .side-nav .conversation[aria-current='page'] {
         background: #0842a0;
         color: #d3e3fd;
       }
@@ -233,13 +279,22 @@
             },
           ],
         },
+        'conv-assistant-only': {
+          title: 'Deep Research report',
+          turns: [
+            { id: 'turn-4', user: null, assistant: 'Research step one.' },
+            { id: 'turn-5', user: null, assistant: 'Research step two.' },
+          ],
+        },
       };
     </script>
   </head>
   <body>
     <bard-sidenav aria-label="Side Navigation">
       <div class="side-brand">Gemini</div>
-      <nav class="side-nav" aria-label="Chat history"></nav>
+      <infinite-scroller class="side-scroll">
+        <nav class="side-nav" aria-label="Chat history"></nav>
+      </infinite-scroller>
     </bard-sidenav>
     <main>
       <header class="top-bar">
@@ -250,20 +305,111 @@
     <script>
       const params = new URLSearchParams(location.search);
       if (params.get('theme') === 'dark') document.body.classList.add('dark-theme');
+      const collapsed = params.get('collapsed') === '1';
+      const toggleable = params.get('toggle') === '1';
+      const lazy = params.get('lazy') === '1';
 
       const match = location.pathname.match(/^\/app\/([^/]+)$/);
       const currentId = match ? decodeURIComponent(match[1]) : null;
       const current = currentId ? CHATS[currentId] : null;
       if (current) document.title = current.title;
 
+      const sidenav = document.querySelector('bard-sidenav');
       const nav = document.querySelector('.side-nav');
-      for (const [id, chat] of Object.entries(CHATS)) {
-        if (id === 'conv-search-only' && !currentId) continue;
-        const link = document.createElement('a');
-        link.href = `/app/${id}`;
-        link.textContent = chat.title;
-        if (id === currentId) link.setAttribute('aria-current', 'page');
-        nav.append(link);
+
+      function appendRow(id, chatTitle) {
+        const row = document.createElement('div');
+        row.className = 'conversation';
+        row.setAttribute('jslog', JSON.stringify([`c_${id}`]));
+        if (id === currentId) row.setAttribute('aria-current', 'page');
+        const title = document.createElement('span');
+        title.className = 'conversation-title';
+        title.textContent = chatTitle;
+        row.append(title);
+        nav.append(row);
+      }
+
+      // Lazy history mirrors Gemini: a long list that appends a batch when its
+      // own scroller reaches the bottom.
+      let lazyIndex = 0;
+      const LAZY_TOTAL = 120;
+      function appendOlderRows(count) {
+        for (let i = 0; i < count && lazyIndex < LAZY_TOTAL; i += 1) {
+          const index = lazyIndex;
+          lazyIndex += 1;
+          appendRow(
+            `c0ffee00${String(index).padStart(8, '0')}`,
+            `Older conversation ${String(index + 1).padStart(3, '0')}`,
+          );
+        }
+      }
+
+      function renderRows() {
+        if (nav.childElementCount > 0) return;
+        if (lazy) {
+          appendOlderRows(30);
+          return;
+        }
+        for (const [id, chat] of Object.entries(CHATS)) {
+          if (id === 'conv-search-only' && !currentId) continue;
+          if (id === 'conv-assistant-only' && id !== currentId) continue;
+          if (id === 'conv-search-only') {
+            // Keep one anchor-shaped row to cover Gemini builds that still link.
+            const link = document.createElement('a');
+            link.href = `/app/${id}`;
+            link.textContent = chat.title;
+            if (id === currentId) link.setAttribute('aria-current', 'page');
+            nav.append(link);
+            continue;
+          }
+          // Current Gemini history rows are buttons with the id in jslog, not links.
+          appendRow(id, chat.title);
+        }
+      }
+
+      if (lazy) {
+        document.querySelector('.side-scroll').addEventListener('scroll', (event) => {
+          const scroller = event.currentTarget;
+          if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 40) {
+            appendOlderRows(20);
+          }
+        });
+      }
+
+      if (collapsed) sidenav.classList.add('collapsed');
+      if (!collapsed) renderRows();
+
+      if (toggleable) {
+        const expandButton = document.createElement('button');
+        expandButton.type = 'button';
+        expandButton.className = 'side-toggle side-toggle-expand side-nav-sparkle-button';
+        expandButton.setAttribute('aria-expanded', 'false');
+        expandButton.setAttribute('aria-label', 'Open sidebar');
+        expandButton.setAttribute('jslog', '323334;track:generic_click,impression');
+        expandButton.textContent = '☰';
+
+        const closeButton = document.createElement('button');
+        closeButton.type = 'button';
+        closeButton.className = 'side-toggle side-toggle-close';
+        closeButton.setAttribute('aria-expanded', 'true');
+        closeButton.setAttribute('aria-label', 'Close sidebar');
+        closeButton.setAttribute('jslog', '312264;track:generic_click,impression');
+        closeButton.textContent = '✕';
+
+        const setCollapsed = (next) => {
+          // Gemini keeps rendered rows mounted after the rail collapses.
+          sidenav.classList.toggle('collapsed', next);
+          expandButton.hidden = !next;
+          closeButton.hidden = next;
+        };
+        expandButton.addEventListener('click', () => {
+          setCollapsed(false);
+          renderRows();
+        });
+        closeButton.addEventListener('click', () => setCollapsed(true));
+
+        sidenav.prepend(closeButton, expandButton);
+        setCollapsed(collapsed);
       }
 
       const chatWindow = document.querySelector('chat-window');
@@ -281,19 +427,21 @@
           container.id = turn.id;
 
           const query = document.createElement('user-query');
-          const bubble = document.createElement('span');
-          bubble.className = 'user-query-bubble-with-background';
-          const queryText = document.createElement('div');
-          queryText.className = 'query-text';
-          const hidden = document.createElement('h5');
-          hidden.className = 'cdk-visually-hidden screen-reader-user-query-label';
-          hidden.textContent = `You said ${turn.user}`;
-          const line = document.createElement('p');
-          line.className = 'query-text-line';
-          line.textContent = turn.user;
-          queryText.append(hidden, line);
-          bubble.append(queryText);
-          query.append(bubble);
+          if (turn.user !== null) {
+            const bubble = document.createElement('span');
+            bubble.className = 'user-query-bubble-with-background';
+            const queryText = document.createElement('div');
+            queryText.className = 'query-text';
+            const hidden = document.createElement('h5');
+            hidden.className = 'cdk-visually-hidden screen-reader-user-query-label';
+            hidden.textContent = `You said ${turn.user}`;
+            const line = document.createElement('p');
+            line.className = 'query-text-line';
+            line.textContent = turn.user;
+            queryText.append(hidden, line);
+            bubble.append(queryText);
+            query.append(bubble);
+          }
 
           const response = document.createElement('model-response');
           const responseContainer = document.createElement('response-container');
@@ -310,7 +458,8 @@
           responseContainer.append(content);
           response.append(responseContainer);
 
-          container.append(query, response);
+          if (turn.user !== null) container.append(query);
+          container.append(response);
           scroller.append(container);
         }
         chatWindow.append(scroller);

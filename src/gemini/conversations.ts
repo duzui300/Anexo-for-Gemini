@@ -6,11 +6,19 @@ import type {
   ConversationSummary,
 } from '@/types/conversation';
 import {
+  cachedConversationSummaries,
+  mergeCachedSummaries,
+  rememberConversations,
+} from './conversation-cache';
+import { setParsedHistoryRows } from './history-status';
+import {
   getConversationId,
   getMessageId,
   getMessageNodes,
   getMessageRole,
   getMessageText,
+  MESSAGE_SELECTOR,
+  USER_MESSAGE_SELECTOR,
 } from './selectors';
 
 /**
@@ -38,10 +46,37 @@ export interface ConversationPage {
 export interface ConversationListOptions {
   limit?: number;
   offset?: number;
+  /** Id of the last item already returned; the next page starts after it. */
+  cursor?: string | null;
   archived?: boolean;
 }
 
+/**
+ * Current Gemini renders history rows as `div.conversation` (or the older
+ * `[data-test-id="conversation"]`) with the conversation id in `jslog`; the row
+ * is a button, not a link. Older builds rendered `a[href*="/app/"]` rows, so
+ * anchors remain a fallback for those and for Gem conversations.
+ */
+const HISTORY_ROW_SELECTOR =
+  '.conversation, [data-test-id="conversation"], [data-testid="conversation"]';
 const HISTORY_ANCHOR_SELECTOR = 'a[href*="/app/"], a[href*="/gem/"]';
+const SIDEBAR_EXPAND_SELECTOR = 'button.side-nav-sparkle-button';
+const SIDEBAR_CLOSE_JSLOG = '312264';
+const HISTORY_REVEAL_TIMEOUT_MS = 5_000;
+const HISTORY_REVEAL_POLL_MS = 50;
+const HISTORY_SCROLL_TIMEOUT_MS = 2_500;
+const HISTORY_SCROLL_SETTLE_MS = 2_500;
+const SIDEBAR_EXPANDED_MIN_WIDTH = 100;
+const ROW_TITLE_SELECTORS = [
+  '.conversation-title',
+  '.title-text',
+  '[data-test-id="conversation-title"]',
+  '[data-testid="conversation-title"]',
+  '.conversation-title-text',
+  '.gds-label-l',
+  '[mat-line]',
+  'h3',
+];
 
 function summaryFor(id: string, title: string): ConversationSummary {
   return {
@@ -56,33 +91,342 @@ function summaryFor(id: string, title: string): ConversationSummary {
 }
 
 function titleFromElement(element: Element | null): string {
-  return (element?.textContent ?? '').trim();
+  return (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
-function queryScope(): ParentNode {
-  return document.querySelector<HTMLElement>('bard-sidenav') ?? document;
+/** Every rendered sidebar, or the whole document when the shell is missing. */
+function sidebarScopes(): ParentNode[] {
+  const sidebars = Array.from(document.querySelectorAll<HTMLElement>('bard-sidenav'));
+  return sidebars.length > 0 ? sidebars : [document];
 }
 
-/** Unique `/app/<id>` anchors in DOM order. `/app` and `/app/` are new chats. */
+function conversationIdFromHref(element: Element | null): string | null {
+  const href = element?.getAttribute('href');
+  if (!href) return null;
+  try {
+    return getConversationId(new URL(href, location.href).href);
+  } catch {
+    return null;
+  }
+}
+
+/** `jslog='["c_<id>",...]'` on current rows, with a bare-hex fallback. */
+function conversationIdFromJslog(row: Element): string | null {
+  const jslog = row.getAttribute('jslog');
+  if (!jslog) return null;
+  const prefixed = jslog.match(/(?:^|[^a-z0-9])c_([a-z0-9_-]+)/i);
+  if (prefixed?.[1]) return prefixed[1];
+  const quoted = jslog.match(/"([a-f0-9]{8,})"/i);
+  return quoted?.[1] ?? null;
+}
+
+function rowConversationId(row: Element): string | null {
+  // The id can sit on the row, on a nested wrapper, or in a link. Gemini's
+  // frontends differ, so check the row and its first id-bearing descendant.
+  const sources: Element[] = [row];
+  const nested = row.querySelector(
+    '[data-conversation-id], [jslog*="c_"], a[href*="/app/"], a[href*="/gem/"]',
+  );
+  if (nested) sources.push(nested);
+
+  for (const source of sources) {
+    // Collapsed rows keep the id in data-conversation-id even when jslog is empty.
+    const dataId = source.getAttribute('data-conversation-id')?.replace(/^c_/, '');
+    if (dataId) return dataId;
+    const fromJslog = conversationIdFromJslog(source);
+    if (fromJslog) return fromJslog;
+    const anchor = source.matches('a[href]') ? source : source.querySelector('a[href]');
+    const fromHref = conversationIdFromHref(anchor);
+    if (fromHref) return fromHref;
+  }
+  return null;
+}
+
+function rowTitle(row: Element): string {
+  for (const selector of ROW_TITLE_SELECTORS) {
+    const title = titleFromElement(row.querySelector(selector));
+    if (title) return title;
+  }
+  const ariaLabel = row.getAttribute('aria-label')?.trim();
+  if (ariaLabel) return ariaLabel;
+  return titleFromElement(row);
+}
+
+function addSummary(
+  items: ConversationSummary[],
+  seen: Set<string>,
+  id: string | null,
+  title: string,
+): void {
+  if (!id || seen.has(id)) return;
+  seen.add(id);
+  items.push(summaryFor(id, title));
+}
+
+/** Unique rendered history rows in DOM order. `/app` and `/app/` are new chats. */
 function scrapeSidebarItems(): ConversationSummary[] {
   const items: ConversationSummary[] = [];
   const seen = new Set<string>();
-  for (const anchor of queryScope().querySelectorAll<HTMLAnchorElement>(HISTORY_ANCHOR_SELECTOR)) {
-    let id: string | null;
-    try {
-      id = getConversationId(new URL(anchor.getAttribute('href') ?? '', location.href).href);
-    } catch {
-      id = null;
+
+  for (const scope of sidebarScopes()) {
+    for (const row of scope.querySelectorAll<HTMLElement>(HISTORY_ROW_SELECTOR)) {
+      addSummary(items, seen, rowConversationId(row), rowTitle(row));
     }
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    items.push(summaryFor(id, titleFromElement(anchor)));
+    // Gemini's row wrapper changes between frontends; the id attribute does not.
+    for (const logged of scope.querySelectorAll<HTMLElement>(
+      '[jslog*="c_"], [data-conversation-id]',
+    )) {
+      if (logged.closest(HISTORY_ROW_SELECTOR)) continue;
+      const dataId = logged.getAttribute('data-conversation-id')?.replace(/^c_/, '');
+      addSummary(items, seen, dataId || conversationIdFromJslog(logged), rowTitle(logged));
+    }
+    for (const anchor of scope.querySelectorAll<HTMLAnchorElement>(HISTORY_ANCHOR_SELECTOR)) {
+      // Rows already read above; this covers older UIs without a row wrapper.
+      if (anchor.closest(HISTORY_ROW_SELECTOR)) continue;
+      addSummary(items, seen, conversationIdFromHref(anchor), titleFromElement(anchor));
+    }
   }
+
+  setParsedHistoryRows(items.length);
   return items;
 }
 
+function isVisibleElement(element: Element): boolean {
+  const rect = element.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+/**
+ * Gemini keeps its history rows out of the DOM while the native sidebar loads
+ * collapsed (the 52px rail). The collapse state lives in Gemini's own storage,
+ * so this only reports whether a sidebar is collapsed right now.
+ */
+function collapsedSidebar(): HTMLElement | null {
+  const sidebars = Array.from(document.querySelectorAll<HTMLElement>('bard-sidenav'));
+  return (
+    sidebars.find(
+      (sidebar) =>
+        sidebar.classList.contains('collapsed') ||
+        sidebar.getBoundingClientRect().width < SIDEBAR_EXPANDED_MIN_WIDTH,
+    ) ?? null
+  );
+}
+
+/**
+ * Gemini's header toggle carries `aria-expanded` in every locale we have seen;
+ * the top-left bound keeps menus and other expanders out.
+ */
+function headerToggle(expanded: boolean): HTMLElement | null {
+  const state = String(expanded);
+  const toggles = Array.from(document.querySelectorAll<HTMLElement>('button[aria-expanded]'));
+  for (const toggle of toggles) {
+    if (toggle.getAttribute('aria-expanded') !== state || !isVisibleElement(toggle)) continue;
+    const rect = toggle.getBoundingClientRect();
+    if (rect.x < 320 && rect.y < 80) return toggle;
+  }
+  return null;
+}
+
+function sidebarExpandButton(): HTMLElement | null {
+  return (
+    headerToggle(false) ??
+    Array.from(document.querySelectorAll<HTMLElement>(SIDEBAR_EXPAND_SELECTOR)).find(
+      isVisibleElement,
+    ) ??
+    null
+  );
+}
+
+function sidebarCollapseButton(): HTMLElement | null {
+  return (
+    headerToggle(true) ??
+    Array.from(
+      document.querySelectorAll<HTMLElement>(`button[jslog^="${SIDEBAR_CLOSE_JSLOG}"]`),
+    ).find(isVisibleElement) ??
+    null
+  );
+}
+
+function waitForHistoryRows(): Promise<boolean> {
+  return new Promise((resolve) => {
+    const deadline = Date.now() + HISTORY_REVEAL_TIMEOUT_MS;
+    const check = () => {
+      if (scrapeSidebarItems().length > 0) {
+        resolve(true);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        resolve(false);
+        return;
+      }
+      window.setTimeout(check, HISTORY_REVEAL_POLL_MS);
+    };
+    check();
+  });
+}
+
+let railRestoreTimer: number | null = null;
+let railExpandedByAnexo = false;
+
+function expandRailForHistory(): boolean {
+  if (!collapsedSidebar()) return false;
+  const expand = sidebarExpandButton();
+  if (!expand) return false;
+  if (railRestoreTimer !== null) {
+    window.clearTimeout(railRestoreTimer);
+    railRestoreTimer = null;
+  }
+  expand.click();
+  railExpandedByAnexo = true;
+  return true;
+}
+
+function restoreRailNow(): void {
+  if (railRestoreTimer !== null) {
+    window.clearTimeout(railRestoreTimer);
+    railRestoreTimer = null;
+  }
+  if (!railExpandedByAnexo) return;
+  railExpandedByAnexo = false;
+  sidebarCollapseButton()?.click();
+}
+
+function restoreRailSoon(delayMs: number): void {
+  if (!railExpandedByAnexo) return;
+  if (railRestoreTimer !== null) window.clearTimeout(railRestoreTimer);
+  railRestoreTimer = window.setTimeout(() => {
+    railRestoreTimer = null;
+    restoreRailNow();
+  }, delayMs);
+}
+
+/**
+ * Gemini drops every history row while the native sidebar is collapsed, so the
+ * organizer would show nothing on a fresh load. Expand the sidebar just long
+ * enough to read the rows, then put it back the way the user had it. Rows stay
+ * mounted after the collapse, so one successful attempt per page load is enough.
+ * Returns false only when the shell is not ready, letting a later query retry.
+ */
+async function revealSidebarHistory(): Promise<boolean> {
+  const sidebars = Array.from(document.querySelectorAll<HTMLElement>('bard-sidenav'));
+  if (sidebars.length === 0) return false;
+  if (!collapsedSidebar()) return true;
+  if (!expandRailForHistory()) return false;
+  const found = await waitForHistoryRows();
+  const expanded = !collapsedSidebar();
+  // The click did not expand anything; do not touch whatever else it opened.
+  if (!found && !expanded) {
+    railExpandedByAnexo = false;
+    return true;
+  }
+  if (found) {
+    // Let the expansion finish so the close control is mounted.
+    await new Promise((resolve) => window.setTimeout(resolve, 120));
+  }
+  restoreRailNow();
+  return true;
+}
+
+/** The native history list Gemini scrolls to render older rows. */
+function nativeHistoryScroller(): HTMLElement | null {
+  const sidebar = document.querySelector<HTMLElement>('bard-sidenav');
+  if (!sidebar) return null;
+  const direct = sidebar.querySelector<HTMLElement>('infinite-scroller');
+  if (direct && direct.scrollHeight > direct.clientHeight + 20) return direct;
+  for (const element of sidebar.querySelectorAll<HTMLElement>('*')) {
+    if (element.clientHeight > 80 && element.scrollHeight > element.clientHeight + 20) {
+      return element;
+    }
+  }
+  return null;
+}
+
+function waitForMoreHistoryRows(previous: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const deadline = Date.now() + HISTORY_SCROLL_TIMEOUT_MS;
+    const check = () => {
+      if (scrapeSidebarItems().length > previous) {
+        resolve(true);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        resolve(false);
+        return;
+      }
+      window.setTimeout(check, HISTORY_REVEAL_POLL_MS);
+    };
+    check();
+  });
+}
+
+/**
+ * Gemini renders its history in batches of about twenty rows and appends the
+ * next batch when its own list reaches the bottom. Scroll that list so the next
+ * Anexo page can read the older conversations. One batch per call lets the
+ * organizer's sentinel page naturally instead of blocking on the whole history.
+ */
+async function loadOlderHistory(): Promise<boolean> {
+  // A batch is in flight; postpone any pending restore of the native rail.
+  if (railRestoreTimer !== null) {
+    window.clearTimeout(railRestoreTimer);
+    railRestoreTimer = null;
+  }
+  let scroller = nativeHistoryScroller();
+  if (!scroller) {
+    if (!expandRailForHistory()) return false;
+    await new Promise((resolve) => window.setTimeout(resolve, 250));
+    scroller = nativeHistoryScroller();
+    if (!scroller) {
+      // Nothing scrollable here; do not leave the rail expanded.
+      restoreRailSoon(0);
+      return false;
+    }
+  }
+  const previous = scrapeSidebarItems().length;
+  nativeHistoryGrowingDepth += 1;
+  let grew: boolean;
+  try {
+    scroller.scrollTop = scroller.scrollHeight;
+    scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+    grew = await waitForMoreHistoryRows(previous);
+    if (grew) nativeHistoryGrowthUntil = Date.now() + 2_000;
+  } finally {
+    nativeHistoryGrowingDepth = Math.max(0, nativeHistoryGrowingDepth - 1);
+  }
+  // Keep the rail open while the user pages through history, then restore the
+  // collapsed state after a quiet moment.
+  if (railExpandedByAnexo) restoreRailSoon(HISTORY_SCROLL_SETTLE_MS);
+  return grew;
+}
+
+let revealAttempted = false;
+let nativeHistoryGrowingDepth = 0;
+let nativeHistoryGrowthUntil = 0;
+
+/**
+ * True while Anexo is scrolling Gemini's history and briefly afterward. The
+ * lifecycle observer must not invalidate the index then, or the refetch would
+ * reset the pages the user just paged in.
+ */
+export function isNativeHistoryGrowing(): boolean {
+  return nativeHistoryGrowingDepth > 0 || Date.now() < nativeHistoryGrowthUntil;
+}
+
+/** Let the next index read try Gemini's native sidebar again. */
+export function resetHistoryReveal(): void {
+  revealAttempted = false;
+  restoreRailSoon(0);
+}
+
+/** Cheap identity for the rendered history, used to invalidate the index. */
+export function getSidebarConversationSignature(): string {
+  return scrapeSidebarItems()
+    .map((item) => `${item.id}:${item.title}`)
+    .join('|');
+}
+
 function firstUserQueryText(maxChars: number): string | null {
-  const node = document.querySelector<HTMLElement>('user-query');
+  const node = document.querySelector<HTMLElement>(USER_MESSAGE_SELECTOR);
   if (!node) return null;
   const text = getMessageText(node).replace(/\s+/g, ' ').trim();
   return text.length > 0 ? text.slice(0, maxChars) : null;
@@ -90,26 +434,7 @@ function firstUserQueryText(maxChars: number): string | null {
 
 function currentConversationTitle(id: string, items: ConversationSummary[]): string {
   const listed = items.find((item) => item.id === id);
-  if (listed) return listed.title;
-
-  try {
-    const anchor = Array.from(
-      queryScope().querySelectorAll<HTMLAnchorElement>(HISTORY_ANCHOR_SELECTOR),
-    ).find((element) => {
-      try {
-        return (
-          getConversationId(new URL(element.getAttribute('href') ?? '', location.href).href) === id
-        );
-      } catch {
-        return false;
-      }
-    });
-    const anchorTitle = titleFromElement(anchor ?? null);
-    if (anchorTitle) return anchorTitle;
-  } catch {
-    // Fall through to the page content.
-  }
-
+  if (listed?.title) return listed.title;
   return firstUserQueryText(80) ?? document.title;
 }
 
@@ -124,25 +449,58 @@ function collectConversationSummaries(): ConversationSummary[] {
   if (
     currentId &&
     !items.some((item) => item.id === currentId) &&
-    document.querySelector('user-query, model-response') !== null
+    document.querySelector(MESSAGE_SELECTOR) !== null
   ) {
     items.unshift(summaryFor(currentId, currentConversationTitle(currentId, items)));
   }
   return items;
 }
 
+/**
+ * The sync view of history, plus one attempt to expand Gemini's collapsed
+ * native sidebar so its rows can be read. Cached titles cover later loads.
+ */
+async function collectLiveSummaries(): Promise<ConversationSummary[]> {
+  const initial = collectConversationSummaries();
+  // The active transcript adds one summary even when the sidebar shows none,
+  // so decide on the rendered sidebar rows alone.
+  if (scrapeSidebarItems().length > 0 || revealAttempted) return initial;
+  if (await revealSidebarHistory()) revealAttempted = true;
+  return collectConversationSummaries();
+}
+
 export async function listConversationPage(
   options: ConversationListOptions = {},
 ): Promise<ConversationPage> {
-  const offset = options.offset ?? 0;
   const limit = options.limit ?? 20;
-  const all = collectConversationSummaries();
+  const startOffset = options.offset ?? 0;
+  const hasSidebar = document.querySelector('bard-sidenav') !== null;
+  let live = await collectLiveSummaries();
+  let loadedMore = false;
+  if ((startOffset > 0 || options.cursor) && hasSidebar) {
+    // A page beyond the current snapshot asks Gemini's own list for older rows.
+    loadedMore = await loadOlderHistory();
+    if (loadedMore) live = collectConversationSummaries();
+  }
+  await rememberConversations(live);
+  const all = mergeCachedSummaries(live, await cachedConversationSummaries());
+  // The id cursor survives Gemini re-ordering its list between page requests.
+  let start = startOffset;
+  if (options.cursor) {
+    const index = all.findIndex((item) => item.id === options.cursor);
+    // A vanished cursor means the list is gone or reset; treat it as the end.
+    start = index >= 0 ? index + 1 : all.length;
+  }
+  const items = all.slice(start, start + limit);
+  const hasMoreItems = start + items.length < all.length;
+  const hasMore = items.length > 0 && (hasMoreItems || loadedMore || (start === 0 && hasSidebar));
+  const cursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
   return {
-    items: all.slice(offset, offset + limit),
+    items,
     total: all.length,
-    offset,
+    offset: start,
     limit,
-    cursor: null,
+    cursor,
   };
 }
 
@@ -157,9 +515,10 @@ export async function searchConversationPage(
   _cursor?: string | null,
 ): Promise<ConversationPage> {
   const needle = query.trim().toLowerCase();
-  const items = collectConversationSummaries().filter((item) =>
-    item.title.toLowerCase().includes(needle),
-  );
+  const live = await collectLiveSummaries();
+  await rememberConversations(live);
+  const all = mergeCachedSummaries(live, await cachedConversationSummaries());
+  const items = all.filter((item) => item.title.toLowerCase().includes(needle));
   return {
     items,
     total: items.length,
@@ -193,6 +552,7 @@ export async function getConversation(id: string): Promise<ConversationDetail | 
       id: getMessageId(node) ?? `dom-${messages.length}`,
       role: role as MessageRole,
       text,
+      hasCode: node.querySelector('pre, code, code-block') !== null,
       createTime: null,
     });
   }

@@ -14,6 +14,7 @@ export interface ConversationMessage {
   id: string;
   role: MessageRole;
   text: string;
+  hasCode?: boolean;
   createTime: number | null;
 }
 

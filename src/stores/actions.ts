@@ -1,6 +1,7 @@
 import { applyCommand, type DbCommand } from '@/data/commands';
 import { dispatchDbCommand } from '@/data/repository';
 import type { AnexoDb, DeepPartial, LocalFlags, Settings } from '@/data/schema';
+import { clearConversationCache } from '@/gemini/conversation-cache';
 import { useDbStore } from './db-store';
 
 interface PendingCommand {
@@ -116,4 +117,5 @@ export async function updateFlags(patch: Partial<LocalFlags>): Promise<void> {
 
 export async function resetData(): Promise<void> {
   await dispatchAndCommit({ kind: 'db/reset' });
+  await clearConversationCache();
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
   Download,
@@ -10,11 +11,12 @@ import {
   X,
 } from 'lucide-react';
 import { browser } from 'wxt/browser';
-import { GeminiApiError, checkBackend } from '@/gemini/conversations';
+import { GeminiApiError, checkBackend, resetHistoryReveal } from '@/gemini/conversations';
 import { getConversationId, probeCapabilities, type Capabilities } from '@/gemini/selectors';
 import { downloadText, exportFileName, parseDbFile, serializeDb } from '@/data/import-export';
 import { dispatchDbCommand } from '@/data/repository';
 import type { DeepPartial, Settings } from '@/data/schema';
+import { conversationKeys } from '@/features/conversations/query-keys';
 import { setLocale, t, type MessageKey } from '@/i18n';
 import { request } from '@/platform/messaging';
 import { getLocalBytesInUse } from '@/platform/storage';
@@ -91,10 +93,18 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
   const importRef = useRef<HTMLInputElement>(null);
 
   useDialogFocus(dialogRef, onClose, closeRef);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (section === 'about') setCapabilities(probeCapabilities());
   }, [section]);
+
+  const refreshHistory = () => {
+    resetHistoryReveal();
+    void queryClient
+      .refetchQueries({ queryKey: conversationKeys.index })
+      .finally(() => setCapabilities(probeCapabilities()));
+  };
 
   useEffect(() => {
     let live = true;
@@ -485,12 +495,15 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
                   <dl className="ax-kv">
                     <dt>{t('settings.conversationId')}</dt>
                     <dd>{getConversationId() ?? '—'}</dd>
+                    <dt>{t('settings.version')}</dt>
+                    <dd>{version}</dd>
                     <dt>{t('settings.capabilities')}</dt>
                     <dd className="ax-inline" style={{ flexWrap: 'wrap', gap: 4 }}>
                       {capabilities
-                        ? Object.entries(capabilities).map(([key, ok]) => (
+                        ? Object.entries(capabilities).map(([key, value]) => (
                             <span key={key} className="ax-badge" title={key}>
-                              {key}: {ok ? '✓' : '—'}
+                              {key}:{' '}
+                              {typeof value === 'boolean' ? (value ? '✓' : '—') : String(value)}
                             </span>
                           ))
                         : '—'}
@@ -505,6 +518,14 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
                     onClick={() => void checkConnection()}
                   >
                     {t('settings.checkConnection')}
+                  </button>
+                  <button
+                    type="button"
+                    className="ax-btn"
+                    style={{ marginTop: 12, marginLeft: 8 }}
+                    onClick={refreshHistory}
+                  >
+                    {t('settings.refreshHistory')}
                   </button>
                 </div>
               </>

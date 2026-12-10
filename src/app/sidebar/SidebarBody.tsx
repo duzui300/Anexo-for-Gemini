@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { FolderPlus, Search, X } from 'lucide-react';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
 import { newId } from '@/domain/id';
@@ -46,7 +46,7 @@ export function SidebarBody({ open }: { open: boolean }) {
 
   const index = useConversationIndex(open);
   const items = useMemo(() => conversationItems(index.data), [index.data]);
-  const total = index.data?.pages[0]?.total ?? null;
+  const total = index.data?.pages.at(-1)?.total ?? null;
   const serverSearch = useConversationSearch(open ? query : '');
   const searchItems = useMemo(() => conversationItems(serverSearch.data), [serverSearch.data]);
   const localMatches = useMemo(() => {
@@ -138,10 +138,42 @@ export function SidebarBody({ open }: { open: boolean }) {
   const error = query ? serverSearch.error : index.error;
   const hasNextPage = query ? serverSearch.hasNextPage : index.hasNextPage;
   const isFetchingNextPage = query ? serverSearch.isFetchingNextPage : index.isFetchingNextPage;
+  const loadingMoreRef = useRef(false);
+  const pendingMoreRef = useRef(false);
+  const mountedRef = useRef(true);
+  const queryVersionRef = useRef(0);
+  useEffect(() => {
+    queryVersionRef.current += 1;
+    pendingMoreRef.current = false;
+  }, [query]);
+  useEffect(
+    () => () => {
+      mountedRef.current = false;
+      pendingMoreRef.current = false;
+    },
+    [],
+  );
   const loadMore = () => {
-    if (query) void serverSearch.fetchNextPage();
-    else void index.fetchNextPage();
+    if (!hasNextPage) return;
+    if (loadingMoreRef.current) {
+      pendingMoreRef.current = true;
+      return;
+    }
+    loadingMoreRef.current = true;
+    const version = queryVersionRef.current;
+    const pending = query ? serverSearch.fetchNextPage() : index.fetchNextPage();
+    void pending.finally(() => {
+      loadingMoreRef.current = false;
+      if (pendingMoreRef.current && mountedRef.current && version === queryVersionRef.current) {
+        pendingMoreRef.current = false;
+        queueMicrotask(() => loadMoreRef.current());
+      } else {
+        pendingMoreRef.current = false;
+      }
+    });
   };
+  const loadMoreRef = useRef(loadMore);
+  loadMoreRef.current = loadMore;
   const retry = () => {
     if (query) void serverSearch.refetch();
     else void index.refetch();

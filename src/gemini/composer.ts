@@ -4,9 +4,11 @@ export function getComposerText(): string {
   const composer = getComposer();
   if (!composer) return '';
   if (composer instanceof HTMLTextAreaElement) return composer.value;
-  if (composer.classList.contains('ql-blank')) return '';
-  const text = composer.innerText ?? composer.textContent ?? '';
-  return text === '\n' ? '' : text;
+  // Do not trust Quill's `ql-blank` class: a programmatic fill or paste can
+  // leave it stale while the editor already holds text. Trim only to decide
+  // whether the editor is empty, and keep the original text otherwise.
+  const text = (composer.innerText ?? composer.textContent ?? '').replace(/\u200b/g, '');
+  return text.trim().length === 0 ? '' : text;
 }
 
 export function setComposerText(text: string): boolean {

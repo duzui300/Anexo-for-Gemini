@@ -4,22 +4,39 @@
   height="512"
   viewBox="0 0 24 24"
   role="img"
-  aria-label="Anexo"
+  aria-label="Anexo for Gemini"
 >
   <defs>
-    <linearGradient id="ax-spark-gradient" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#4285f4" />
-      <stop offset="48%" stop-color="#9b72cb" />
-      <stop offset="100%" stop-color="#d96570" />
+    <linearGradient id="ax-brand-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1a73e8" />
+      <stop offset="52%" stop-color="#4285f4" />
+      <stop offset="100%" stop-color="#6e56cf" />
+    </linearGradient>
+    <linearGradient id="ax-brand-spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1a73e8" />
+      <stop offset="52%" stop-color="#7c5dfa" />
+      <stop offset="100%" stop-color="#e05c7a" />
     </linearGradient>
   </defs>
+  <rect x="1" y="1" width="22" height="22" rx="6" fill="url(#ax-brand-bg)" />
+  <rect
+    x="1.5"
+    y="1.5"
+    width="21"
+    height="21"
+    rx="5.5"
+    fill="none"
+    stroke="#ffffff"
+    stroke-opacity="0.22"
+    stroke-width="0.75"
+  />
+  <rect x="7" y="5.1" width="11.5" height="6.4" rx="2.1" fill="#ffffff" fill-opacity="0.4" />
   <path
-    d="M12 2c.65 4.9 3.1 7.35 8 8-4.9.65-7.35 3.1-8 8-.65-4.9-3.1-7.35-8-8 4.9-.65 7.35-3.1 8-8Z"
-    fill="url(#ax-spark-gradient)"
+    d="M4.5 7.9C4.5 6.74 5.44 5.8 6.6 5.8H9.85C10.42 5.8 10.96 6.04 11.34 6.47L12.26 7.5H17.4C18.56 7.5 19.5 8.44 19.5 9.6V16.7C19.5 17.86 18.56 18.8 17.4 18.8H6.6C5.44 18.8 4.5 17.86 4.5 16.7V7.9Z"
+    fill="#ffffff"
   />
   <path
-    d="M18.7 15.3c.32 2.25 1.45 3.38 3.7 3.7-2.25.32-3.38 1.45-3.7 3.7-.32-2.25-1.45-3.38-3.7-3.7 2.25-.32 3.38-1.45 3.7-3.7Z"
-    fill="url(#ax-spark-gradient)"
-    opacity="0.9"
+    d="M12 9.3C12.35 11.65 13.5 12.8 15.85 13.15C13.5 13.5 12.35 14.65 12 17C11.65 14.65 10.5 13.5 8.15 13.15C10.5 12.8 11.65 11.65 12 9.3Z"
+    fill="url(#ax-brand-spark)"
   />
 </svg>

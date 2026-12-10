@@ -79,8 +79,7 @@ export const useToastStore = create<ToastState>((set, get) => ({
       if (get().undoStack.length > 0) set({ undoStack: [] });
       return null;
     }
-    const index =
-      id !== undefined ? fresh.findIndex((item) => item.id === id) : fresh.length - 1;
+    const index = id !== undefined ? fresh.findIndex((item) => item.id === id) : fresh.length - 1;
     if (index === -1) {
       set({ undoStack: fresh });
       return null;

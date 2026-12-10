@@ -1,3 +1,5 @@
+import { getParsedHistoryRows } from './history-status';
+
 const COMPOSER_SELECTORS = [
   'rich-textarea .ql-editor[contenteditable="true"][role="textbox"]',
   'rich-textarea [contenteditable="true"][role="textbox"]',
@@ -20,7 +22,11 @@ const STOP_SELECTORS = [
   'button[aria-label*="Stop response" i]',
 ];
 
-const MESSAGE_SELECTOR = 'user-query, model-response';
+export const USER_MESSAGE_SELECTOR =
+  'user-query, [data-test-id="user-query"], [data-testid="user-query"]';
+export const MODEL_MESSAGE_SELECTOR =
+  'model-response, [data-test-id="model-response"], [data-testid="model-response"]';
+export const MESSAGE_SELECTOR = `${USER_MESSAGE_SELECTOR}, ${MODEL_MESSAGE_SELECTOR}`;
 
 export function isVisible(element: Element): boolean {
   const rect = element.getBoundingClientRect();
@@ -89,17 +95,17 @@ function decodeId(raw: string): string | null {
 }
 
 /**
- * Gemini conversation URLs are `/app/<id>`, `/u/<n>/app/<id>`, or
- * `/gem/<gemId>/<id>` (with optional `/u/<n>` prefix). `/app` and `/app/` are new chats.
+ * Gemini conversation URLs are `/app/<id>`, `/u/<n>/app/<id>`, `/b/<n>/app/<id>`,
+ * `/gem/<gemId>/<id>`, or `/share/<id>`. `/app` and `/app/` are new chats.
  */
 export function getConversationId(url: string = location.href): string | null {
   try {
     const base = typeof location === 'undefined' ? 'https://gemini.google.com/' : location.href;
     const parsed = new URL(url, base);
     const match = parsed.pathname.match(
-      /^(?:\/u\/\d+)?\/(?:app\/([^/]+)|gem\/[^/]+\/([^/]+))\/?$/,
+      /^(?:\/[ub]\/\d+)?\/(?:app\/([^/]+)|gem\/[^/]+\/([^/]+)|share\/([^/]+))\/?$/,
     );
-    const raw = match?.[1] ?? match?.[2];
+    const raw = match?.[1] ?? match?.[2] ?? match?.[3];
     return raw ? decodeId(raw) : null;
   } catch {
     return null;
@@ -107,14 +113,24 @@ export function getConversationId(url: string = location.href): string | null {
 }
 
 export function getMessageNodes(root: ParentNode = document): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR));
+  const matched = Array.from(root.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR));
+  if (matched.length <= 1) return matched;
+  const set = new Set<Element>(matched);
+  return matched.filter((node) => {
+    let parent = node.parentElement;
+    while (parent) {
+      if (set.has(parent)) return false;
+      parent = parent.parentElement;
+    }
+    return true;
+  });
 }
 
 export function getMessageRole(element: Element): string | null {
-  if (element.tagName === 'USER-QUERY') return 'user';
-  if (element.tagName === 'MODEL-RESPONSE') return 'assistant';
-  if (element.closest('user-query')) return 'user';
-  if (element.closest('model-response')) return 'assistant';
+  if (element.matches(USER_MESSAGE_SELECTOR)) return 'user';
+  if (element.matches(MODEL_MESSAGE_SELECTOR)) return 'assistant';
+  if (element.closest(USER_MESSAGE_SELECTOR)) return 'user';
+  if (element.closest(MODEL_MESSAGE_SELECTOR)) return 'assistant';
   return null;
 }
 
@@ -126,10 +142,14 @@ export function getAssistantContent(node: Element): HTMLElement | null {
   const scoped = node.querySelector<HTMLElement>('message-content .markdown');
   if (scoped) return scoped;
   if (node.matches('.markdown')) return node as HTMLElement;
-  return (
+  const fallback =
     node.querySelector<HTMLElement>('.markdown') ??
-    node.querySelector<HTMLElement>('message-content')
-  );
+    node.querySelector<HTMLElement>('message-content');
+  if (fallback) return fallback;
+  if (node.matches('[data-test-id="model-response"], [data-testid="model-response"]')) {
+    return node as HTMLElement;
+  }
+  return null;
 }
 
 const BLOCK_TAGS = new Set([
@@ -147,6 +167,17 @@ const BLOCK_TAGS = new Set([
   'TR',
 ]);
 
+const SKIP_TEXT_SELECTOR = [
+  '.cdk-visually-hidden',
+  '.screen-reader-user-query-label',
+  '.screen-reader-model-response-label',
+  'button',
+  '[data-testid="spark-thinking-steps"]',
+  '[data-testid="chat-response-action-bar"]',
+  '[data-testid="user-turn-actions"]',
+  '[data-testid="user-prompt-collapse-pill"]',
+].join(', ');
+
 function extractBlockText(root: Element): string {
   const parts: string[] = [];
   const walk = (node: Node) => {
@@ -157,11 +188,7 @@ function extractBlockText(root: Element): string {
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const el = node as Element;
-    if (
-      el.matches(
-        '.cdk-visually-hidden, .screen-reader-user-query-label, .screen-reader-model-response-label, button',
-      )
-    ) {
+    if (el.matches(SKIP_TEXT_SELECTOR)) {
       return;
     }
     if (el.tagName === 'BR') {
@@ -178,12 +205,16 @@ function extractBlockText(root: Element): string {
     }
   };
   walk(root);
-  return parts.join('').replace(/\n{3,}/g, '\n\n').trim();
+  return parts
+    .join('')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /**
- * User text lives in `.query-text-line` paragraphs. The `h5` screen-reader
- * label ("You said ...") must never be included in captured context.
+ * User text lives in `.query-text-line` paragraphs (legacy Angular) or
+ * `[data-testid="user-prompt-content"]` (Island UI). Screen-reader labels and
+ * turn action controls are always stripped.
  */
 export function getMessageText(node: Element): string {
   const role = getMessageRole(node);
@@ -199,14 +230,11 @@ export function getMessageText(node: Element): string {
       .filter((text) => text.length > 0);
     if (lines.length > 0) return lines.join('\n');
 
+    const islandPrompt = node.querySelector<HTMLElement>('[data-testid="user-prompt-content"]');
+    if (islandPrompt) return extractBlockText(islandPrompt);
+
     const queryText = node.querySelector<HTMLElement>('.query-text') ?? node;
-    const clone = queryText.cloneNode(true) as HTMLElement;
-    for (const hidden of clone.querySelectorAll(
-      '.cdk-visually-hidden, .screen-reader-user-query-label, .screen-reader-model-response-label',
-    )) {
-      hidden.remove();
-    }
-    return (clone.textContent ?? '').trim();
+    return extractBlockText(queryText);
   }
 
   return (node.textContent ?? '').trim();
@@ -265,12 +293,18 @@ export function getMessageElement(messageId: string): HTMLElement | null {
   return null;
 }
 
-/** Zero-based turn index: the position of the enclosing conversation container. */
+/** Zero-based turn index: position of the enclosing container or message node. */
 export function getTurnIndex(element: Element): number | null {
   const container = containerOf(element);
-  if (!container) return null;
-  const containers = Array.from(document.querySelectorAll<HTMLElement>('.conversation-container'));
-  const index = containers.indexOf(container);
+  if (container) {
+    const containers = Array.from(document.querySelectorAll<HTMLElement>('.conversation-container'));
+    const index = containers.indexOf(container);
+    return index >= 0 ? index : null;
+  }
+  const host = element.closest<HTMLElement>(MESSAGE_SELECTOR);
+  if (!host) return null;
+  const nodes = getMessageNodes();
+  const index = nodes.indexOf(host);
   return index >= 0 ? index : null;
 }
 
@@ -284,6 +318,25 @@ export interface Capabilities {
   historyApi: boolean;
   assistantContent: boolean;
   nativeMutations: boolean;
+  historyRows: number;
+  historyItems: number;
+  messageNodes: number;
+  sidebarState: 'missing' | 'collapsed' | 'expanded';
+}
+
+function sidebarHistoryRowCount(): number {
+  const sidebar = document.querySelector('bard-sidenav');
+  if (!sidebar) return 0;
+  return sidebar.querySelectorAll(
+    '.conversation, [data-test-id="conversation"], [data-testid="conversation"], [data-conversation-id]',
+  ).length;
+}
+
+function sidebarLayoutState(): 'missing' | 'collapsed' | 'expanded' {
+  const sidebar = document.querySelector<HTMLElement>('bard-sidenav');
+  if (!sidebar) return 'missing';
+  const width = sidebar.getBoundingClientRect().width;
+  return sidebar.classList.contains('collapsed') || width < 100 ? 'collapsed' : 'expanded';
 }
 
 export function probeCapabilities(): Capabilities {
@@ -298,6 +351,10 @@ export function probeCapabilities(): Capabilities {
     historyApi: false,
     assistantContent: messageNodes.some((node) => getAssistantContent(node) !== null),
     nativeMutations: false,
+    historyRows: sidebarHistoryRowCount(),
+    historyItems: getParsedHistoryRows(),
+    messageNodes: messageNodes.length,
+    sidebarState: sidebarLayoutState(),
   };
 }
 

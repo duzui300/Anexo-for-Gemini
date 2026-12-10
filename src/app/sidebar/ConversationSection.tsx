@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { CheckSquare, Download, MoreHorizontal, Plus, Square } from 'lucide-react';
 import { GeminiApiError, getConversation } from '@/gemini/conversations';
 import { buildConversationUrl } from '@/gemini/navigation';
@@ -73,6 +74,7 @@ export function ConversationSection({
 }: ConversationSectionProps) {
   const currentConversationId = useCurrentConversationId();
   const [menuId, setMenuId] = useState<string | null>(null);
+  const [menuContainer, setMenuContainer] = useState<DocumentFragment | HTMLElement | null>(null);
   const [menuPlacement, setMenuPlacement] = useState({
     top: 0,
     left: 0,
@@ -107,7 +109,23 @@ export function ConversationSection({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasNextPage]);
+    // The sentinel is re-rendered after each page; re-observe the new node.
+  }, [hasNextPage, items.length]);
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || !hasNextPage) return;
+    const scroller = node.closest('.ax-conv-section');
+    if (!(scroller instanceof HTMLElement)) return;
+    // A zero-height sentinel can miss the observer at the exact bottom edge.
+    const onScroll = () => {
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 80) {
+        loadMoreRef.current();
+      }
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', onScroll);
+  }, [hasNextPage, items.length]);
 
   useEffect(() => {
     if (!copiedId) return;
@@ -201,8 +219,20 @@ export function ConversationSection({
       maxHeight: Math.max(200, Math.min(460, up ? above : below)),
     });
     menuButtonRef.current = button;
+    // Fixed positioning inside the drawer is relative to its transform. Portal
+    // to `.ax-root` inside the shadow root so viewport coordinates stay
+    // viewport-based while preserving `[data-ax-theme="dark"]` token inheritance.
+    const root = button.getRootNode();
+    setMenuContainer(
+      root instanceof ShadowRoot
+        ? (root.querySelector<HTMLElement>('.ax-root') ?? root)
+        : document.body,
+    );
     setMenuId(conversationId);
   };
+
+  const menuConversation = menuId ? (items.find((item) => item.id === menuId) ?? null) : null;
+  const menuAssignedId = menuConversation ? (assignments[menuConversation.id] ?? null) : null;
 
   const title =
     selected === 'all'
@@ -387,79 +417,82 @@ export function ConversationSection({
                     <MoreHorizontal size={15} />
                   </button>
                 </div>
-
-                {open ? (
-                  <div
-                    className="ax-conv-menu"
-                    data-placement={menuPlacement.up ? 'above' : 'below'}
-                    style={{
-                      top: menuPlacement.top,
-                      left: menuPlacement.left,
-                      maxHeight: menuPlacement.maxHeight,
-                    }}
-                  >
-                    <div className="ax-conv-menu__label">{t('sidebar.moveTo')}</div>
-                    <div className="ax-conv-menu__folders">
-                      <button
-                        type="button"
-                        data-active={assignedId === null}
-                        onClick={() => void move(conversation.id, null)}
-                      >
-                        {t('sidebar.moveToUnfiled')}
-                      </button>
-                      {folderOptions.map(({ folder, depth }) => (
-                        <button
-                          key={folder.id}
-                          type="button"
-                          data-active={assignedId === folder.id}
-                          style={{ paddingLeft: 8 + depth * 12 }}
-                          onClick={() => void move(conversation.id, folder.id)}
-                        >
-                          <span
-                            className="ax-folder-dot ax-folder-dot--small"
-                            style={{ background: folderColor(folder.color) }}
-                          />
-                          {folder.name}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="ax-divider" />
-
-                    <button type="button" onClick={() => void copyLink(conversation.id)}>
-                      {copiedId === conversation.id ? t('sidebar.copied') : t('sidebar.copyLink')}
-                    </button>
-                    {exportEnabled && conversation.id === currentConversationId ? (
-                      <>
-                        <button
-                          type="button"
-                          disabled={exportingId === conversation.id}
-                          onClick={() => void exportConversation(conversation.id, 'md')}
-                        >
-                          <Download size={12} style={{ verticalAlign: 'middle' }} />
-                          {exportingId === conversation.id
-                            ? t('sidebar.exporting')
-                            : t('sidebar.exportMarkdown')}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={exportingId === conversation.id}
-                          onClick={() => void exportConversation(conversation.id, 'html')}
-                        >
-                          <Download size={12} style={{ verticalAlign: 'middle' }} />
-                          {exportingId === conversation.id
-                            ? t('sidebar.exporting')
-                            : t('sidebar.exportHtml')}
-                        </button>
-                      </>
-                    ) : null}
-                  </div>
-                ) : null}
               </div>
             );
           })}
         </div>
       ))}
+
+      {menuConversation && menuContainer
+        ? createPortal(
+            <div
+              className="ax-conv-menu"
+              data-placement={menuPlacement.up ? 'above' : 'below'}
+              style={{
+                top: menuPlacement.top,
+                left: menuPlacement.left,
+                maxHeight: menuPlacement.maxHeight,
+              }}
+            >
+              <div className="ax-conv-menu__label">{t('sidebar.moveTo')}</div>
+              <div className="ax-conv-menu__folders">
+                <button
+                  type="button"
+                  data-active={menuAssignedId === null}
+                  onClick={() => void move(menuConversation.id, null)}
+                >
+                  {t('sidebar.moveToUnfiled')}
+                </button>
+                {folderOptions.map(({ folder, depth }) => (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    data-active={menuAssignedId === folder.id}
+                    style={{ paddingLeft: 8 + depth * 12 }}
+                    onClick={() => void move(menuConversation.id, folder.id)}
+                  >
+                    <span
+                      className="ax-folder-dot ax-folder-dot--small"
+                      style={{ background: folderColor(folder.color) }}
+                    />
+                    {folder.name}
+                  </button>
+                ))}
+              </div>
+
+              <div className="ax-divider" />
+
+              <button type="button" onClick={() => void copyLink(menuConversation.id)}>
+                {copiedId === menuConversation.id ? t('sidebar.copied') : t('sidebar.copyLink')}
+              </button>
+              {exportEnabled && menuConversation.id === currentConversationId ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={exportingId === menuConversation.id}
+                    onClick={() => void exportConversation(menuConversation.id, 'md')}
+                  >
+                    <Download size={12} style={{ verticalAlign: 'middle' }} />
+                    {exportingId === menuConversation.id
+                      ? t('sidebar.exporting')
+                      : t('sidebar.exportMarkdown')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingId === menuConversation.id}
+                    onClick={() => void exportConversation(menuConversation.id, 'html')}
+                  >
+                    <Download size={12} style={{ verticalAlign: 'middle' }} />
+                    {exportingId === menuConversation.id
+                      ? t('sidebar.exporting')
+                      : t('sidebar.exportHtml')}
+                  </button>
+                </>
+              ) : null}
+            </div>,
+            menuContainer,
+          )
+        : null}
 
       {hasNextPage ? (
         <div ref={sentinelRef} className="ax-conv-sentinel">

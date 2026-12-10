@@ -248,7 +248,45 @@ describe('probeCapabilities', () => {
     expect(capabilities.toolbar).toBe(false);
     expect(capabilities.historyApi).toBe(false);
     expect(capabilities.nativeMutations).toBe(false);
+    expect(capabilities.messageNodes).toBe(2);
     expect(hasNativeConversationActions()).toBe(false);
+  });
+
+  it('parses brand-account, multi-account gem, and share conversation URLs', () => {
+    expect(getConversationId('https://gemini.google.com/b/0/app/brand123')).toBe('brand123');
+    expect(getConversationId('https://gemini.google.com/u/1/gem/mygem/chat456')).toBe('chat456');
+    expect(getConversationId('https://gemini.google.com/share/shared789')).toBe('shared789');
+  });
+
+  it('extracts turns and strips thinking/action chrome on Gemini Island UI', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <article aria-label="会話">
+          <section data-test-id="user-query">
+            <div data-testid="user-prompt-bubble">
+              <div data-testid="user-prompt-content"><p>Hello Island</p></div>
+              <button data-testid="user-prompt-collapse-toggle">Collapse</button>
+            </div>
+            <div data-testid="user-turn-actions"><button>Copy</button></div>
+          </section>
+          <section data-test-id="model-response">
+            <div data-testid="spark-thinking-steps"><p>Internal thought</p></div>
+            <div><p>Island answer</p></div>
+            <div data-testid="chat-response-action-bar"><button>Copy</button></div>
+          </section>
+        </article>
+      </declared-route-island-page>
+    `;
+
+    const nodes = getMessageNodes();
+    expect(nodes).toHaveLength(2);
+    expect(getMessageRole(nodes[0]!)).toBe('user');
+    expect(getMessageRole(nodes[1]!)).toBe('assistant');
+    expect(getMessageText(nodes[0]!)).toBe('Hello Island');
+    expect(getMessageText(nodes[1]!)).toBe('Island answer');
+    expect(getTurnIndex(nodes[1]!)).toBe(1);
+    expect(probeCapabilities().messageNodes).toBe(2);
+    expect(probeCapabilities().assistantContent).toBe(true);
   });
 
   it('reports everything unavailable on a bare page', () => {

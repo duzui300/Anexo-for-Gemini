@@ -17,9 +17,7 @@ export const useSideChatStore = create<SideChatState>((set) => ({
   conversationId: null,
   messages: [],
   setConversationId: (id) =>
-    set((state) =>
-      state.conversationId === id ? state : { conversationId: id, messages: [] },
-    ),
+    set((state) => (state.conversationId === id ? state : { conversationId: id, messages: [] })),
   add: (message) => set((state) => ({ messages: [...state.messages, message] })),
   clear: () => set({ messages: [] }),
 }));

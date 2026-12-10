@@ -1,5 +1,12 @@
 import { resolveTheme } from '@/app/theme';
-import { getMessageElement, getMessageRole, getMessageText } from '@/gemini/selectors';
+import {
+  getMessageElement,
+  getMessageNodes,
+  getMessageRole,
+  getMessageText,
+  MODEL_MESSAGE_SELECTOR,
+  USER_MESSAGE_SELECTOR,
+} from '@/gemini/selectors';
 
 export interface JumpTarget {
   messageId?: string | null;
@@ -79,7 +86,7 @@ interface JumpHit {
 }
 
 function textCandidates(): TextCandidate[] {
-  let elements = Array.from(document.querySelectorAll<HTMLElement>('user-query, model-response'));
+  let elements = getMessageNodes();
   if (elements.length === 0) elements = turnElements();
 
   const unique = outermost(elements);
@@ -88,7 +95,7 @@ function textCandidates(): TextCandidate[] {
   return unique.map((element) => ({
     element,
     text: searchable(getMessageText(element)),
-    user: getMessageRole(element) === 'user' || Boolean(element.querySelector('user-query')),
+    user: getMessageRole(element) === 'user' || Boolean(element.querySelector(USER_MESSAGE_SELECTOR)),
   }));
 }
 
@@ -305,7 +312,10 @@ function threadScroller(): HTMLElement | null {
 
   let current: HTMLElement | null =
     document.querySelector<HTMLElement>('.conversation-container') ??
-    document.querySelector<HTMLElement>('chat-window');
+    document.querySelector<HTMLElement>('chat-window') ??
+    document.querySelector<HTMLElement>('declared-route-island-page article') ??
+    getMessageNodes()[0] ??
+    null;
   while (current) {
     const style = getComputedStyle(current);
     if (
@@ -322,8 +332,8 @@ function threadScroller(): HTMLElement | null {
 function domSignal(): string {
   return [
     document.querySelectorAll('.conversation-container').length,
-    document.querySelectorAll('user-query').length,
-    document.querySelectorAll('model-response').length,
+    document.querySelectorAll(USER_MESSAGE_SELECTOR).length,
+    document.querySelectorAll(MODEL_MESSAGE_SELECTOR).length,
   ].join(':');
 }
 

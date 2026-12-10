@@ -7,6 +7,7 @@ export interface ObserverOptions {
   debounceMs?: number;
   attributes?: boolean;
   attributeFilter?: string[];
+  characterData?: boolean;
 }
 
 /**
@@ -44,6 +45,7 @@ export function createDebouncedObserver(
       observer.observe(target, {
         childList: true,
         subtree: true,
+        characterData: options.characterData ?? false,
         attributes: options.attributes ?? false,
         attributeFilter: options.attributes ? options.attributeFilter : undefined,
       });

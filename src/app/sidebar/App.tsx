@@ -6,14 +6,14 @@ import { t } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
-import { AnexoMark } from '@/ui/AnexoMark';
+import { AnexoMark, SessionLauncherMark } from '@/ui/AnexoMark';
 import { formatShortcut } from '@/ui/shortcuts';
 import { SidebarBody } from './SidebarBody';
 import { takePendingFolderAssignment } from './pending-folder';
 
 const PANEL_ID = 'anexo-organizer-panel';
 const EDGE = 8;
-const LAUNCHER_SIZE = 36;
+const LAUNCHER_SIZE = 40;
 const LAUNCHER_GAP = 8;
 const PANEL_GAP = 8;
 const PANEL_WIDTH = 340;
@@ -103,6 +103,7 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
   const openCommandCenter = useUiStore((state) => state.openCommandCenter);
   const openBoard = useUiStore((state) => state.openBoard);
   const openPalette = useUiStore((state) => state.openPalette);
+  const setOrganizerOpen = useUiStore((state) => state.setOrganizerOpen);
   const organizerRequest = useUiStore((state) => state.organizerRequest);
   const anchor = useDrawerAnchor();
   const [open, setOpen] = useState(false);
@@ -112,6 +113,12 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
   useEffect(() => {
     if (organizerRequest) setOpen(true);
   }, [organizerRequest]);
+
+  useEffect(() => {
+    // The lifecycle observer uses this to avoid resetting a paged index.
+    setOrganizerOpen(open);
+    return () => setOrganizerOpen(false);
+  }, [open, setOrganizerOpen]);
 
   useEffect(() => {
     host.style.display = features.sidebar ? '' : 'none';
@@ -147,6 +154,11 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
       const path = event.composedPath();
       if (panelRef.current && path.includes(panelRef.current)) return;
       if (launcherRef.current && path.includes(launcherRef.current)) return;
+      // The row menu is portaled out of the drawer to keep viewport
+      // positioning, so its clicks must not count as outside clicks.
+      if (path.some((node) => node instanceof Element && node.classList.contains('ax-conv-menu'))) {
+        return;
+      }
       setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -196,7 +208,7 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
         aria-controls={PANEL_ID}
         onClick={() => setOpen((value) => !value)}
       >
-        <AnexoMark size={22} className="ax-sidebar-launcher__mark" />
+        <SessionLauncherMark size={22} open={open} className="ax-sidebar-launcher__mark" />
       </button>
 
       <aside

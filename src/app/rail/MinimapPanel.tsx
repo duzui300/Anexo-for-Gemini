@@ -9,6 +9,7 @@ import { dispatchAndCommit, updateSettings } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
 import { jumpToMessage } from './jump';
+import { hasPromptMessages, resolveMinimapDepth } from './minimap-depth';
 
 function preview(text: string, length = 140): string {
   return text
@@ -57,6 +58,8 @@ export function MinimapPanel() {
     [messages],
   );
   const title = detail.data?.title ?? null;
+  const depth = resolveMinimapDepth(settings.ui.minimapDepth, messages);
+  const hasPrompts = hasPromptMessages(messages);
 
   const bookmarksByKey = useMemo(() => {
     const map = new Map<string, string>();
@@ -72,12 +75,17 @@ export function MinimapPanel() {
     return messages
       .map((message, index) => ({ message, index }))
       .filter(({ message, index }) => {
-        if (settings.ui.minimapDepth === 'prompts' && message.role !== 'user') return false;
-        if (settings.ui.minimapCodeOnly && !/```|\bcode\b/i.test(message.text)) return false;
+        if (depth === 'prompts' && message.role !== 'user') return false;
+        if (
+          settings.ui.minimapCodeOnly &&
+          !(message.hasCode || /```|\bcode\b/i.test(message.text))
+        ) {
+          return false;
+        }
         if (!needle) return true;
         return `${index + 1} ${message.text}`.toLowerCase().includes(needle);
       });
-  }, [messages, query, settings.ui.minimapDepth, settings.ui.minimapCodeOnly]);
+  }, [messages, query, depth, settings.ui.minimapCodeOnly]);
 
   const bookmarkKey = (message: ConversationMessage, index: number): string =>
     message.id || `index:${index}`;
@@ -131,9 +139,7 @@ export function MinimapPanel() {
   }, [filtered.length]);
 
   const hasActiveFilters =
-    query.trim().length > 0 ||
-    settings.ui.minimapDepth !== 'all' ||
-    settings.ui.minimapCodeOnly;
+    query.trim().length > 0 || depth !== 'all' || settings.ui.minimapCodeOnly;
 
   const clearFilters = () => {
     setQuery('');
@@ -214,7 +220,9 @@ export function MinimapPanel() {
         <button
           type="button"
           className="ax-subtab"
-          data-active={settings.ui.minimapDepth === 'prompts'}
+          data-active={depth === 'prompts'}
+          disabled={!hasPrompts}
+          title={hasPrompts ? undefined : t('rail.noPrompts')}
           onClick={() => void updateSettings({ ui: { minimapDepth: 'prompts' } })}
         >
           {t('rail.viewPrompts')}
@@ -222,7 +230,7 @@ export function MinimapPanel() {
         <button
           type="button"
           className="ax-subtab"
-          data-active={settings.ui.minimapDepth === 'all'}
+          data-active={depth === 'all'}
           onClick={() => void updateSettings({ ui: { minimapDepth: 'all' } })}
         >
           {t('rail.all')}

@@ -231,14 +231,17 @@ textarea.ax-input {
   position: fixed;
   z-index: 1;
   display: grid;
-  width: 36px;
-  height: 36px;
+  width: 40px;
+  height: 40px;
   place-items: center;
   border: 1px solid var(--ax-border);
-  border-radius: 50%;
-  background-color: var(--ax-surface);
+  border-radius: 13px;
+  background: var(--ax-surface);
   color: var(--ax-brand-700);
-  box-shadow: var(--ax-shadow-sm);
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.08),
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
   pointer-events: auto;
   transition:
     background-color var(--ax-transition),
@@ -249,17 +252,34 @@ textarea.ax-input {
 }
 
 .ax-sidebar-launcher:hover {
-  border-color: var(--ax-border-strong);
+  border-color: rgba(26, 115, 232, 0.42);
   background: var(--ax-surface-raised);
-  box-shadow: var(--ax-shadow-md);
-  transform: translateY(-1px) scale(1.02);
+  box-shadow:
+    0 6px 18px rgba(26, 115, 232, 0.16),
+    0 2px 4px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transform: translateY(-1px) scale(1.03);
+}
+
+.ax-sidebar-launcher:active {
+  transform: translateY(0) scale(0.98);
 }
 
 .ax-sidebar-launcher[data-open='true'] {
-  border-color: transparent;
-  background: var(--ax-brand-100);
-  color: var(--ax-brand-700);
-  box-shadow: var(--ax-shadow-md);
+  border-color: rgba(255, 255, 255, 0.22);
+  background: linear-gradient(135deg, #1a73e8 0%, #4285f4 58%, #6e56cf 100%);
+  color: #ffffff;
+  box-shadow:
+    0 6px 18px rgba(26, 115, 232, 0.3),
+    0 0 0 2px rgba(66, 133, 244, 0.18);
+}
+
+.ax-sidebar-launcher[data-open='true']:hover {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: linear-gradient(135deg, #1765cc 0%, #3b7ef0 58%, #654ec4 100%);
+  box-shadow:
+    0 8px 22px rgba(26, 115, 232, 0.36),
+    0 0 0 2px rgba(66, 133, 244, 0.24);
 }
 
 .ax-sidebar-launcher:focus-visible {
@@ -274,7 +294,7 @@ textarea.ax-input {
 }
 
 .ax-sidebar-launcher:hover .ax-sidebar-launcher__mark {
-  transform: scale(1.04);
+  transform: scale(1.05);
 }
 
 .ax-sidebar-launcher__mark svg {
@@ -283,7 +303,28 @@ textarea.ax-input {
 }
 
 [data-ax-theme='dark'] .ax-sidebar-launcher {
+  border-color: rgba(168, 199, 250, 0.18);
   color: var(--ax-accent-300);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.36),
+    0 1px 2px rgba(0, 0, 0, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+[data-ax-theme='dark'] .ax-sidebar-launcher:hover {
+  border-color: rgba(138, 180, 248, 0.45);
+  box-shadow:
+    0 6px 18px rgba(66, 133, 244, 0.24),
+    0 2px 6px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+[data-ax-theme='dark'] .ax-sidebar-launcher[data-open='true'] {
+  border-color: rgba(168, 199, 250, 0.34);
+  color: #ffffff;
+  box-shadow:
+    0 6px 20px rgba(66, 133, 244, 0.38),
+    0 0 0 2px rgba(138, 180, 248, 0.22);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -655,6 +696,8 @@ textarea.ax-input {
   gap: 1px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Portaled out of the drawer, so it must opt back into hit-testing. */
+  pointer-events: auto;
   margin: 0;
   padding: 7px;
   border: 1px solid var(--ax-border);
@@ -750,6 +793,7 @@ textarea.ax-input {
 .ax-conv-sentinel {
   display: flex;
   height: 24px;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   color: var(--ax-text-muted);

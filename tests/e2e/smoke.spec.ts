@@ -5,6 +5,8 @@ import { resolve } from 'node:path';
 const EXTENSION_PATH = resolve(process.cwd(), '.output/chrome-mv3');
 const GEMINI_PAGE = 'https://gemini.google.com/app/conv-1?theme=dark&clean=1';
 const MOCK_PROVIDER = 'http://127.0.0.1:11435';
+// The fixture runs in Gemini's dark theme, so the jump uses the dark accent.
+const JUMP_FLASH = 'rgb(168, 199, 250)';
 
 // Conversation menu items that Gemini's DOM adapter cannot provide. They must
 // never render, while folder rename/delete stay available as local folder tools.
@@ -32,6 +34,26 @@ async function installRoutes(target: BrowserContext): Promise<void> {
     }
     await route.fulfill({ status: 200, body: '' });
   });
+}
+
+async function expectJumpFlash(page: Page, selector: string): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        page.evaluate((target) => {
+          const node = document.querySelector(target);
+          if (!node) return null;
+          const turn = node.closest('.conversation-container');
+          const colors = [node, turn]
+            .filter((element): element is Element => element !== null)
+            .map((element) => getComputedStyle(element).outlineColor);
+          return (
+            colors.find((color) => color !== 'rgba(0, 0, 0, 0)' && color !== 'rgb(0, 0, 0)') ?? null
+          );
+        }, selector),
+      { timeout: 3_000 },
+    )
+    .toBe(JUMP_FLASH);
 }
 
 async function openSidebar(page: Page): Promise<void> {
@@ -90,7 +112,24 @@ function settingToggle(page: Page, label: string) {
     .getByRole('switch');
 }
 
+async function clearConversationCache(): Promise<void> {
+  const [worker] = context.serviceWorkers();
+  if (!worker) return;
+  await worker
+    .evaluate(() => {
+      const api = (
+        globalThis as unknown as {
+          chrome: { storage: { local: { remove: (key: string) => Promise<void> } } };
+        }
+      ).chrome;
+      return api.storage.local.remove('anexo:gemini-conversation-cache');
+    })
+    .catch(() => {});
+}
+
 async function newGeminiPage(options: { openSidebar?: boolean; url?: string } = {}): Promise<Page> {
+  // Tests share one extension profile; drop cached titles from prior tests.
+  await clearConversationCache();
   const page = await context.newPage();
   await page.goto(options.url ?? GEMINI_PAGE, { waitUntil: 'domcontentloaded' });
   if (options.openSidebar !== false) await openSidebar(page);
@@ -262,6 +301,94 @@ test('lists conversations and files one into a folder', async () => {
   await page.close();
 });
 
+test('keeps known history when Gemini collapses its sidebar', async () => {
+  const page = await newGeminiPage();
+  const sidebar = page.locator('#anexo-sidebar-host');
+  await expect(sidebar.locator('.ax-conv-row__link')).toHaveCount(3, { timeout: 20_000 });
+  // Let the local conversation cache flush before the sidebar rows disappear.
+  await page.waitForTimeout(1_200);
+
+  await page.goto('https://gemini.google.com/app/conv-2?theme=dark&collapsed=1', {
+    waitUntil: 'domcontentloaded',
+  });
+  await expect(page.locator('#anexo-sidebar-host .ax-sidebar-launcher')).toBeVisible({
+    timeout: 20_000,
+  });
+  await openSidebar(page);
+  await expect(sidebar.locator('.ax-conv-row__link')).toHaveCount(3, { timeout: 20_000 });
+  await expect(
+    sidebar
+      .locator('.ax-conv-row__link')
+      .filter({ hasText: 'Designing a local-first bookmark system' }),
+  ).toBeVisible();
+  await page.close();
+});
+
+test('expands a collapsed Gemini sidebar to read history, then restores it', async () => {
+  const page = await newGeminiPage();
+  const sidebar = page.locator('#anexo-sidebar-host');
+
+  await page.goto('https://gemini.google.com/app/conv-2?theme=dark&collapsed=1&toggle=1', {
+    waitUntil: 'domcontentloaded',
+  });
+  await expect(page.locator('#anexo-sidebar-host .ax-sidebar-launcher')).toBeVisible({
+    timeout: 20_000,
+  });
+  const sidenav = page.locator('bard-sidenav');
+  await expect(sidenav).toHaveClass(/collapsed/);
+  await expect(sidenav.locator('.conversation')).toHaveCount(0);
+
+  await openSidebar(page);
+  await expect(sidebar.locator('.ax-conv-row__link')).toHaveCount(3, { timeout: 20_000 });
+  await expect(
+    sidebar
+      .locator('.ax-conv-row__link')
+      .filter({ hasText: 'Designing a local-first bookmark system' }),
+  ).toBeVisible();
+
+  // The native sidebar is put back the way the user had it.
+  await expect(sidenav).toHaveClass(/collapsed/);
+  await expect(sidenav.locator('button[aria-expanded="false"]')).toBeVisible();
+  await page.close();
+});
+
+test('loads older conversations when the list reaches the bottom', async () => {
+  const page = await newGeminiPage();
+  const sidebar = page.locator('#anexo-sidebar-host');
+
+  await page.goto('https://gemini.google.com/app?theme=dark&lazy=1', {
+    waitUntil: 'domcontentloaded',
+  });
+  await expect(sidebar.locator('.ax-sidebar-launcher')).toBeVisible({ timeout: 20_000 });
+  await openSidebar(page);
+  await expect
+    .poll(() => sidebar.locator('.ax-conv-row__link').count(), { timeout: 20_000 })
+    .toBeGreaterThanOrEqual(30);
+  // Let the first page settle; earlier tests may have left cached titles.
+  await page.waitForTimeout(800);
+  const initialCount = await sidebar.locator('.ax-conv-row__link').count();
+
+  // Scrolling Anexo's list scrolls Gemini's native list, which appends a batch.
+  await sidebar.locator('.ax-conv-section').evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect
+    .poll(() => sidebar.locator('.ax-conv-row__link').count(), { timeout: 20_000 })
+    .toBeGreaterThan(initialCount + 10);
+  const firstBatchCount = await sidebar.locator('.ax-conv-row__link').count();
+
+  await sidebar.locator('.ax-conv-section').evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect
+    .poll(() => sidebar.locator('.ax-conv-row__link').count(), { timeout: 20_000 })
+    .toBeGreaterThan(firstBatchCount + 10);
+  await expect(
+    sidebar.locator('.ax-conv-row__link').filter({ hasText: 'Older conversation 070' }),
+  ).toBeVisible();
+  await page.close();
+});
+
 test('searches loaded titles and uses quick switch', async () => {
   const page = await newGeminiPage();
   const sidebar = page.locator('#anexo-sidebar-host');
@@ -397,14 +524,11 @@ test('builds the minimap and creates bookmarks and notes', async () => {
 
   const first = page.locator('#anexo-rail-host .ax-minimap .ax-outline-row').first();
   await first.locator('.ax-outline-row__main').click();
-  await expect(page.locator('user-query').first()).toHaveCSS('outline-color', 'rgb(11, 87, 208)');
+  await expectJumpFlash(page, 'user-query');
 
   const second = page.locator('#anexo-rail-host .ax-minimap .ax-outline-row').nth(1);
   await second.locator('.ax-outline-row__main').click();
-  await expect(page.locator('model-response').first()).toHaveCSS(
-    'outline-color',
-    'rgb(11, 87, 208)',
-  );
+  await expectJumpFlash(page, 'model-response');
 
   await first.getByRole('button', { name: 'Bookmark message' }).click();
 
@@ -422,6 +546,20 @@ test('builds the minimap and creates bookmarks and notes', async () => {
   await notes.getByRole('button', { name: 'Add note' }).click();
   await expect(notes.locator('.ax-note-row')).toHaveCount(1);
 
+  await page.close();
+});
+
+test('shows all messages when a chat has no text prompts', async () => {
+  const page = await newGeminiPage({
+    url: 'https://gemini.google.com/app/conv-assistant-only',
+  });
+  await openRailTab(page, 0, 'minimap');
+  await expect(page.locator('#anexo-rail-host .ax-outline-row')).toHaveCount(2, {
+    timeout: 15_000,
+  });
+  const tabs = page.locator('#anexo-rail-host .ax-subtab');
+  await expect(tabs.nth(0)).toBeDisabled();
+  await expect(tabs.nth(1)).toHaveAttribute('data-active', 'true');
   await page.close();
 });
 
@@ -671,6 +809,7 @@ test('configures BYOK and streams the optimizer and side chat', async () => {
 
   await options.getByPlaceholder('https://api.openai.com/v1').fill('http://127.0.0.1:11435/v1');
   await options.getByPlaceholder('gpt-5', { exact: true }).fill('mock-optimizer');
+  await options.locator('details.ax-disclosure summary').click();
   await options.locator('select').nth(1).selectOption('max');
   await options.locator('input[type="password"]').fill('test-key');
 

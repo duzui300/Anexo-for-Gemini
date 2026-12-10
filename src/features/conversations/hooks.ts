@@ -23,18 +23,11 @@ const PAGE_SIZE = 40;
 export function useConversationIndex(enabled: boolean) {
   return useInfiniteQuery({
     queryKey: conversationKeys.index,
-    queryFn: ({ pageParam }) => listConversationPage({ offset: pageParam, limit: PAGE_SIZE }),
-    initialPageParam: 0,
-    getNextPageParam: (lastPage) => {
-      if (lastPage.items.length === 0) return undefined;
-      if (lastPage.total !== null) {
-        const loaded = lastPage.offset + lastPage.items.length;
-        return loaded < lastPage.total ? loaded : undefined;
-      }
-      return lastPage.items.length < lastPage.limit
-        ? undefined
-        : lastPage.offset + lastPage.items.length;
-    },
+    queryFn: ({ pageParam }) => listConversationPage({ cursor: pageParam, limit: PAGE_SIZE }),
+    initialPageParam: null as string | null,
+    // The adapter returns the id of the last item it handed out; the next page
+    // starts after it. Ids survive Gemini re-ordering or growing its list.
+    getNextPageParam: (lastPage) => lastPage.cursor ?? undefined,
     enabled,
   });
 }

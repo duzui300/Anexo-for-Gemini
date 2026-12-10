@@ -24,8 +24,9 @@ Anexo account, subscription, or telemetry.
 
 ### Conversation organizer
 
-The spark launcher sits below Gemini's top bar and opens a floating organizer on the right. Folders,
-search, and the current conversation live here; Gemini's own sidebar stays untouched.
+The floating session organizer launcher sits below Gemini's top bar and opens the organizer drawer
+on the right. Folders, search, and the current conversation live here; Gemini's own sidebar stays
+untouched.
 
 ![Anexo conversation organizer on gemini.google.com](docs/images/gemini-organizer.png)
 
@@ -79,12 +80,17 @@ two-column ledger.
 
 Anexo reads Gemini's rendered page. It does not call Gemini's internal API.
 
-- **History and search** cover the conversation links Gemini has rendered in its sidebar, plus the
-  open conversation. Signed-out pages render no history, so only the open chat is indexed.
+- **History and search** cover the conversation rows Gemini has rendered in its sidebar, plus the
+  open conversation. When Gemini loads its sidebar collapsed, Anexo briefly expands it to read the
+  rows, restores the collapsed state, and keeps the titles in local extension storage so known
+  history survives reloads and browser restarts. Reaching the bottom of the organizer or session
+  board asks Gemini's own history list for another batch of older chats. Signed-out pages render no
+  history, so only the open chat is indexed.
 - **Native rename, star, archive, and delete are not available**, so those controls are not shown.
   Folder assignments, bookmarks, and notes are Anexo-local.
-- **Export and detailed message reads cover the open conversation only.** Off-screen chats would
-  require navigating Gemini.
+- **Export and detailed message reads cover the open conversation only.** Both classic Angular and
+  Gemini's newer Island UI (`declared-route-island-page`) transcript layouts are supported.
+  Off-screen chats would require navigating Gemini.
 - **Message timestamps are not available** in Gemini's DOM, so the timestamp feature is omitted.
 - **Projects/Gems** are not mirrored.
 - The page adapter is unofficial and may break when Gemini changes its DOM.
@@ -181,8 +187,10 @@ Anonymous Gemini has a prompt quota, so the live test may need a retry after a p
 
 - **The organizer or rail is missing.** Reload the Gemini tab after installing or updating. Check
   that the surface is enabled in the popup or Command Center.
-- **History is short or empty.** Anexo can only list chats Gemini has rendered in its sidebar.
-  Signed-out sessions have no saved history; the open conversation is still indexed.
+- **History is short or empty.** Anexo can only list chats Gemini has rendered in its sidebar or
+  that it has cached from an earlier visit. Signed-out sessions have no saved history; the open
+  conversation is still indexed. If the native sidebar is collapsed, Anexo expands it briefly
+  behind the organizer and restores it.
 - **Export is missing on a row.** Export is offered only for the conversation currently open.
 - **AI requests fail.** Open Options, grant host access to the provider, and use Test connection.
   Local providers such as Ollama and LM Studio do not require an API key.

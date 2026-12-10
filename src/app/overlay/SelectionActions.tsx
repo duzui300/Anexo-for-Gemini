@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Sparkles, StickyNote } from 'lucide-react';
-import { getMessageId, getMessageNodes, getMessageRole } from '@/gemini/selectors';
+import {
+  getMessageId,
+  getMessageNodes,
+  getMessageRole,
+  MESSAGE_SELECTOR,
+} from '@/gemini/selectors';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { MessageRole } from '@/data/schema';
 import { useConversationDetail } from '@/features/conversations/hooks';
@@ -29,15 +34,13 @@ function roleFrom(value: string | null): MessageRole {
 }
 
 function messageHost(element: Element): HTMLElement | null {
-  const direct = element.closest<HTMLElement>('user-query, model-response');
+  const direct = element.closest<HTMLElement>(MESSAGE_SELECTOR);
   if (direct) return direct;
 
   const container = element.closest<HTMLElement>('.conversation-container');
   if (!container) return null;
 
-  const messages = Array.from(
-    container.querySelectorAll<HTMLElement>('user-query, model-response'),
-  );
+  const messages = getMessageNodes(container);
   return messages.find((node) => node.contains(element)) ?? null;
 }
 
@@ -113,7 +116,8 @@ export function SelectionActions() {
       const domIndex = found >= 0 ? found : getMessageNodes().indexOf(host);
       const messageIndex = domIndex >= 0 ? domIndex : 0;
       const maxLeft = Math.max(90, window.innerWidth - 90);
-      const top = rect.top < 54 ? Math.min(window.innerHeight - 44, rect.bottom + 8) : rect.top - 46;
+      const top =
+        rect.top < 54 ? Math.min(window.innerHeight - 44, rect.bottom + 8) : rect.top - 46;
 
       setSnapshot({
         text,

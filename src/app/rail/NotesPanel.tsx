@@ -92,7 +92,8 @@ export function NotesPanel() {
     [db.notes, scope, conversationId],
   );
 
-  const showComposer = Boolean(target) && (composerOpen || Boolean(noteTarget) || notes.length === 0);
+  const showComposer =
+    Boolean(target) && (composerOpen || Boolean(noteTarget) || notes.length === 0);
 
   const save = async () => {
     const text = draft.trim().slice(0, 20_000);

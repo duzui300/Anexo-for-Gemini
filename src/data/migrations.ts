@@ -106,7 +106,10 @@ function rekeyRecord<T extends { id: string }>(record: Record<string, T>): Recor
 function repairIntegrity(db: AnexoDb): AnexoDb {
   const folders = rekeyRecord(db.folders);
   for (const folder of Object.values(folders)) {
-    if (folder.parentId !== null && (!Object.hasOwn(folders, folder.parentId) || folder.parentId === folder.id)) {
+    if (
+      folder.parentId !== null &&
+      (!Object.hasOwn(folders, folder.parentId) || folder.parentId === folder.id)
+    ) {
       folder.parentId = null;
     }
   }

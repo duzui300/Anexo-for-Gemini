@@ -15,7 +15,13 @@ All notable changes to this project are documented here. The format follows
   `user-query`/`model-response` turns, `bard-sidenav` history anchors, current-conversation detail
   and export, and live capability diagnostics in Command Center > About.
 - Google Material redesign: Google Sans stack, Google blue, a twelve-color Google Material folder
-  palette, light and dark tokens, pill controls, Material elevation, and a spark mark.
+  palette, light and dark tokens, pill controls, Material elevation, a redesigned annex-folder +
+  Gemini spark extension icon (`public/logo.svg` and `AnexoMark`), and a dedicated squircle session
+  organizer floating launcher (`SessionLauncherMark`).
+- Gemini Island UI (`<declared-route-island-page>`) transcript support: unified selectors for
+  `section[data-test-id="user-query"]` / `[data-test-id="model-response"]`, prompt/response text
+  extraction that strips thinking steps and action bars, deterministic positional turn IDs, and
+  ancestor scroll-container resolution for minimap jumps.
 - A deterministic Gemini fixture and `npm run test:live` smoke test against the real anonymous
   Gemini page.
 
@@ -38,6 +44,34 @@ All notable changes to this project are documented here. The format follows
 - Inline per-turn timestamps, because Gemini's DOM does not expose them.
 - Bulk ZIP export and bulk archive/delete/star actions.
 - Projects/Gems mirroring.
+
+### Fixed
+
+- Chat history now reads Gemini's current sidebar rows (`div.conversation` /
+  `[data-test-id="conversation"]`) and their `jslog` ids instead of anchors only, so signed-in
+  conversations appear when Gemini renders each row as a button.
+- The organizer index invalidates when a rendered row is added, removed, or renamed, so a lazily
+  filled sidebar no longer leaves the list empty.
+- Chat history no longer disappears when Gemini loads its sidebar collapsed to a 52px rail. The
+  adapter expands the rail just long enough to read the rows, caches their titles locally, and
+  restores the collapsed state; known history survives reloads and browser restarts.
+- The organizer and session board load older conversations by scrolling Gemini's own history list
+  in 20-row batches as the user reaches the bottom. The collapsed rail is restored after paging,
+  and a paged list is not reset while it is open.
+- Command Center > About now reports the Gemini sidebar state, rendered history-row count,
+  rendered message-node count, and extension version, and offers a Re-read history action that
+  awaits query refetches before re-probing capabilities.
+- The collapsed rail's rows keep their ids in `data-conversation-id` even when `jslog` is empty,
+  and blank titles from a collapsed re-render no longer overwrite cached titles.
+- The minimap falls back to all message roles for chats without text prompts (such as Deep Research
+  and attachment-only threads), detects code turns structurally via DOM `pre, code, code-block`
+  nodes (`hasCode`) instead of raw Markdown fences, and works on Gemini's Island UI as well as
+  `/b/<n>/app/<id>` and `/share/<id>` URLs.
+- Hardened state and DOM lifecycles: portaled the conversation row menu into `.ax-root` so Dark
+  Mode tokens apply, cleared the local conversation cache with a monotonic epoch guard on
+  `resetData()`, prevented `loadOlderHistory()` scroll self-invalidation, flushed deferred index
+  invalidations when surfaces close, guarded infinite-scroll `loadMore` against unmounted or stale
+  query races, and expanded transcript observation to include `characterData` and total text length.
 
 Historical entries below describe the original ChatGPT build and are kept as provenance for the
 codebase this port started from.

@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { browser } from 'wxt/browser';
+import { getSidebarConversationSignature, isNativeHistoryGrowing } from '@/gemini/conversations';
 import { createDebouncedObserver } from '@/gemini/observers';
 import { getConversationId, getMessageNodes } from '@/gemini/selectors';
 import { fetchDbSnapshot, watchDb } from '@/data/repository';
@@ -154,13 +155,22 @@ export async function boot(ctx?: BootContext): Promise<void> {
     // Keep React Query caches fresh as Gemini streams turns or swaps routes/sidebar history.
     let lastTranscriptSig = '';
     let lastSidebarSig = '';
+    let pendingIndexInvalidation = false;
+    const unsubscribeUi = useUiStore.subscribe((state) => {
+      const indexOpen = state.organizerOpen || state.boardOpen || state.paletteOpen;
+      if (!indexOpen && pendingIndexInvalidation && !isNativeHistoryGrowing()) {
+        pendingIndexInvalidation = false;
+        void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
+      }
+    });
     const domObserver = createDebouncedObserver(
       document.body,
       () => {
         const id = getConversationId();
         const nodes = getMessageNodes();
-        const lastLen = nodes.length > 0 ? (nodes[nodes.length - 1]?.textContent?.length ?? 0) : 0;
-        const transcriptSig = `${id ?? ''}:${nodes.length}:${lastLen}`;
+        let totalLen = 0;
+        for (const node of nodes) totalLen += node.textContent?.length ?? 0;
+        const transcriptSig = `${id ?? ''}:${nodes.length}:${totalLen}`;
         if (transcriptSig !== lastTranscriptSig) {
           lastTranscriptSig = transcriptSig;
           if (id) {
@@ -169,17 +179,37 @@ export async function boot(ctx?: BootContext): Promise<void> {
             });
           }
         }
-        const sidenav = document.querySelector('bard-sidenav');
-        const anchorCount = sidenav
-          ? sidenav.querySelectorAll('a[href*="/app/"], a[href*="/gem/"]').length
-          : 0;
-        const sidebarSig = `${id ?? ''}:${anchorCount}`;
+        const rowsSig = getSidebarConversationSignature();
+        // A collapsed Gemini sidebar removes its rows from the DOM. When the
+        // open transcript appears, refresh the index once so the current chat
+        // is added and cached even without sidebar rows.
+        const transcriptFallback = rowsSig === '' && nodes.length > 0 ? 'current' : '';
+        const sidebarSig = `${id ?? ''}:${rowsSig}:${transcriptFallback}`;
         if (sidebarSig !== lastSidebarSig) {
           lastSidebarSig = sidebarSig;
-          void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
+          // Older-history paging grows the native list. Refetching then would
+          // reset the infinite pages the organizer just loaded, so defer
+          // invalidation while a surface is showing the index.
+          const ui = useUiStore.getState();
+          const indexOpen = ui.organizerOpen || ui.boardOpen || ui.paletteOpen;
+          if (!isNativeHistoryGrowing()) {
+            if (indexOpen) {
+              pendingIndexInvalidation = true;
+            } else {
+              pendingIndexInvalidation = false;
+              void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
+            }
+          }
         }
       },
-      { debounceMs: 400 },
+      {
+        debounceMs: 400,
+        characterData: true,
+        // Gemini can bind conversation ids (jslog/href) a tick after inserting
+        // a history row, so child-list mutations alone miss the update.
+        attributes: true,
+        attributeFilter: ['jslog', 'href', 'aria-current', 'data-test-id', 'data-testid'],
+      },
     );
     domObserver.start();
 
@@ -202,6 +232,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
       booted = false;
       window.removeEventListener('pagehide', onPageHide);
       domObserver.stop();
+      unsubscribeUi();
       unsubscribeDb();
       unsubscribeStore();
       disposeTheme();

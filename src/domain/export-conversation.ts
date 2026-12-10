@@ -27,7 +27,11 @@ function timestampLabel(value: number | null): string {
 }
 
 export function conversationFileName(detail: ConversationDetail, extension: string): string {
-  const safeId = detail.id.replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase().slice(0, 8) || 'id';
+  const safeId =
+    detail.id
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .toLowerCase()
+      .slice(0, 8) || 'id';
   return `gemini-${slug(detail.title || 'untitled')}-${safeId}.${extension}`;
 }
 

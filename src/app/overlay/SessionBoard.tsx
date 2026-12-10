@@ -274,7 +274,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
 
   const index = useConversationIndex(true);
   const items = useMemo(() => conversationItems(index.data), [index.data]);
-  const total = index.data?.pages[0]?.total ?? null;
+  const total = index.data?.pages.at(-1)?.total ?? null;
   const serverSearch = useConversationSearch(debouncedQuery);
   const searchItems = useMemo(() => conversationItems(serverSearch.data), [serverSearch.data]);
   const immediateQuery = query.trim();
@@ -403,9 +403,39 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     ? serverSearch.isFetchingNextPage
     : index.isFetchingNextPage;
 
+  const loadingMoreRef = useRef(false);
+  const pendingMoreRef = useRef(false);
+  const mountedRef = useRef(true);
+  const queryVersionRef = useRef(0);
+  useEffect(() => {
+    queryVersionRef.current += 1;
+    pendingMoreRef.current = false;
+  }, [debouncedQuery]);
+  useEffect(
+    () => () => {
+      mountedRef.current = false;
+      pendingMoreRef.current = false;
+    },
+    [],
+  );
   const loadMore = () => {
-    if (debouncedQuery) void serverSearch.fetchNextPage();
-    else void index.fetchNextPage();
+    if (!hasNextPage) return;
+    if (loadingMoreRef.current) {
+      pendingMoreRef.current = true;
+      return;
+    }
+    loadingMoreRef.current = true;
+    const version = queryVersionRef.current;
+    const pending = debouncedQuery ? serverSearch.fetchNextPage() : index.fetchNextPage();
+    void pending.finally(() => {
+      loadingMoreRef.current = false;
+      if (pendingMoreRef.current && mountedRef.current && version === queryVersionRef.current) {
+        pendingMoreRef.current = false;
+        queueMicrotask(() => loadMoreRef.current());
+      } else {
+        pendingMoreRef.current = false;
+      }
+    });
   };
   const loadMoreRef = useRef(loadMore);
   loadMoreRef.current = loadMore;
@@ -421,7 +451,23 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasNextPage]);
+    // The sentinel is re-rendered after each page; re-observe the new node.
+  }, [hasNextPage, items.length]);
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || !hasNextPage) return;
+    const scroller = node.closest('.ax-board__main');
+    if (!(scroller instanceof HTMLElement)) return;
+    // A zero-height sentinel can miss the observer at the exact bottom edge.
+    const onScroll = () => {
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 80) {
+        loadMoreRef.current();
+      }
+    };
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', onScroll);
+  }, [hasNextPage, items.length]);
 
   const retry = () => {
     if (debouncedQuery) void serverSearch.refetch();

@@ -154,7 +154,9 @@ export function CommandPalette() {
         run: () => {
           void navigator.clipboard
             .writeText(new URL(buildConversationUrl(currentConversationId), location.origin).href)
-            .then(() => showToast({ message: t('toast.linkCopied'), tone: 'success', durationMs: 2200 }))
+            .then(() =>
+              showToast({ message: t('toast.linkCopied'), tone: 'success', durationMs: 2200 }),
+            )
             .catch(() => {});
         },
       });

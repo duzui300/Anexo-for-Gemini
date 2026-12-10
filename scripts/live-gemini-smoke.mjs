@@ -74,10 +74,35 @@ try {
   check((await page.locator('#anexo-overlay-host').count()) === 1, 'overlay host injected');
 
   console.log('3. Open the organizer and create a local folder');
+  // Current Gemini history rows are divs with the id in jslog, not anchors.
+  // Synthesize one on the real page to prove the adapter reads that shape.
+  const probeId = '0123456789abcdef';
+  await page.evaluate((id) => {
+    const nav =
+      globalThis.document.querySelector('bard-sidenav .chat-history') ??
+      globalThis.document.querySelector('bard-sidenav');
+    if (!nav) return;
+    const row = globalThis.document.createElement('div');
+    row.id = 'anexo-live-row-probe';
+    row.className = 'conversation';
+    row.setAttribute('jslog', JSON.stringify([`c_${id}`]));
+    const title = globalThis.document.createElement('span');
+    title.className = 'conversation-title';
+    title.textContent = 'Live row probe';
+    row.append(title);
+    nav.prepend(row);
+  }, probeId);
   await launcher.click();
   const panel = page.locator('#anexo-sidebar-host .ax-sidebar');
   await panel.waitFor({ state: 'visible', timeout: 10_000 });
   check(await panel.isVisible(), 'organizer opens on the real page');
+  const probeLink = panel.locator(`a.ax-conv-row__link[href="/app/${probeId}"]`);
+  await probeLink.waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {});
+  check(
+    await probeLink.isVisible().catch(() => false),
+    'current Gemini history rows (jslog, no anchor) are indexed',
+  );
+  await page.evaluate(() => globalThis.document.getElementById('anexo-live-row-probe')?.remove());
   await panel.locator('.ax-sidebar__new').click();
   await panel.locator('.ax-folder-form input').fill('Live QA');
   await panel.locator('.ax-folder-form button[type="submit"]').click();
@@ -108,7 +133,10 @@ try {
               return rect.width > 0 && rect.height > 0;
             }) ?? editors[0];
           const text = (editor?.textContent ?? '').trim();
-          return text.length === 0 || /^\/app\/[^/]+/.test(globalThis.location.pathname);
+          return (
+            text.length === 0 ||
+            globalThis.document.querySelector('user-query, model-response') !== null
+          );
         },
         { timeout },
       )
@@ -174,6 +202,9 @@ try {
       sidebarAnchors: [
         ...globalThis.document.querySelectorAll('bard-sidenav a[href^="/app/"]'),
       ].map((a) => a.getAttribute('href')),
+      sidebarRows: globalThis.document.querySelectorAll(
+        'bard-sidenav .conversation, bard-sidenav [data-test-id="conversation"]',
+      ).length,
       containers: globalThis.document.querySelectorAll('.conversation-container').length,
       queries: globalThis.document.querySelectorAll('user-query').length,
       rows: [...(shadow?.querySelectorAll('.ax-conv-row__link') ?? [])].map((a) => ({
