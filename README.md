@@ -5,7 +5,8 @@ conversations into folders, keep bookmarks and notes, navigate long threads with
 between chats in a session board, export the open conversation, and bring your own AI provider. No
 Anexo account, subscription, or telemetry.
 
-> Anexo for Gemini is an independent project. It is not affiliated with Google or Gemini.
+> Anexo for Gemini is the Gemini port of [Anexo (for ChatGPT)](https://github.com/duzui300/Anexo).
+> It is an independent project and is not affiliated with Google or Gemini.
 
 ## Contents
 

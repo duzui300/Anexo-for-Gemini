@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.6] - 2026-12-11
 
 ### Added
 
@@ -40,6 +40,8 @@ All notable changes to this project are documented here. The format follows
   never modified.
 - Host access is `https://gemini.google.com/*`, plus optional host access to the configured AI
   provider.
+- Raised default BYOK `maxOutputTokens` from `900` to `4096` and increased per-prompt output caps
+  (Side Chat and Session Copilot `4096`, Optimizer `2048`, Follow-ups `1024`).
 
 ### Removed
 
@@ -77,12 +79,14 @@ All notable changes to this project are documented here. The format follows
   invalidations when surfaces close, guarded infinite-scroll `loadMore` against unmounted or stale
   query races, guarded `storage.onChanged` and `runtime.onMessage` teardown on extension reload,
   and expanded transcript observation to include `characterData` and total text length.
-- Prompt palette (`//`) and composer insertion now verify the editor actually updated after
-  `document.execCommand`, blur any active Shadow DOM overlay input first, and fall back to a
-  synthetic `paste` event and direct DOM write when Gemini's editor ignores `execCommand`.
+- Prompt palette (`//`) and composer insertion now blur any active Shadow DOM overlay input,
+  synchronously dispatch `selectionchange` after selecting the composer contents, and emit a single
+  `document.execCommand('insertText')` (with direct DOM fallback only when unavailable) so Gemini's
+  async editor cleanly replaces `//` without duplicating text.
 
-Historical entries below describe the original ChatGPT build and are kept as provenance for the
-codebase this port started from.
+Historical entries below describe the original ChatGPT build
+([Anexo](https://github.com/duzui300/Anexo)) and are kept as provenance for the codebase this port
+started from.
 
 ## [0.3.3] - 2026-12-10
 
