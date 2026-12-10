@@ -36,36 +36,38 @@ describe('getComposerText', () => {
 });
 
 describe('setComposerText', () => {
-  it('falls back to writing the editor when execCommand returns true as a no-op', () => {
-    renderComposer('<p>//</p>', false);
-    const original = document.execCommand;
-    document.execCommand = vi.fn(() => true);
-    try {
-      expect(setComposerText('Review this diff carefully.')).toBe(true);
-      expect(getComposerText()).toBe('Review this diff carefully.');
-    } finally {
-      document.execCommand = original;
-    }
-  });
-
-  it('never duplicates text when execCommand leaves a stray slash prefix', () => {
+  it('dispatches selectionchange before a single insertText without double-pasting async editors', () => {
     renderComposer('<p>//</p>', false);
     const composer = document.querySelector<HTMLElement>('.ql-editor')!;
+    const events: string[] = [];
+    const onSelectionChange = () => events.push('selectionchange');
+    const onPaste = () => events.push('paste');
+    document.addEventListener('selectionchange', onSelectionChange);
+    composer.addEventListener('paste', onPaste);
+
     const original = document.execCommand;
-    document.execCommand = vi.fn((cmd: string, _ui?: boolean, value?: string) => {
-      if (cmd === 'delete') {
-        composer.innerHTML = '<p>/</p>';
-        return true;
-      }
-      if (cmd === 'insertText' && value) {
-        composer.innerHTML = `<p>/${value}</p>`;
-        return true;
-      }
+    document.execCommand = vi.fn((cmd: string) => {
+      events.push(`exec:${cmd}`);
+      // Simulate an async editor (e.g. Lexical) that commits DOM after this tick.
       return true;
     });
     try {
       expect(setComposerText('@Desktop Commander @pstack')).toBe(true);
-      expect(getComposerText()).toBe('@Desktop Commander @pstack');
+      expect(events).toEqual(['selectionchange', 'exec:insertText']);
+    } finally {
+      document.execCommand = original;
+      document.removeEventListener('selectionchange', onSelectionChange);
+      composer.removeEventListener('paste', onPaste);
+    }
+  });
+
+  it('falls back to writing the editor when execCommand returns false', () => {
+    renderComposer('<p>//</p>', false);
+    const original = document.execCommand;
+    document.execCommand = vi.fn(() => false);
+    try {
+      expect(setComposerText('Review this diff carefully.')).toBe(true);
+      expect(getComposerText()).toBe('Review this diff carefully.');
     } finally {
       document.execCommand = original;
     }

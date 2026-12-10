@@ -5,10 +5,6 @@ function readEditableText(composer: HTMLElement): string {
   return raw.trim().length === 0 ? '' : raw;
 }
 
-function normalizeForCompare(text: string): string {
-  return text.replace(/\r\n/g, '\n').replace(/\u200b/g, '').trim();
-}
-
 function selectAllIn(composer: HTMLElement): void {
   const selection = window.getSelection();
   if (!selection) return;
@@ -16,6 +12,11 @@ function selectAllIn(composer: HTMLElement): void {
   range.selectNodeContents(composer);
   selection.removeAllRanges();
   selection.addRange(range);
+  // Rich-text editors (Lexical on Island UI, Quill) track selection via
+  // `selectionchange`, which fires asynchronously on its own. Dispatching it
+  // synchronously ensures the editor's internal selection covers the full
+  // contents (e.g. `//`) before `execCommand` replaces it.
+  document.dispatchEvent(new Event('selectionchange'));
 }
 
 function collapseToEnd(composer: HTMLElement): void {
@@ -53,24 +54,6 @@ function writeDirectDom(composer: HTMLElement, text: string): void {
   collapseToEnd(composer);
 }
 
-function trySyntheticPaste(composer: HTMLElement, text: string): boolean {
-  if (typeof ClipboardEvent !== 'function' || typeof DataTransfer !== 'function') return false;
-  try {
-    selectAllIn(composer);
-    const data = new DataTransfer();
-    data.setData('text/plain', text);
-    const event = new ClipboardEvent('paste', {
-      bubbles: true,
-      cancelable: true,
-      clipboardData: data,
-    });
-    composer.dispatchEvent(event);
-    return normalizeForCompare(readEditableText(composer)) === normalizeForCompare(text);
-  } catch {
-    return false;
-  }
-}
-
 export function getComposerText(): string {
   const composer = getComposer();
   if (!composer) return '';
@@ -104,40 +87,18 @@ export function setComposerText(text: string): boolean {
 
   const editableAttr = composer.getAttribute('contenteditable');
   if (composer.isContentEditable || editableAttr === 'true' || editableAttr === '') {
-    const expected = normalizeForCompare(text);
-
-    // Step 1: Clear existing content (e.g. `//`) through the editor's own
-    // selectAll + delete path before inserting, so rich-text editors (Quill,
-    // Lexical on Island UI) sync their internal selection state.
     selectAllIn(composer);
-    if (typeof document.execCommand === 'function') {
-      document.execCommand('selectAll', false);
-      document.execCommand('delete', false);
-    }
 
-    if (expected.length === 0) {
-      if (readEditableText(composer).length > 0) writeDirectDom(composer, '');
-      return true;
-    }
+    // Emit a single insertion command: React/Lexical editors apply `beforeinput`
+    // asynchronously, so checking innerText synchronously and firing a second
+    // paste/DOM fallback would duplicate the inserted text.
+    const inserted =
+      typeof document.execCommand === 'function' &&
+      (text === ''
+        ? document.execCommand('delete', false)
+        : document.execCommand('insertText', false, text));
 
-    // Step 2: Insert once via execCommand. Only attempt synthetic paste if
-    // execCommand did not insert anything; never paste on top of a partial
-    // insertion (which would duplicate the prompt text).
-    const beforeInsert = normalizeForCompare(readEditableText(composer));
-    let applied: boolean;
-    if (typeof document.execCommand === 'function') {
-      const ok = document.execCommand('insertText', false, text);
-      const afterInsert = normalizeForCompare(readEditableText(composer));
-      applied = ok && afterInsert === expected;
-
-      if (!applied && afterInsert === beforeInsert) {
-        applied = trySyntheticPaste(composer, text);
-      }
-    } else {
-      applied = trySyntheticPaste(composer, text);
-    }
-
-    if (!applied) {
+    if (!inserted) {
       writeDirectDom(composer, text);
     }
     return true;
