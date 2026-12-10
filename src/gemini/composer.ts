@@ -28,6 +28,31 @@ function collapseToEnd(composer: HTMLElement): void {
   selection.addRange(end);
 }
 
+function writeDirectDom(composer: HTMLElement, text: string): void {
+  if (composer.classList.contains('ql-editor')) {
+    composer.replaceChildren();
+    const lines = text.length > 0 ? text.split('\n') : [''];
+    for (const line of lines) {
+      const p = document.createElement('p');
+      if (line.length > 0) p.textContent = line;
+      else p.appendChild(document.createElement('br'));
+      composer.appendChild(p);
+    }
+    composer.classList.toggle('ql-blank', text.length === 0);
+  } else {
+    composer.textContent = text;
+  }
+  composer.dispatchEvent(
+    new InputEvent('input', {
+      bubbles: true,
+      inputType: text === '' ? 'deleteContentBackward' : 'insertText',
+      data: text || null,
+    }),
+  );
+  composer.dispatchEvent(new Event('change', { bubbles: true }));
+  collapseToEnd(composer);
+}
+
 function trySyntheticPaste(composer: HTMLElement, text: string): boolean {
   if (typeof ClipboardEvent !== 'function' || typeof DataTransfer !== 'function') return false;
   try {
@@ -61,7 +86,7 @@ export function setComposerText(text: string): boolean {
   if (!composer) return false;
 
   // Blur any active Shadow DOM overlay input (e.g. PromptPalette) before
-  // focusing Gemini's composer so execCommand/paste target the real editor.
+  // focusing Gemini's composer so editor commands target the real input.
   const active = document.activeElement;
   if (active instanceof HTMLElement && active !== composer) {
     active.blur();
@@ -80,47 +105,40 @@ export function setComposerText(text: string): boolean {
   const editableAttr = composer.getAttribute('contenteditable');
   if (composer.isContentEditable || editableAttr === 'true' || editableAttr === '') {
     const expected = normalizeForCompare(text);
-    selectAllIn(composer);
 
-    let applied = false;
+    // Step 1: Clear existing content (e.g. `//`) through the editor's own
+    // selectAll + delete path before inserting, so rich-text editors (Quill,
+    // Lexical on Island UI) sync their internal selection state.
+    selectAllIn(composer);
     if (typeof document.execCommand === 'function') {
-      const ok =
-        text === ''
-          ? document.execCommand('delete', false)
-          : document.execCommand('insertText', false, text);
-      // Verify the editor actually reflects `text`: Chrome + Shadow DOM overlays
-      // or React/Lexical editors (Island UI) can return `true` while leaving
-      // the previous text (`//`) untouched.
-      applied = ok && normalizeForCompare(readEditableText(composer)) === expected;
+      document.execCommand('selectAll', false);
+      document.execCommand('delete', false);
     }
 
-    if (!applied && text.length > 0) {
+    if (expected.length === 0) {
+      if (readEditableText(composer).length > 0) writeDirectDom(composer, '');
+      return true;
+    }
+
+    // Step 2: Insert once via execCommand. Only attempt synthetic paste if
+    // execCommand did not insert anything; never paste on top of a partial
+    // insertion (which would duplicate the prompt text).
+    const beforeInsert = normalizeForCompare(readEditableText(composer));
+    let applied: boolean;
+    if (typeof document.execCommand === 'function') {
+      const ok = document.execCommand('insertText', false, text);
+      const afterInsert = normalizeForCompare(readEditableText(composer));
+      applied = ok && afterInsert === expected;
+
+      if (!applied && afterInsert === beforeInsert) {
+        applied = trySyntheticPaste(composer, text);
+      }
+    } else {
       applied = trySyntheticPaste(composer, text);
     }
 
     if (!applied) {
-      if (composer.classList.contains('ql-editor')) {
-        composer.replaceChildren();
-        const lines = text.length > 0 ? text.split('\n') : [''];
-        for (const line of lines) {
-          const p = document.createElement('p');
-          if (line.length > 0) p.textContent = line;
-          else p.appendChild(document.createElement('br'));
-          composer.appendChild(p);
-        }
-        composer.classList.toggle('ql-blank', text.length === 0);
-      } else {
-        composer.textContent = text;
-      }
-      composer.dispatchEvent(
-        new InputEvent('input', {
-          bubbles: true,
-          inputType: text === '' ? 'deleteContentBackward' : 'insertText',
-          data: text || null,
-        }),
-      );
-      composer.dispatchEvent(new Event('change', { bubbles: true }));
-      collapseToEnd(composer);
+      writeDirectDom(composer, text);
     }
     return true;
   }

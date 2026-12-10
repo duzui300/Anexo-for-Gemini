@@ -47,4 +47,27 @@ describe('setComposerText', () => {
       document.execCommand = original;
     }
   });
+
+  it('never duplicates text when execCommand leaves a stray slash prefix', () => {
+    renderComposer('<p>//</p>', false);
+    const composer = document.querySelector<HTMLElement>('.ql-editor')!;
+    const original = document.execCommand;
+    document.execCommand = vi.fn((cmd: string, _ui?: boolean, value?: string) => {
+      if (cmd === 'delete') {
+        composer.innerHTML = '<p>/</p>';
+        return true;
+      }
+      if (cmd === 'insertText' && value) {
+        composer.innerHTML = `<p>/${value}</p>`;
+        return true;
+      }
+      return true;
+    });
+    try {
+      expect(setComposerText('@Desktop Commander @pstack')).toBe(true);
+      expect(getComposerText()).toBe('@Desktop Commander @pstack');
+    } finally {
+      document.execCommand = original;
+    }
+  });
 });
