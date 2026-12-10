@@ -19,8 +19,12 @@ export function resolveTheme(theme: Theme): ResolvedTheme {
   }
   if (
     root.classList.contains('light') ||
+    root.classList.contains('light-theme') ||
+    body?.classList.contains('light-theme') ||
     root.dataset.theme === 'light' ||
-    root.getAttribute('data-theme') === 'light'
+    root.getAttribute('data-theme') === 'light' ||
+    ((body?.classList.contains('theme-host') || document.querySelector('bard-sidenav') !== null) &&
+      !body?.classList.contains('dark-theme'))
   ) {
     return 'light';
   }

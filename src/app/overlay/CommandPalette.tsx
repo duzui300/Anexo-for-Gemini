@@ -19,6 +19,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { setComposerText } from '@/gemini/composer';
+import { buildConversationUrl } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { UiSettings } from '@/data/schema';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
@@ -112,13 +113,13 @@ export function CommandPalette() {
     const list: PaletteEntry[] = [];
     const push = (entry: Omit<PaletteEntry, 'group'>) => list.push({ ...entry, group: 'action' });
 
-    push({
-      id: 'action-organizer',
-      label: t('palette.openOrganizer'),
-      icon: FolderTree,
-      run: () => requestOrganizer('all'),
-    });
     if (settings.features.sidebar) {
+      push({
+        id: 'action-organizer',
+        label: t('palette.openOrganizer'),
+        icon: FolderTree,
+        run: () => requestOrganizer('all'),
+      });
       push({
         id: 'action-board',
         label: t('sidebar.openBoard'),
@@ -152,7 +153,7 @@ export function CommandPalette() {
       id: 'action-new-chat',
       label: t('palette.newChat'),
       icon: Plus,
-      run: () => window.location.assign('/app'),
+      run: () => window.location.assign(buildConversationUrl()),
     });
 
     if (settings.features.rightRail) {
@@ -184,7 +185,7 @@ export function CommandPalette() {
         icon: Link2,
         run: () => {
           void navigator.clipboard
-            .writeText(`https://gemini.google.com/app/${currentConversationId}`)
+            .writeText(new URL(buildConversationUrl(currentConversationId), location.origin).href)
             .catch(() => {});
         },
       });
@@ -227,12 +228,13 @@ export function CommandPalette() {
       icon: MessageSquare,
       run: () => {
         if (conversation.id === currentConversationId) return;
-        window.location.assign(`/app/${conversation.id}`);
+        window.location.assign(buildConversationUrl(conversation.id));
       },
     }));
   }, [currentConversationId, debouncedQuery, indexItems, query, serverItems]);
 
   const folderEntries = useMemo(() => {
+    if (!settings.features.sidebar) return [];
     const flattened = flattenFolderTree(buildFolderTree(db.folders), new Set());
     const names = new Map(Object.values(db.folders).map((folder) => [folder.id, folder.name]));
     const pathFor = (id: string): string => {
@@ -278,24 +280,23 @@ export function CommandPalette() {
       });
     }
     return entries;
-  }, [db.folders, requestOrganizer]);
+  }, [db.folders, requestOrganizer, settings.features.sidebar]);
 
-  const promptEntries = useMemo(
-    () =>
-      Object.values(db.prompts).map<PaletteEntry>((prompt) => ({
-        id: `prompt:${prompt.id}`,
-        group: 'prompt',
-        label: prompt.label,
-        hint: prompt.content.replace(/\s+/g, ' ').slice(0, 90),
-        icon: Sparkles,
-        run: () => {
-          if (setComposerText(prompt.content)) return;
-          setNotice(t('palette.noComposer'));
-          return false;
-        },
-      })),
-    [db.prompts],
-  );
+  const promptEntries = useMemo(() => {
+    if (!settings.features.promptLibrary) return [];
+    return Object.values(db.prompts).map<PaletteEntry>((prompt) => ({
+      id: `prompt:${prompt.id}`,
+      group: 'prompt',
+      label: prompt.label,
+      hint: prompt.content.replace(/\s+/g, ' ').slice(0, 90),
+      icon: Sparkles,
+      run: () => {
+        if (setComposerText(prompt.content)) return;
+        setNotice(t('palette.noComposer'));
+        return false;
+      },
+    }));
+  }, [db.prompts, settings.features.promptLibrary]);
 
   const groups = useMemo(() => {
     const byGroup: PaletteGroup[] = [

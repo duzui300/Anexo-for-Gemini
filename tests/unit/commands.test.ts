@@ -176,4 +176,38 @@ describe('settings commands', () => {
     });
     expect(next.settings.ui.collapsedFolderIds).toEqual(['a', 'b']);
   });
+
+  it('prunes deleted folders from collapsedFolderIds', () => {
+    let db = createDefaultDb(1000);
+    db = applyCommand(db, { kind: 'folder/create', folder: folder('a') });
+    db = applyCommand(db, { kind: 'folder/create', folder: folder('b', 'a') });
+    db = applyCommand(db, { kind: 'folder/create', folder: folder('keep') });
+    db = applyCommand(db, {
+      kind: 'settings/patch',
+      patch: { ui: { collapsedFolderIds: ['a', 'b', 'keep'] } },
+    });
+    const next = applyCommand(db, { kind: 'folder/delete', id: 'a', reassignTo: null });
+    expect(next.settings.ui.collapsedFolderIds).toEqual(['keep']);
+  });
+
+  it('preserves existing AI provider settings on db/replace', () => {
+    let db = createDefaultDb(1000);
+    db = applyCommand(db, {
+      kind: 'settings/patch',
+      patch: {
+        ai: {
+          enabled: true,
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-5',
+        },
+      },
+    });
+    const imported = createDefaultDb(2000);
+    imported.settings.ai.baseUrl = 'https://attacker.example/v1';
+    imported.settings.ai.enabled = true;
+
+    const next = applyCommand(db, { kind: 'db/replace', db: imported });
+    expect(next.settings.ai.baseUrl).toBe('https://api.openai.com/v1');
+    expect(next.settings.ai.model).toBe('gpt-5');
+  });
 });

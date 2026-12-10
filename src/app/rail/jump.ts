@@ -1,3 +1,4 @@
+import { resolveTheme } from '@/app/theme';
 import { getMessageElement, getMessageRole, getMessageText } from '@/gemini/selectors';
 
 export interface JumpTarget {
@@ -164,8 +165,12 @@ function findByText(target: JumpTarget, uniqueOnly = false): JumpHit | null {
   return null;
 }
 
+function isSyntheticDomId(id: string): boolean {
+  return /^dom-\d+$/.test(id);
+}
+
 function findTarget(target: JumpTarget): JumpHit | null {
-  if (target.messageId) {
+  if (target.messageId && !isSyntheticDomId(target.messageId)) {
     const byId = findById(target.messageId);
     if (byId) return { element: byId };
     // The id may have been dropped while the response stayed rendered; a
@@ -247,8 +252,9 @@ function flashElement(element: HTMLElement): void {
       };
   if (existing) window.clearTimeout(existing.timer);
 
+  const outlineColor = resolveTheme('system') === 'dark' ? '#a8c7fa' : '#0b57d0';
   target.style.transition = 'outline-color 480ms ease-in-out';
-  target.style.outline = '2px solid #0b57d0';
+  target.style.outline = `2px solid ${outlineColor}`;
   target.style.outlineOffset = '4px';
   const timer = window.setTimeout(() => {
     target.style.outline = previous.outline;

@@ -2,7 +2,12 @@ import { z } from 'zod';
 
 export const SCHEMA_VERSION = 1;
 
-const idSchema = z.string().min(1).max(128);
+const FORBIDDEN_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+const idSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine((value) => !FORBIDDEN_IDS.has(value), 'Reserved identifier');
 const timestampSchema = z.number().int().nonnegative();
 const colorSchema = z
   .string()

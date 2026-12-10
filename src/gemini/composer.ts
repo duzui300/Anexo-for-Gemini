@@ -4,7 +4,9 @@ export function getComposerText(): string {
   const composer = getComposer();
   if (!composer) return '';
   if (composer instanceof HTMLTextAreaElement) return composer.value;
-  return composer.innerText ?? composer.textContent ?? '';
+  if (composer.classList.contains('ql-blank')) return '';
+  const text = composer.innerText ?? composer.textContent ?? '';
+  return text === '\n' ? '' : text;
 }
 
 export function setComposerText(text: string): boolean {
@@ -30,13 +32,33 @@ export function setComposerText(text: string): boolean {
     selection?.addRange(range);
 
     const inserted =
-      typeof document.execCommand === 'function' && document.execCommand('insertText', false, text);
+      typeof document.execCommand === 'function' &&
+      (text === ''
+        ? document.execCommand('delete', false)
+        : document.execCommand('insertText', false, text));
 
     if (!inserted) {
-      composer.textContent = text;
+      if (composer.classList.contains('ql-editor')) {
+        composer.replaceChildren();
+        const lines = text.length > 0 ? text.split('\n') : [''];
+        for (const line of lines) {
+          const p = document.createElement('p');
+          if (line.length > 0) p.textContent = line;
+          else p.appendChild(document.createElement('br'));
+          composer.appendChild(p);
+        }
+        composer.classList.toggle('ql-blank', text.length === 0);
+      } else {
+        composer.textContent = text;
+      }
       composer.dispatchEvent(
-        new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }),
+        new InputEvent('input', {
+          bubbles: true,
+          inputType: text === '' ? 'deleteContentBackward' : 'insertText',
+          data: text || null,
+        }),
       );
+      composer.dispatchEvent(new Event('change', { bubbles: true }));
       const end = document.createRange();
       end.selectNodeContents(composer);
       end.collapse(false);

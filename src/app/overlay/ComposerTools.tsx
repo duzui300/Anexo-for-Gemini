@@ -36,10 +36,13 @@ export function ComposerTools() {
         setPosition(null);
         return;
       }
-      setPosition({
-        left: Math.round(rect.left + 8),
-        top: Math.round(rect.top - 30),
-      });
+      const next = {
+        left: Math.max(8, Math.round(rect.left + 8)),
+        top: Math.max(8, Math.round(rect.top - 30)),
+      };
+      setPosition((current) =>
+        current && current.left === next.left && current.top === next.top ? current : next,
+      );
     };
 
     update();
@@ -75,7 +78,10 @@ export function ComposerTools() {
     if (!promptsEnabled) return;
 
     const onInput = (event: Event) => {
-      if (event.target !== getComposer()) return;
+      const composer = getComposer();
+      if (!composer) return;
+      const target = event.target;
+      if (target !== composer && !(target instanceof Node && composer.contains(target))) return;
       if (getComposerText().trim() === '//') openPromptPalette();
     };
 

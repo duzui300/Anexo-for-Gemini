@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
+import { buildConversationUrl } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { useConversationDetail } from '@/features/conversations/hooks';
-import { t } from '@/i18n';
+import { getLocale, t } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore } from '@/stores/db-store';
 import { jumpToMessage } from './jump';
@@ -19,7 +20,7 @@ interface PendingJump {
 
 function dateLabel(value: number): string {
   try {
-    return new Date(value).toLocaleString();
+    return new Date(value).toLocaleString(getLocale());
   } catch {
     return '';
   }
@@ -73,7 +74,7 @@ export function BookmarksPanel() {
         role: bookmark.role,
       } satisfies PendingJump),
     );
-    window.location.assign(`/app/${bookmark.conversationId}`);
+    window.location.assign(buildConversationUrl(bookmark.conversationId));
   };
 
   const remove = async (id: string) => {

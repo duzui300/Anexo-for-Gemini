@@ -53,4 +53,14 @@ describe('buildConversationZip', () => {
     const names = Object.keys(unzipSync(result.bytes));
     expect(new Set(names).size).toBe(5);
   });
+
+  it('preserves Unicode titles and avoids case-insensitive filename collisions', () => {
+    const cjkA = { ...first, id: 'ABC12345', title: '日本語テスト' };
+    const cjkB = { ...second, id: 'abc12345', title: '日本語テスト' };
+    const result = buildConversationZip([cjkA, cjkB]);
+    const names = Object.keys(unzipSync(result.bytes));
+    const lowerNames = names.map((name) => name.toLowerCase());
+    expect(new Set(lowerNames).size).toBe(5);
+    expect(names.some((name) => name.includes('日本語テスト'))).toBe(true);
+  });
 });

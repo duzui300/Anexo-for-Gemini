@@ -185,7 +185,7 @@ export const zhCN: Record<MessageKey, string> = {
   'settings.language': '语言',
   'settings.languageAuto': '自动（跟随浏览器）',
   'settings.sidebar': '会话管理',
-  'settings.sidebarDesc': '显示 Anexo 叶子按钮，以及文件夹和会话管理面板。',
+  'settings.sidebarDesc': '显示 Anexo 图标按钮，以及文件夹和会话管理面板。',
   'settings.rightRail': '右侧面板',
   'settings.rightRailDesc': '启用导航图、书签和笔记面板。',
   'settings.minimap': '导航图',

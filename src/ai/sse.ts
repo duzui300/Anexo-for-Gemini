@@ -82,7 +82,7 @@ export function extractChatChunk(payload: unknown): ChatChunk {
   return {
     text,
     usage: record.usage ?? null,
-    done: finishReason !== undefined && finishReason !== null,
+    done: typeof finishReason === 'string' && finishReason.length > 0,
   };
 }
 

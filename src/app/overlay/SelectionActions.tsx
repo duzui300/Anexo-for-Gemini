@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Sparkles, StickyNote } from 'lucide-react';
-import { getMessageId, getMessageRole, getTurnIndex } from '@/gemini/selectors';
+import { getMessageId, getMessageNodes, getMessageRole } from '@/gemini/selectors';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { MessageRole } from '@/data/schema';
 import { useConversationDetail } from '@/features/conversations/hooks';
@@ -110,12 +110,14 @@ export function SelectionActions() {
         (message) => message.role === 'user' || message.role === 'assistant',
       );
       const found = messageId ? messages.findIndex((message) => message.id === messageId) : -1;
-      const messageIndex = found >= 0 ? found : (getTurnIndex(element) ?? 0);
+      const domIndex = found >= 0 ? found : getMessageNodes().indexOf(host);
+      const messageIndex = domIndex >= 0 ? domIndex : 0;
       const maxLeft = Math.max(90, window.innerWidth - 90);
+      const top = rect.top < 54 ? Math.min(window.innerHeight - 44, rect.bottom + 8) : rect.top - 46;
 
       setSnapshot({
         text,
-        top: Math.max(8, rect.top - 46),
+        top: Math.max(8, top),
         left: Math.min(Math.max(rect.left + rect.width / 2, 90), maxLeft),
         messageId,
         messageIndex,
@@ -201,7 +203,7 @@ export function SelectionActions() {
       aria-label={t('selection.title')}
       onMouseDown={(event) => event.preventDefault()}
     >
-      {settings.features.notes ? (
+      {settings.features.rightRail && settings.features.notes ? (
         <button type="button" onClick={addNote}>
           <StickyNote size={13} />
           {t('selection.note')}

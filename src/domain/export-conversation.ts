@@ -9,8 +9,9 @@ function messagesOf(detail: ConversationDetail): ConversationMessage[] {
 function slug(value: string): string {
   return (
     value
+      .normalize('NFKC')
       .toLowerCase()
-      .replace(/[^a-z0-9一-鿿]+/g, '-')
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 60) || 'chat'
   );
@@ -26,7 +27,7 @@ function timestampLabel(value: number | null): string {
 }
 
 export function conversationFileName(detail: ConversationDetail, extension: string): string {
-  const safeId = detail.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 8) || 'id';
+  const safeId = detail.id.replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase().slice(0, 8) || 'id';
   return `gemini-${slug(detail.title || 'untitled')}-${safeId}.${extension}`;
 }
 

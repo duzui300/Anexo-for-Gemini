@@ -41,14 +41,18 @@ export type DbCommand =
   | { kind: 'db/replace'; db: AnexoDb }
   | { kind: 'db/reset' };
 
+function own<T>(record: Record<string, T>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 function assertFolder(db: AnexoDb, id: string): Folder {
-  const folder = db.folders[id];
+  const folder = own(db.folders, id);
   if (!folder) throw new Error(`Folder not found: ${id}`);
   return folder;
 }
 
 function assertParent(db: AnexoDb, parentId: string | null): void {
-  if (parentId !== null && !db.folders[parentId]) {
+  if (parentId !== null && !Object.hasOwn(db.folders, parentId)) {
     throw new Error(`Parent folder not found: ${parentId}`);
   }
 }
@@ -83,7 +87,7 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
 
   switch (command.kind) {
     case 'folder/create': {
-      if (db.folders[command.folder.id]) {
+      if (Object.hasOwn(db.folders, command.folder.id)) {
         throw new Error(`Folder already exists: ${command.folder.id}`);
       }
       assertParent(db, command.folder.parentId);
@@ -111,7 +115,9 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
       assertFolder(db, command.id);
       const removed = descendantIds(db, command.id);
       const reassignTo =
-        command.reassignTo && !removed.has(command.reassignTo) && db.folders[command.reassignTo]
+        command.reassignTo &&
+        !removed.has(command.reassignTo) &&
+        Object.hasOwn(db.folders, command.reassignTo)
           ? command.reassignTo
           : null;
 
@@ -122,6 +128,9 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
         if (reassignTo) db.conversationFolders[conversationId] = reassignTo;
         else delete db.conversationFolders[conversationId];
       }
+      db.settings.ui.collapsedFolderIds = db.settings.ui.collapsedFolderIds.filter(
+        (id) => !removed.has(id),
+      );
       return db;
     }
 
@@ -147,7 +156,7 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
     }
 
     case 'bookmark/add': {
-      if (db.bookmarks[command.bookmark.id]) {
+      if (Object.hasOwn(db.bookmarks, command.bookmark.id)) {
         throw new Error(`Bookmark already exists: ${command.bookmark.id}`);
       }
       db.bookmarks[command.bookmark.id] = command.bookmark;
@@ -160,13 +169,15 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
     }
 
     case 'note/add': {
-      if (db.notes[command.note.id]) throw new Error(`Note already exists: ${command.note.id}`);
+      if (Object.hasOwn(db.notes, command.note.id)) {
+        throw new Error(`Note already exists: ${command.note.id}`);
+      }
       db.notes[command.note.id] = command.note;
       return db;
     }
 
     case 'note/update': {
-      const note = db.notes[command.id];
+      const note = own(db.notes, command.id);
       if (!note) throw new Error(`Note not found: ${command.id}`);
       db.notes[command.id] = { ...note, ...command.patch, updatedAt: Date.now() };
       return db;
@@ -178,7 +189,7 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
     }
 
     case 'prompt/add': {
-      if (db.prompts[command.prompt.id]) {
+      if (Object.hasOwn(db.prompts, command.prompt.id)) {
         throw new Error(`Prompt already exists: ${command.prompt.id}`);
       }
       db.prompts[command.prompt.id] = command.prompt;
@@ -186,7 +197,7 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
     }
 
     case 'prompt/update': {
-      const prompt = db.prompts[command.id];
+      const prompt = own(db.prompts, command.id);
       if (!prompt) throw new Error(`Prompt not found: ${command.id}`);
       db.prompts[command.id] = { ...prompt, ...command.patch, updatedAt: Date.now() };
       return db;
@@ -218,7 +229,11 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
     }
 
     case 'db/replace': {
-      return structuredClone(command.db);
+      const replaced = structuredClone(command.db);
+      // Preserve local AI provider config on backup import so untrusted backups
+      // cannot redirect stored API keys to another endpoint.
+      replaced.settings.ai = structuredClone(current.settings.ai);
+      return replaced;
     }
 
     case 'db/reset': {

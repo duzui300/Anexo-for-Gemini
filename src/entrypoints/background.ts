@@ -21,13 +21,25 @@ export default defineBackground(() => {
     }
   });
 
-  registerRequestHandler(async (message) => {
+  registerRequestHandler(async (message, sender) => {
+    const isExtensionPage = (sender.url ?? '').startsWith(browser.runtime.getURL(''));
     switch (message.type) {
       case 'db:snapshot':
         return getDb();
       case 'db:command':
+        if (
+          message.command.kind === 'settings/patch' &&
+          message.command.patch &&
+          'ai' in message.command.patch &&
+          !isExtensionPage
+        ) {
+          throw new Error('AI settings can only be changed from extension pages.');
+        }
         return dispatchCommand(message.command);
       case 'ai:test':
+        if (!isExtensionPage) {
+          throw new Error('AI connection tests can only run from extension pages.');
+        }
         return testAiConnection();
       case 'ui:openOptions':
         await browser.runtime.openOptionsPage();

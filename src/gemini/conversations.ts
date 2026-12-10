@@ -41,7 +41,7 @@ export interface ConversationListOptions {
   archived?: boolean;
 }
 
-const HISTORY_ANCHOR_SELECTOR = 'a[href^="/app/"]';
+const HISTORY_ANCHOR_SELECTOR = 'a[href*="/app/"], a[href*="/gem/"]';
 
 function summaryFor(id: string, title: string): ConversationSummary {
   return {

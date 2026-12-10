@@ -19,11 +19,15 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function readStored(): Promise<{ db: AnexoDb; existed: boolean }> {
+async function readStored(): Promise<{ db: AnexoDb; existed: boolean; recovered: boolean }> {
   const stored = await browser.storage.local.get(DB_KEY);
   const raw = stored[DB_KEY];
   try {
-    return { db: normalizeDb(raw) ?? createDefaultDb(), existed: raw !== undefined };
+    return {
+      db: normalizeDb(raw) ?? createDefaultDb(),
+      existed: raw !== undefined,
+      recovered: false,
+    };
   } catch (error) {
     if (error instanceof DbTooNewError) {
       log.error('Stored Anexo data was created by a newer version; refusing to overwrite', error);
@@ -31,33 +35,34 @@ async function readStored(): Promise<{ db: AnexoDb; existed: boolean }> {
     }
     log.error('Stored Anexo data could not be read; preserving a backup and starting clean', error);
     await backupRaw(raw);
-    return { db: createDefaultDb(), existed: raw !== undefined };
+    return { db: createDefaultDb(), existed: raw !== undefined, recovered: true };
   }
 }
 
 async function backupRaw(raw: unknown): Promise<void> {
   if (raw === undefined) return;
   try {
+    await pruneBackups(MAX_BACKUPS - 1);
     await browser.storage.local.set({ [`${BACKUP_PREFIX}${Date.now()}`]: raw });
-    await pruneBackups();
   } catch (error) {
     log.error('Failed to write Anexo backup', error);
   }
 }
 
-async function pruneBackups(): Promise<void> {
+async function pruneBackups(keep: number = MAX_BACKUPS): Promise<void> {
   const all = await browser.storage.local.get(null);
   const keys = Object.keys(all)
     .filter((key) => key.startsWith(BACKUP_PREFIX))
     .sort();
-  const excess = keys.slice(0, Math.max(0, keys.length - MAX_BACKUPS));
+  const excess = keys.slice(0, Math.max(0, keys.length - Math.max(0, keep)));
   if (excess.length > 0) await browser.storage.local.remove(excess);
 }
 
 export async function initDb(): Promise<AnexoDb> {
   return enqueue(async () => {
-    const { db, existed } = await readStored();
-    if (!existed) {
+    if (cached) return cached;
+    const { db, existed, recovered } = await readStored();
+    if (!existed || recovered) {
       await browser.storage.local.set({ [DB_KEY]: db });
     }
     cached = db;
@@ -76,7 +81,11 @@ export async function dispatchCommand(command: DbCommand): Promise<AnexoDb> {
     if (command.kind === 'db/replace' || command.kind === 'db/reset') {
       await backupRaw(current);
     }
-    const next = applyCommand(current, command);
+    const sanitizedCommand =
+      command.kind === 'db/replace'
+        ? { ...command, db: normalizeDb(command.db) ?? createDefaultDb() }
+        : command;
+    const next = applyCommand(current, sanitizedCommand);
     next.revision = current.revision + 1;
     next.updatedAt = Date.now();
     const validated = DbSchema.parse(next);

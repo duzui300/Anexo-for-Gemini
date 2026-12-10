@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckSquare, Download, MoreHorizontal, Plus, Square } from 'lucide-react';
 import { GeminiApiError, getConversation } from '@/gemini/conversations';
+import { buildConversationUrl } from '@/gemini/navigation';
 import { getConversationId } from '@/gemini/selectors';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { Folder } from '@/data/schema';
@@ -115,6 +116,37 @@ export function ConversationSection({
   }, [copiedId]);
 
   useEffect(() => {
+    if (!exportNotice) return;
+    const timer = window.setTimeout(() => setExportNotice(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [exportNotice]);
+
+  useEffect(() => {
+    setSelecting(false);
+    setSelectedIds(new Set());
+  }, [selected, searchQuery, bulkEnabled]);
+
+  useEffect(() => {
+    const visible = new Set(items.map((item) => item.id));
+    setSelectedIds((current) => {
+      if (current.size === 0) return current;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of current) {
+        if (visible.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [items]);
+
+  useEffect(() => {
+    if (bulkMoveTarget !== 'unfiled' && !Object.hasOwn(folders, bulkMoveTarget)) {
+      setBulkMoveTarget('unfiled');
+    }
+  }, [bulkMoveTarget, folders]);
+
+  useEffect(() => {
     if (!menuId) return;
     const close = () => setMenuId(null);
     const onPointerDown = (event: PointerEvent) => {
@@ -186,7 +218,7 @@ export function ConversationSection({
 
   const copyLink = async (id: string) => {
     try {
-      await navigator.clipboard.writeText(`https://gemini.google.com/app/${id}`);
+      await navigator.clipboard.writeText(new URL(buildConversationUrl(id), location.origin).href);
       setCopiedId(id);
     } catch {
       setCopiedId(null);
@@ -209,7 +241,6 @@ export function ConversationSection({
       );
     } catch {
       setExportNotice(t('sidebar.exportFailed'));
-      window.setTimeout(() => setExportNotice(null), 3000);
     } finally {
       setExportingId(null);
     }
@@ -229,12 +260,18 @@ export function ConversationSection({
     });
   };
 
-  const bulkMove = () => {
-    const target = bulkMoveTarget === 'unfiled' ? null : bulkMoveTarget;
-    for (const id of selectedIds) {
-      void dispatchAndCommit({ kind: 'conversation/move', conversationId: id, folderId: target });
-    }
+  const bulkMove = async () => {
+    const target =
+      bulkMoveTarget === 'unfiled' || !Object.hasOwn(folders, bulkMoveTarget)
+        ? null
+        : bulkMoveTarget;
+    const ids = Array.from(selectedIds);
     setSelectedIds(new Set());
+    await Promise.allSettled(
+      ids.map((id) =>
+        dispatchAndCommit({ kind: 'conversation/move', conversationId: id, folderId: target }),
+      ),
+    );
   };
 
   const emptyText = searchQuery
@@ -262,7 +299,7 @@ export function ConversationSection({
           ) : null}
           <a
             className="ax-icon-btn"
-            href="/app"
+            href={buildConversationUrl()}
             title={t('sidebar.newChat')}
             aria-label={t('sidebar.newChat')}
             onClick={() => {
@@ -328,7 +365,7 @@ export function ConversationSection({
                       />
                     </label>
                   ) : null}
-                  <a className="ax-conv-row__link" href={`/app/${conversation.id}`}>
+                  <a className="ax-conv-row__link" href={buildConversationUrl(conversation.id)}>
                     {assigned ? (
                       <span
                         className="ax-folder-dot ax-folder-dot--small"
@@ -458,7 +495,7 @@ export function ConversationSection({
               type="button"
               className="ax-btn"
               disabled={selectedIds.size === 0}
-              onClick={bulkMove}
+              onClick={() => void bulkMove()}
             >
               {t('sidebar.bulkMove')}
             </button>

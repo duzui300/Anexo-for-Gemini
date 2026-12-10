@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { GeminiApiError } from '@/gemini/conversations';
+import { buildConversationUrl } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { Folder as FolderRecord } from '@/data/schema';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
@@ -160,7 +161,7 @@ function BoardCard({
           className="ax-board-card__folder"
           data-board-move-trigger
           aria-expanded={menuOpen}
-          aria-controls="ax-board-move-menu"
+          aria-controls={menuOpen ? 'ax-board-move-menu' : undefined}
           aria-label={`${t('sidebar.moveTo')}: ${chipLabel}`}
           title={chipLabel}
           onClick={(event) => {
@@ -181,7 +182,7 @@ function BoardCard({
           className="ax-board-card__move"
           data-board-move-trigger
           aria-expanded={menuOpen}
-          aria-controls="ax-board-move-menu"
+          aria-controls={menuOpen ? 'ax-board-move-menu' : undefined}
           aria-label={t('sidebar.moveTo')}
           title={t('sidebar.moveTo')}
           onClick={(event) => {
@@ -195,7 +196,7 @@ function BoardCard({
 
       <a
         className="ax-board-card__title"
-        href={`/app/${conversation.id}`}
+        href={buildConversationUrl(conversation.id)}
         title={conversation.title}
         onClick={(event) => {
           event.preventDefault();
@@ -505,7 +506,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   const openConversation = (id: string) => {
     onClose();
     if (id === currentConversationId) return;
-    window.location.assign(`/app/${id}`);
+    window.location.assign(buildConversationUrl(id));
   };
 
   const startDrag = (event: DragEvent<HTMLElement>, id: string) => {
@@ -522,7 +523,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   };
 
   const dragOverTarget = (event: DragEvent<HTMLElement>, target: string) => {
-    if (!event.dataTransfer.types.includes('text/plain')) return;
+    if (!event.dataTransfer.types.includes(DRAG_MIME)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     setDropTarget(target);

@@ -337,6 +337,7 @@ export function PromptLibrary() {
           ref={importRef}
           type="file"
           accept="application/json"
+          tabIndex={-1}
           className="ax-visually-hidden"
           onChange={(event) => void onImport(event)}
         />
@@ -373,6 +374,8 @@ export function PromptLibrary() {
               <button
                 type="button"
                 className={`ax-btn${confirmId === prompt.id ? ' ax-btn--danger' : ''}`}
+                title={confirmId === prompt.id ? t('common.confirm') : t('common.delete')}
+                aria-label={confirmId === prompt.id ? t('common.confirm') : t('common.delete')}
                 onClick={() => void remove(prompt.id)}
               >
                 <Trash2 size={13} />

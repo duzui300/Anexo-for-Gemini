@@ -65,6 +65,14 @@ describe('extractChatChunk', () => {
     expect(extractChatChunk({ choices: [{ message: { content: 'full' } }] }).text).toBe('full');
   });
 
+  it('does not treat an empty-string finish_reason as stream completion', () => {
+    expect(
+      extractChatChunk({
+        choices: [{ delta: { content: 'hi' }, finish_reason: '' }],
+      }),
+    ).toEqual({ text: 'hi', usage: null, done: false });
+  });
+
   it('ignores malformed SSE data', () => {
     expect(parseSseJson('{oops')).toBeNull();
     expect(parseSseJson('[DONE]')).toBeNull();

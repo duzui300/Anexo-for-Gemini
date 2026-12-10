@@ -46,6 +46,7 @@ function RenameInput({
   const cancelled = useRef(false);
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
     if (event.key === 'Enter') {
       event.preventDefault();
       event.currentTarget.blur();
@@ -152,6 +153,7 @@ function FolderRow({
         role="button"
         tabIndex={0}
         onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
             onSelect();

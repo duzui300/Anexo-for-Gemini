@@ -27,19 +27,26 @@ function authHeaders(config: ProviderConfig, accept: string): Record<string, str
 }
 
 function requestBody(config: ProviderConfig, options: CompletionOptions): Record<string, unknown> {
+  const maxTokens = options.maxTokens ?? config.maxOutputTokens;
+  const usesReasoning = config.reasoningEffort !== 'default' || config.thinkingBudget > 0;
   const body: Record<string, unknown> = {
     model: config.model,
     messages: options.messages,
-    temperature: options.temperature ?? config.temperature,
-    max_tokens: options.maxTokens ?? config.maxOutputTokens,
+    max_tokens: maxTokens,
     stream: options.stream ?? false,
   };
 
+  if (!usesReasoning) {
+    body.temperature = options.temperature ?? config.temperature;
+  }
   if (config.reasoningEffort !== 'default') {
     body.reasoning_effort = config.reasoningEffort === 'none' ? 'minimal' : config.reasoningEffort;
   }
-  if (config.thinkingBudget > 0) {
-    body.thinking = { type: 'enabled', budget_tokens: config.thinkingBudget };
+  if (config.thinkingBudget > 0 && maxTokens > 1) {
+    const budget = Math.min(config.thinkingBudget, maxTokens - 1);
+    if (budget > 0) {
+      body.thinking = { type: 'enabled', budget_tokens: budget };
+    }
   }
 
   return body;
@@ -152,6 +159,12 @@ export async function completeChat(
       if (json === null) {
         throw new AiError('parse_error', 'The provider returned an invalid JSON response.');
       }
+      if (typeof json === 'object' && 'error' in json && (json as Record<string, unknown>).error) {
+        throw new AiError(
+          'provider_error',
+          providerErrorMessage((json as Record<string, unknown>).error),
+        );
+      }
       const chunk = extractChatChunk(json);
       if (!chunk.text) {
         throw new AiError('parse_error', 'The provider response did not contain text.');
@@ -225,6 +238,7 @@ export async function testProvider(config: ProviderConfig): Promise<ConnectionTe
     messages: [{ role: 'user', content: 'ping' }],
     maxTokens: 1,
     stream: false,
+    timeoutMs: Math.min(config.timeoutMs, 30_000),
   });
   return {
     latencyMs: Math.round(performance.now() - started),

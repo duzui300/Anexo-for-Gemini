@@ -43,8 +43,22 @@ export async function testAiConnection(): Promise<ConnectionTestResult> {
 
 function isSemanticRequest(value: unknown): value is AiSemanticRequest {
   if (value === null || typeof value !== 'object') return false;
-  const kind = (value as { kind?: unknown }).kind;
-  return kind === 'optimizer' || kind === 'sideChat' || kind === 'followups';
+  const record = value as Record<string, unknown>;
+  if (record.kind === 'optimizer') {
+    return typeof record.input === 'string' && Array.isArray(record.context);
+  }
+  if (record.kind === 'sideChat') {
+    return (
+      typeof record.question === 'string' &&
+      typeof record.selection === 'string' &&
+      typeof record.context === 'string' &&
+      Array.isArray(record.history)
+    );
+  }
+  if (record.kind === 'followups') {
+    return typeof record.context === 'string';
+  }
+  return false;
 }
 
 async function runRequest(

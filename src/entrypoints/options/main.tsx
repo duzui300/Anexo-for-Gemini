@@ -573,6 +573,7 @@ function Options() {
                 ref={importRef}
                 type="file"
                 accept="application/json"
+                tabIndex={-1}
                 className="ax-visually-hidden"
                 onChange={(event) => void onImport(event)}
               />

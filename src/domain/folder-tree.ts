@@ -101,7 +101,7 @@ export function countAssignedConversations(
   for (const folderId of Object.values(assignments)) {
     let current: string | null = folderId;
     const seen = new Set<string>();
-    while (current && folders[current] && !seen.has(current)) {
+    while (current && Object.hasOwn(folders, current) && !seen.has(current)) {
       seen.add(current);
       result[current] = (result[current] ?? 0) + 1;
       current = folders[current]!.parentId;
@@ -128,7 +128,7 @@ export function siblingOrder(
   targetId: string,
   position: 'before' | 'after',
 ): number | null {
-  const target = folders[targetId];
+  const target = Object.hasOwn(folders, targetId) ? folders[targetId] : undefined;
   if (!target) return null;
 
   const siblings = Object.values(folders)
@@ -146,5 +146,5 @@ export function siblingOrder(
 }
 
 export function folderLabel(folders: Record<string, Folder>, id: string): string {
-  return folders[id]?.name ?? 'Unfiled';
+  return (Object.hasOwn(folders, id) ? folders[id]?.name : undefined) ?? 'Unfiled';
 }

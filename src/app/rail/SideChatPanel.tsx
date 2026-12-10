@@ -27,18 +27,21 @@ export function SideChatPanel() {
   const enabled = settings.ai.enabled;
   const stream = useAiStream();
   const messages = useSideChatStore((state) => state.messages);
+  const storeConversationId = useSideChatStore((state) => state.conversationId);
+  const setStoreConversationId = useSideChatStore((state) => state.setConversationId);
   const addMessage = useSideChatStore((state) => state.add);
   const clearMessages = useSideChatStore((state) => state.clear);
   const [question, setQuestion] = useState('');
   const [preparing, setPreparing] = useState(false);
+  const [prepareError, setPrepareError] = useState<string | null>(null);
   const conversationId = useCurrentConversationId();
-  const previousConversationId = useRef(conversationId);
   const pendingRef = useRef(false);
   const lastRequestRef = useRef<LastRequest | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
   const cancel = stream.cancel;
+  const resetStream = stream.reset;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -49,16 +52,17 @@ export function SideChatPanel() {
   }, []);
 
   useEffect(() => {
-    if (previousConversationId.current === conversationId) return;
-    previousConversationId.current = conversationId;
+    if (storeConversationId === conversationId) return;
+    setStoreConversationId(conversationId);
     runIdRef.current += 1;
     setPreparing(false);
-    clearMessages();
+    setPrepareError(null);
     lastRequestRef.current = null;
     pendingRef.current = false;
     cancel();
+    resetStream();
     setQuestion('');
-  }, [cancel, clearMessages, conversationId]);
+  }, [cancel, conversationId, resetStream, setStoreConversationId, storeConversationId]);
 
   useEffect(() => {
     if (stream.status === 'done' && pendingRef.current) {
@@ -93,6 +97,8 @@ export function SideChatPanel() {
     const runId = runIdRef.current + 1;
     runIdRef.current = runId;
     setQuestion('');
+    setPrepareError(null);
+    resetStream();
     addMessage({ role: 'user', content: text });
     setPreparing(true);
 
@@ -101,10 +107,24 @@ export function SideChatPanel() {
         const context = contextToText(await getConversationContextForChat(24_000));
         if (!mountedRef.current || runIdRef.current !== runId) return;
         start({ question: text, selection, context, history });
+      } catch (err) {
+        if (!mountedRef.current || runIdRef.current !== runId) return;
+        setPrepareError(err instanceof Error ? err.message : String(err));
       } finally {
         if (mountedRef.current && runIdRef.current === runId) setPreparing(false);
       }
     })();
+  };
+
+  const clearThread = () => {
+    runIdRef.current += 1;
+    cancel();
+    resetStream();
+    pendingRef.current = false;
+    lastRequestRef.current = null;
+    setPreparing(false);
+    setPrepareError(null);
+    clearMessages();
   };
 
   const retry = () => {
@@ -159,13 +179,15 @@ export function SideChatPanel() {
 
         {busy ? (
           <div className="ax-sidechat__msg ax-sidechat__msg--assistant">
-            {stream.text ? (
+            {streaming && stream.text ? (
               <Markdown text={stream.text} />
             ) : (
               <span className="ax-sidechat__typing">{t('sidechat.thinking')}</span>
             )}
           </div>
         ) : null}
+
+        {prepareError ? <div className="ax-error">{prepareError}</div> : null}
 
         {stream.error ? (
           <div className="ax-stack">
@@ -228,6 +250,7 @@ export function SideChatPanel() {
             className="ax-btn ax-btn--danger ax-sidechat__send"
             onClick={stop}
             title={t('sidechat.stop')}
+            aria-label={t('sidechat.stop')}
           >
             <Square size={13} />
           </button>
@@ -235,9 +258,10 @@ export function SideChatPanel() {
           <button
             type="button"
             className="ax-btn ax-btn--primary ax-sidechat__send"
-            disabled={!question.trim()}
+            disabled={busy || !question.trim()}
             onClick={() => send()}
             title={t('sidechat.send')}
+            aria-label={t('sidechat.send')}
           >
             <ArrowUp size={14} />
           </button>
@@ -248,7 +272,7 @@ export function SideChatPanel() {
         <button
           type="button"
           className="ax-btn ax-btn--ghost ax-sidechat__clear"
-          onClick={clearMessages}
+          onClick={clearThread}
         >
           {t('sidechat.clear')}
         </button>

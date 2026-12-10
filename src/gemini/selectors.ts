@@ -6,11 +6,16 @@ const COMPOSER_SELECTORS = [
 ];
 
 const SEND_SELECTORS = [
+  'input-area-v2 button.send-button',
+  'button.send-button',
+  'button:has(mat-icon[fonticon="send"])',
   'button[aria-label="Send message"]',
   'button[aria-label*="Send message" i]',
 ];
 
 const STOP_SELECTORS = [
+  'input-area-v2 button.stop',
+  'button:has(mat-icon[fonticon="stop"])',
   'button[aria-label="Stop response"]',
   'button[aria-label*="Stop response" i]',
 ];
@@ -83,13 +88,19 @@ function decodeId(raw: string): string | null {
   return id.length > 0 ? id : null;
 }
 
-/** Gemini conversation URLs are `/app/<id>`; `/app` and `/app/` are new chats. */
+/**
+ * Gemini conversation URLs are `/app/<id>`, `/u/<n>/app/<id>`, or
+ * `/gem/<gemId>/<id>` (with optional `/u/<n>` prefix). `/app` and `/app/` are new chats.
+ */
 export function getConversationId(url: string = location.href): string | null {
   try {
     const base = typeof location === 'undefined' ? 'https://gemini.google.com/' : location.href;
     const parsed = new URL(url, base);
-    const match = parsed.pathname.match(/^\/app\/([^/]+)\/?$/);
-    return match?.[1] ? decodeId(match[1]) : null;
+    const match = parsed.pathname.match(
+      /^(?:\/u\/\d+)?\/(?:app\/([^/]+)|gem\/[^/]+\/([^/]+))\/?$/,
+    );
+    const raw = match?.[1] ?? match?.[2];
+    return raw ? decodeId(raw) : null;
   } catch {
     return null;
   }
@@ -121,6 +132,55 @@ export function getAssistantContent(node: Element): HTMLElement | null {
   );
 }
 
+const BLOCK_TAGS = new Set([
+  'P',
+  'DIV',
+  'LI',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'PRE',
+  'BLOCKQUOTE',
+  'TR',
+]);
+
+function extractBlockText(root: Element): string {
+  const parts: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const value = node.nodeValue ?? '';
+      if (value) parts.push(value);
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as Element;
+    if (
+      el.matches(
+        '.cdk-visually-hidden, .screen-reader-user-query-label, .screen-reader-model-response-label, button',
+      )
+    ) {
+      return;
+    }
+    if (el.tagName === 'BR') {
+      parts.push('\n');
+      return;
+    }
+    const isBlock = BLOCK_TAGS.has(el.tagName);
+    if (isBlock && parts.length > 0 && !parts[parts.length - 1]!.endsWith('\n')) {
+      parts.push('\n');
+    }
+    for (const child of el.childNodes) walk(child);
+    if (isBlock && parts.length > 0 && !parts[parts.length - 1]!.endsWith('\n')) {
+      parts.push('\n');
+    }
+  };
+  walk(root);
+  return parts.join('').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /**
  * User text lives in `.query-text-line` paragraphs. The `h5` screen-reader
  * label ("You said ...") must never be included in captured context.
@@ -129,7 +189,8 @@ export function getMessageText(node: Element): string {
   const role = getMessageRole(node);
   if (role === 'assistant') {
     const content = getAssistantContent(node);
-    return (content?.textContent ?? node.textContent ?? '').trim();
+    if (!content) return '';
+    return extractBlockText(content);
   }
 
   if (role === 'user') {

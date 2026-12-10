@@ -27,10 +27,18 @@ async function withStore<T>(
     return await new Promise<T>((resolve, reject) => {
       const transaction = db.transaction(SECRETS_IDB_STORE, mode);
       const request = run(transaction.objectStore(SECRETS_IDB_STORE));
-      request.onsuccess = () => resolve(request.result);
+      let result: T;
+      let hasResult = false;
+      request.onsuccess = () => {
+        result = request.result;
+        hasResult = true;
+      };
       request.onerror = () => reject(request.error ?? new Error('Secrets store request failed'));
+      transaction.oncomplete = () => resolve(hasResult ? result : (undefined as T));
       transaction.onerror = () =>
         reject(transaction.error ?? new Error('Secrets transaction failed'));
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error('Secrets transaction aborted'));
     });
   } finally {
     db.close();

@@ -3,12 +3,12 @@ import { AiError } from './errors';
 import type { ProviderConfig } from './types';
 
 function isLocalHost(hostname: string): boolean {
-  return (
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1' ||
-    hostname === '[::1]' ||
-    hostname === '::1'
-  );
+  return hostname === 'localhost' || hostname === '127.0.0.1';
+}
+
+function isDisallowedHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === 'gemini.google.com' || lower.endsWith('.gemini.google.com');
 }
 
 export function normalizeBaseUrl(raw: string): URL {
@@ -30,6 +30,13 @@ export function normalizeBaseUrl(raw: string): URL {
     throw new AiError(
       'invalid_request',
       'The provider must use HTTPS. HTTP is allowed only for localhost or 127.0.0.1.',
+    );
+  }
+
+  if (isDisallowedHost(url.hostname)) {
+    throw new AiError(
+      'invalid_request',
+      'The provider base URL cannot point to gemini.google.com.',
     );
   }
 

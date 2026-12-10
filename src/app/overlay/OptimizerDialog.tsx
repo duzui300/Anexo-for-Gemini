@@ -7,6 +7,7 @@ import { getConversationContextForChat } from '@/gemini/context';
 import { t } from '@/i18n';
 import { request } from '@/platform/messaging';
 import { useUiStore } from '@/stores/ui-store';
+import { useDialogFocus } from '@/ui/use-dialog-focus';
 
 function settingsError(code: string | undefined): boolean {
   return code === 'not_configured' || code === 'host_permission_required';
@@ -18,8 +19,19 @@ function OptimizerDialogInner({ initial, onClose }: { initial: string; onClose: 
   const [preparing, setPreparing] = useState(false);
   const startRef = useRef(stream.start);
   startRef.current = stream.start;
+  const cancelRef = useRef(stream.cancel);
+  cancelRef.current = stream.cancel;
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
+
+  const handleClose = () => {
+    cancelRef.current();
+    onClose();
+  };
+
+  useDialogFocus(dialogRef, handleClose, textareaRef);
 
   useEffect(
     () => () => {
@@ -53,18 +65,6 @@ function OptimizerDialogInner({ initial, onClose }: { initial: string; onClose: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        stream.cancel();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stream, onClose]);
-
   const busy = preparing || stream.status === 'streaming';
   const display = busy
     ? stream.text.replace(/<\/?enhanced>/gi, '').trim()
@@ -73,17 +73,22 @@ function OptimizerDialogInner({ initial, onClose }: { initial: string; onClose: 
 
   const usePrompt = () => {
     if (!canUse) return;
-    if (setComposerText(display)) onClose();
+    if (setComposerText(display)) handleClose();
   };
 
   return (
-    <div className="ax-backdrop ax-optimizer-backdrop" onClick={onClose}>
+    <div
+      className="ax-backdrop ax-optimizer-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) handleClose();
+      }}
+    >
       <div
+        ref={dialogRef}
         className="ax-optimizer"
         role="dialog"
         aria-modal="true"
         aria-label={t('optimizer.title')}
-        onClick={(event) => event.stopPropagation()}
       >
         <div className="ax-optimizer__header">
           <Sparkles size={16} />
@@ -95,10 +100,7 @@ function OptimizerDialogInner({ initial, onClose }: { initial: string; onClose: 
             type="button"
             className="ax-icon-btn"
             aria-label={t('common.close')}
-            onClick={() => {
-              stream.cancel();
-              onClose();
-            }}
+            onClick={handleClose}
           >
             <X size={16} />
           </button>
@@ -108,6 +110,7 @@ function OptimizerDialogInner({ initial, onClose }: { initial: string; onClose: 
           <label className="ax-optimizer__column">
             <span className="ax-optimizer__label">{t('optimizer.original')}</span>
             <textarea
+              ref={textareaRef}
               className="ax-input ax-optimizer__textarea"
               value={input}
               onChange={(event) => setInput(event.target.value)}

@@ -74,6 +74,14 @@ describe('getConversationId', () => {
     expect(getConversationId('https://gemini.google.com/image')).toBeNull();
     expect(getConversationId('https://gemini.google.com/app/abc/extra')).toBeNull();
   });
+
+  it('supports multi-account /u/N and /gem/<gemId>/<id> routes', () => {
+    expect(getConversationId('https://gemini.google.com/u/2/app/d822b692c736f8cf')).toBe(
+      'd822b692c736f8cf',
+    );
+    expect(getConversationId('https://gemini.google.com/gem/my-gem/abc123')).toBe('abc123');
+    expect(getConversationId('https://gemini.google.com/u/1/gem/my-gem/abc123/')).toBe('abc123');
+  });
 });
 
 describe('composer and action buttons', () => {
@@ -89,6 +97,15 @@ describe('composer and action buttons', () => {
     expect(getComposer()?.classList.contains('ql-editor')).toBe(true);
     expect(getSendButton()?.getAttribute('aria-label')).toBe('Send message');
     expect(getStopButton()?.getAttribute('aria-label')).toBe('Stop response');
+  });
+
+  it('finds send and stop buttons by icon regardless of UI language', () => {
+    document.body.innerHTML = `
+      <button aria-label="发送"><mat-icon fonticon="send"></mat-icon></button>
+      <button aria-label="停止回答"><mat-icon fonticon="stop"></mat-icon></button>
+    `;
+    expect(getSendButton()?.getAttribute('aria-label')).toBe('发送');
+    expect(getStopButton()?.getAttribute('aria-label')).toBe('停止回答');
   });
 
   it('returns null when the controls are absent', () => {
@@ -120,6 +137,16 @@ describe('message helpers', () => {
     renderTurn(CONTAINER_ID, 'question', 'the answer');
     const response = document.querySelector('model-response')!;
     expect(getAssistantContent(response)?.textContent).toBe('the answer');
+  });
+
+  it('returns empty string for model-response without markdown content', () => {
+    document.body.innerHTML = `
+      <model-response>
+        <div class="thinking">Gemini said thinking...</div>
+      </model-response>
+    `;
+    const response = document.querySelector('model-response')!;
+    expect(getMessageText(response)).toBe('');
   });
 
   it('extracts user text without the screen-reader label', () => {

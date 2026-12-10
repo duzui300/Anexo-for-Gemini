@@ -57,10 +57,24 @@ export function RailApp({ host }: { host: HTMLElement }) {
   const openCommandCenter = useUiStore((state) => state.openCommandCenter);
   const conversationId = useCurrentConversationId();
   const { railOpen, railTab, railWidth } = settings.ui;
-  const detail = useConversationDetail(conversationId, railOpen);
+
+  let hasPendingJump = false;
+  if (conversationId) {
+    try {
+      const raw = sessionStorage.getItem(PENDING_JUMP);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PendingJump;
+        hasPendingJump = parsed.conversationId === conversationId;
+      }
+    } catch {
+      sessionStorage.removeItem(PENDING_JUMP);
+    }
+  }
+
+  const detail = useConversationDetail(conversationId, railOpen || hasPendingJump);
 
   useEffect(() => {
-    if (!detail.data || !conversationId) return;
+    if (!detail.data || !conversationId || detail.data.messages.length === 0) return;
     const raw = sessionStorage.getItem(PENDING_JUMP);
     if (!raw) return;
     try {

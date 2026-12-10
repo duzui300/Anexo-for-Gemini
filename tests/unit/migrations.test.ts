@@ -56,4 +56,37 @@ describe('normalizeDb', () => {
       }),
     ).toThrow();
   });
+
+  it('repairs dangling parents, cycles, dangling conversationFolders, and stale collapsedFolderIds', () => {
+    const db = normalizeDb({
+      schemaVersion: 1,
+      revision: 3,
+      folders: {
+        a: { id: 'a', name: 'A', color: null, parentId: 'b', order: 0, createdAt: 1, updatedAt: 1 },
+        b: { id: 'b', name: 'B', color: null, parentId: 'a', order: 1, createdAt: 1, updatedAt: 1 },
+        c: {
+          id: 'c',
+          name: 'C',
+          color: null,
+          parentId: 'missing',
+          order: 2,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+      conversationFolders: {
+        conv1: 'a',
+        conv2: 'missing',
+      },
+      settings: {
+        ui: { collapsedFolderIds: ['a', 'missing'] },
+      },
+    });
+
+    expect(db).not.toBeNull();
+    expect(db?.folders.c?.parentId).toBeNull();
+    expect(db?.folders.a?.parentId === null || db?.folders.b?.parentId === null).toBe(true);
+    expect(db?.conversationFolders).toEqual({ conv1: 'a' });
+    expect(db?.settings.ui.collapsedFolderIds).toEqual(['a']);
+  });
 });

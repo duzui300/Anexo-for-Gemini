@@ -167,7 +167,7 @@ export const en = {
 
   'overlay.openSettings': 'Open Command Center',
 
-  'settings.title': 'Control Center',
+  'settings.title': 'Command Center',
   'settings.general': 'General',
   'settings.library': 'Library',
   'settings.about': 'About',
@@ -183,7 +183,7 @@ export const en = {
   'settings.language': 'Language',
   'settings.languageAuto': 'Auto (follow browser)',
   'settings.sidebar': 'Conversation organizer',
-  'settings.sidebarDesc': 'Show the Anexo leaf button and its folders and conversation panel.',
+  'settings.sidebarDesc': 'Show the Anexo spark button and its folders and conversation panel.',
   'settings.rightRail': 'Right panel',
   'settings.rightRailDesc': 'Enable the minimap, bookmarks and notes panel.',
   'settings.minimap': 'Minimap',

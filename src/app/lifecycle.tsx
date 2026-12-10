@@ -1,9 +1,11 @@
 import { StrictMode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { browser } from 'wxt/browser';
-import { getConversationId } from '@/gemini/selectors';
+import { createDebouncedObserver } from '@/gemini/observers';
+import { getConversationId, getMessageNodes } from '@/gemini/selectors';
 import { fetchDbSnapshot, watchDb } from '@/data/repository';
 import { conversationQueryClient } from '@/features/conversations/query-client';
+import { conversationKeys } from '@/features/conversations/query-keys';
 import type { Theme } from '@/data/schema';
 import { getLocale, setLocale } from '@/i18n';
 import { log } from '@/platform/logger';
@@ -37,8 +39,19 @@ export async function boot(ctx?: BootContext): Promise<void> {
   if (booted) return;
   booted = true;
 
+  let aborted = false;
+  let cleanupFn: (() => void) | null = null;
+  ctx?.onInvalidated?.(() => {
+    aborted = true;
+    cleanupFn?.();
+  });
+
   try {
     await waitForBody();
+    if (aborted) {
+      booted = false;
+      return;
+    }
 
     for (const id of ['anexo-sidebar-host', 'anexo-rail-host', 'anexo-overlay-host']) {
       document.getElementById(id)?.remove();
@@ -78,20 +91,36 @@ export async function boot(ctx?: BootContext): Promise<void> {
     };
 
     const unsubscribeDb = watchDb((db) => {
-      if (db.revision < useDbStore.getState().db.revision) return;
+      if (db.revision < useDbStore.getState().db.revision && db.revision !== 0) return;
       setLocale(db.settings.locale);
       useDbStore.getState().setDb(db);
       applyLocale();
     });
 
+    const teardownEarly = () => {
+      booted = false;
+      unsubscribeDb();
+      for (const surface of surfaces) surface.destroy();
+      conversationQueryClient.clear();
+    };
+    cleanupFn = teardownEarly;
+
     try {
       const db = await fetchDbSnapshot();
-      if (db.revision >= useDbStore.getState().db.revision) {
+      if (aborted) {
+        teardownEarly();
+        return;
+      }
+      if (db.revision >= useDbStore.getState().db.revision || db.revision === 0) {
         setLocale(db.settings.locale);
         useDbStore.getState().setDb(db);
         applyLocale();
       }
     } catch (error) {
+      if (aborted) {
+        teardownEarly();
+        return;
+      }
       const message = error instanceof Error ? error.message : String(error);
       useDbStore.getState().setError(message);
       log.error('Failed to hydrate Anexo data', message);
@@ -122,6 +151,38 @@ export async function boot(ctx?: BootContext): Promise<void> {
       applyVisibility();
     });
 
+    // Keep React Query caches fresh as Gemini streams turns or swaps routes/sidebar history.
+    let lastTranscriptSig = '';
+    let lastSidebarSig = '';
+    const domObserver = createDebouncedObserver(
+      document.body,
+      () => {
+        const id = getConversationId();
+        const nodes = getMessageNodes();
+        const lastLen = nodes.length > 0 ? (nodes[nodes.length - 1]?.textContent?.length ?? 0) : 0;
+        const transcriptSig = `${id ?? ''}:${nodes.length}:${lastLen}`;
+        if (transcriptSig !== lastTranscriptSig) {
+          lastTranscriptSig = transcriptSig;
+          if (id) {
+            void conversationQueryClient.invalidateQueries({
+              queryKey: conversationKeys.detail(id),
+            });
+          }
+        }
+        const sidenav = document.querySelector('bard-sidenav');
+        const anchorCount = sidenav
+          ? sidenav.querySelectorAll('a[href*="/app/"], a[href*="/gem/"]').length
+          : 0;
+        const sidebarSig = `${id ?? ''}:${anchorCount}`;
+        if (sidebarSig !== lastSidebarSig) {
+          lastSidebarSig = sidebarSig;
+          void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
+        }
+      },
+      { debounceMs: 400 },
+    );
+    domObserver.start();
+
     const onRuntimeMessage = (message: unknown) => {
       if (message === null || typeof message !== 'object') return;
       const type = (message as { type?: unknown }).type;
@@ -140,15 +201,17 @@ export async function boot(ctx?: BootContext): Promise<void> {
       cleaned = true;
       booted = false;
       window.removeEventListener('pagehide', onPageHide);
+      domObserver.stop();
       unsubscribeDb();
       unsubscribeStore();
       disposeTheme();
       browser.runtime.onMessage.removeListener(onRuntimeMessage);
       for (const surface of surfaces) surface.destroy();
+      conversationQueryClient.clear();
     };
+    cleanupFn = cleanup;
 
     window.addEventListener('pagehide', onPageHide);
-    ctx?.onInvalidated?.(cleanup);
 
     log.debug('Anexo booted', { conversationId: getConversationId() });
   } catch (error) {

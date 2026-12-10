@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
+import { buildConversationUrl } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { useConversationDetail } from '@/features/conversations/hooks';
 import { newId } from '@/domain/id';
-import { t } from '@/i18n';
+import { getLocale, t } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore } from '@/stores/db-store';
 import { useUiStore, type NoteTarget } from '@/stores/ui-store';
@@ -25,7 +26,7 @@ function preview(text: string, length = 160): string {
 
 function dateLabel(value: number): string {
   try {
-    return new Date(value).toLocaleString();
+    return new Date(value).toLocaleString(getLocale());
   } catch {
     return '';
   }
@@ -160,7 +161,7 @@ export function NotesPanel() {
         role: note.role,
       } satisfies PendingJump),
     );
-    window.location.assign(`/app/${note.conversationId}`);
+    window.location.assign(buildConversationUrl(note.conversationId));
   };
 
   return (

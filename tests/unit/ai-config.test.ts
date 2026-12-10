@@ -20,6 +20,14 @@ describe('normalizeBaseUrl', () => {
   it('rejects credentials', () => {
     expect(() => normalizeBaseUrl('https://user:pass@example.com/v1')).toThrow(/credentials/);
   });
+
+  it('rejects gemini.google.com hosts and IPv6 loopback', () => {
+    expect(() => normalizeBaseUrl('https://gemini.google.com/v1')).toThrow(/gemini\.google\.com/i);
+    expect(() => normalizeBaseUrl('https://api.gemini.google.com/v1')).toThrow(
+      /gemini\.google\.com/i,
+    );
+    expect(() => normalizeBaseUrl('http://[::1]:11434/v1')).toThrow(/HTTPS/);
+  });
 });
 
 describe('provider URLs', () => {

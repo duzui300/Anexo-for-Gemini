@@ -88,5 +88,66 @@ export function normalizeDb(raw: unknown): AnexoDb | null {
     flags: normalizeFlags(document.flags),
   };
 
-  return DbSchema.parse(document);
+  return repairIntegrity(DbSchema.parse(document));
+}
+
+function rekeyRecord<T extends { id: string }>(record: Record<string, T>): Record<string, T> {
+  const clean: Record<string, T> = {};
+  for (const value of Object.values(record)) {
+    clean[value.id] = value;
+  }
+  return clean;
+}
+
+/**
+ * Enforce key/id parity, drop dangling references, and break parent cycles so
+ * imported or migrated snapshots satisfy the same invariants as live commands.
+ */
+function repairIntegrity(db: AnexoDb): AnexoDb {
+  const folders = rekeyRecord(db.folders);
+  for (const folder of Object.values(folders)) {
+    if (folder.parentId !== null && (!Object.hasOwn(folders, folder.parentId) || folder.parentId === folder.id)) {
+      folder.parentId = null;
+    }
+  }
+
+  // Break any parent cycles by clearing the first back-edge encountered.
+  for (const folder of Object.values(folders)) {
+    const visited = new Set<string>([folder.id]);
+    let current = folder.parentId;
+    while (current !== null) {
+      if (visited.has(current)) {
+        folder.parentId = null;
+        break;
+      }
+      visited.add(current);
+      current = Object.hasOwn(folders, current) ? folders[current]!.parentId : null;
+    }
+  }
+
+  const conversationFolders: Record<string, string> = {};
+  for (const [conversationId, folderId] of Object.entries(db.conversationFolders)) {
+    if (Object.hasOwn(folders, folderId)) {
+      conversationFolders[conversationId] = folderId;
+    }
+  }
+
+  return {
+    ...db,
+    folders,
+    conversationFolders,
+    bookmarks: rekeyRecord(db.bookmarks),
+    notes: rekeyRecord(db.notes),
+    prompts: rekeyRecord(db.prompts),
+    installedPacks: rekeyRecord(db.installedPacks),
+    settings: {
+      ...db.settings,
+      ui: {
+        ...db.settings.ui,
+        collapsedFolderIds: db.settings.ui.collapsedFolderIds.filter((id) =>
+          Object.hasOwn(folders, id),
+        ),
+      },
+    },
+  };
 }

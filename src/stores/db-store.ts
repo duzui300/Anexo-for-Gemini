@@ -16,7 +16,7 @@ export const useDbStore = create<DbState>((set) => ({
   error: null,
   setDb: (db) =>
     set((state) =>
-      state.hydrated && db.revision < state.db.revision
+      state.hydrated && db.revision !== 0 && db.revision < state.db.revision
         ? state
         : { db, hydrated: true, error: null },
     ),
