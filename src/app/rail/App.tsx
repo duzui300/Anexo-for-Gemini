@@ -1,0 +1,192 @@
+import { useEffect } from 'react';
+import {
+  Bookmark,
+  Lightbulb,
+  Map,
+  MessageSquare,
+  Settings,
+  StickyNote,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import { useCurrentConversationId } from '@/chatgpt/use-current-conversation';
+import type { UiSettings } from '@/data/schema';
+import { useConversationDetail } from '@/features/conversations/hooks';
+import { t, type MessageKey } from '@/i18n';
+import { updateSettings } from '@/stores/actions';
+import { useSettings } from '@/stores/db-store';
+import { useUiStore } from '@/stores/ui-store';
+import { AnexoMark } from '@/ui/AnexoMark';
+import { BookmarksPanel } from './BookmarksPanel';
+import { FollowupsPanel } from './FollowupsPanel';
+import { jumpToMessage } from './jump';
+import { MinimapPanel } from './MinimapPanel';
+import { NotesPanel } from './NotesPanel';
+import { SideChatPanel } from './SideChatPanel';
+
+const PENDING_JUMP = 'anexo:pendingJump';
+
+interface PendingJump {
+  conversationId: string;
+  messageId?: string | null;
+  messageIndex: number;
+  preview: string;
+  role?: string | null;
+}
+
+type RailTab = UiSettings['railTab'];
+
+const TABS: { id: RailTab; label: MessageKey; icon: LucideIcon }[] = [
+  { id: 'minimap', label: 'rail.minimap', icon: Map },
+  { id: 'bookmarks', label: 'rail.bookmarks', icon: Bookmark },
+  { id: 'notes', label: 'rail.notes', icon: StickyNote },
+  { id: 'sideChat', label: 'rail.sideChat', icon: MessageSquare },
+  { id: 'followups', label: 'rail.followups', icon: Lightbulb },
+];
+
+function RailBody({ tab }: { tab: RailTab }) {
+  if (tab === 'minimap') return <MinimapPanel />;
+  if (tab === 'bookmarks') return <BookmarksPanel />;
+  if (tab === 'notes') return <NotesPanel />;
+  if (tab === 'followups') return <FollowupsPanel />;
+  return <SideChatPanel />;
+}
+
+export function RailApp({ host }: { host: HTMLElement }) {
+  const settings = useSettings();
+  const openCommandCenter = useUiStore((state) => state.openCommandCenter);
+  const conversationId = useCurrentConversationId();
+  const { railOpen, railTab, railWidth } = settings.ui;
+  const detail = useConversationDetail(conversationId, railOpen);
+
+  useEffect(() => {
+    if (!detail.data || !conversationId) return;
+    const raw = sessionStorage.getItem(PENDING_JUMP);
+    if (!raw) return;
+    try {
+      const pending = JSON.parse(raw) as PendingJump;
+      if (pending.conversationId !== conversationId) return;
+      sessionStorage.removeItem(PENDING_JUMP);
+      const visibleCount = detail.data.messages.filter(
+        (message) => message.role === 'user' || message.role === 'assistant',
+      ).length;
+      void jumpToMessage({
+        messageId: pending.messageId ?? null,
+        index: pending.messageIndex,
+        total: visibleCount || pending.messageIndex + 1,
+        preview: pending.preview,
+        role: pending.role ?? null,
+      });
+    } catch {
+      sessionStorage.removeItem(PENDING_JUMP);
+    }
+  }, [detail.data, conversationId]);
+  const availableTabs = TABS.filter((tab) => {
+    if (tab.id === 'minimap') return settings.features.minimap;
+    if (tab.id === 'bookmarks') return settings.features.bookmarks;
+    if (tab.id === 'notes') return settings.features.notes;
+    if (tab.id === 'followups') return settings.features.followUps !== 'off';
+    return true;
+  });
+  const active = availableTabs.find((tab) => tab.id === railTab) ?? availableTabs[0] ?? null;
+  const hasTools = active !== null;
+
+  useEffect(() => {
+    host.style.width = railOpen ? `${railWidth}px` : '44px';
+    host.dataset.open = String(railOpen);
+    host.style.display = settings.features.rightRail && hasTools ? '' : 'none';
+  }, [host, railOpen, railWidth, settings.features.rightRail, hasTools]);
+
+  useEffect(() => {
+    if (!railOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const path = event.composedPath();
+      if (
+        path.includes(host) ||
+        path.some((node) => node instanceof Element && node.classList.contains('ax-selection-actions'))
+      ) {
+        return;
+      }
+      void updateSettings({ ui: { railOpen: false } }).catch(() => {});
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [host, railOpen]);
+
+  if (!settings.features.rightRail || !active) return null;
+
+  const selectTab = (tab: RailTab) => {
+    const nextOpen = railTab === tab ? !railOpen : true;
+    void updateSettings({ ui: { railTab: tab, railOpen: nextOpen } }).catch(() => {});
+  };
+
+  const close = () => {
+    void updateSettings({ ui: { railOpen: false } }).catch(() => {});
+  };
+
+  return (
+    <div className={`ax-rail${railOpen ? ' ax-rail--open' : ''}`}>
+      <div
+        className="ax-rail__whisker"
+        role="tablist"
+        aria-orientation={railOpen ? 'horizontal' : 'vertical'}
+        aria-label="Anexo tools"
+      >
+        {availableTabs.map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={railOpen && active.id === tab.id}
+              aria-label={t(tab.label)}
+              title={t(tab.label)}
+              className="ax-whisker-tab"
+              data-active={railOpen && active.id === tab.id}
+              onClick={() => selectTab(tab.id)}
+            >
+              <Icon size={15} />
+            </button>
+          );
+        })}
+      </div>
+
+      {railOpen ? (
+        <section className="ax-rail__panel" data-tab={active.id} aria-label={t(active.label)}>
+          <div className="ax-rail__header">
+            <span className="ax-rail__title">{t(active.label)}</span>
+            <button
+              type="button"
+              className="ax-icon-btn"
+              title={t('rail.close')}
+              aria-label={t('rail.close')}
+              onClick={close}
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <div className="ax-rail__body">
+            <RailBody tab={active.id} />
+          </div>
+          <div className="ax-rail__footer">
+            <span className="ax-rail__footer-brand">
+              <AnexoMark size={20} />
+              {t('rail.footer')}
+            </span>
+            <button
+              type="button"
+              className="ax-icon-btn"
+              title={t('overlay.openSettings')}
+              aria-label={t('overlay.openSettings')}
+              onClick={() => openCommandCenter()}
+            >
+              <Settings size={14} />
+            </button>
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}
