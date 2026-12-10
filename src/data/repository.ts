@@ -29,6 +29,15 @@ export function watchDb(listener: (db: AnexoDb) => void): () => void {
     listener(change.newValue as AnexoDb);
   };
 
-  browser.storage.onChanged.addListener(handler);
-  return () => browser.storage.onChanged.removeListener(handler);
+  const onChanged = browser.storage?.onChanged;
+  if (!onChanged) return () => {};
+
+  onChanged.addListener(handler);
+  return () => {
+    try {
+      browser.storage?.onChanged?.removeListener(handler);
+    } catch {
+      // Extension context may already be invalidated during reload teardown.
+    }
+  };
 }

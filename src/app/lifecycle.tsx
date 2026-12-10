@@ -219,7 +219,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
       if (type === 'ui:openCommandCenter') useUiStore.getState().openCommandCenter();
       else if (type === 'ui:openPalette') useUiStore.getState().openPalette();
     };
-    browser.runtime.onMessage.addListener(onRuntimeMessage);
+    browser.runtime?.onMessage?.addListener(onRuntimeMessage);
 
     let cleaned = false;
     const onPageHide = (event: PageTransitionEvent) => {
@@ -236,7 +236,11 @@ export async function boot(ctx?: BootContext): Promise<void> {
       unsubscribeDb();
       unsubscribeStore();
       disposeTheme();
-      browser.runtime.onMessage.removeListener(onRuntimeMessage);
+      try {
+        browser.runtime?.onMessage?.removeListener(onRuntimeMessage);
+      } catch {
+        // Extension context may already be invalidated during reload teardown.
+      }
       for (const surface of surfaces) surface.destroy();
       conversationQueryClient.clear();
     };
