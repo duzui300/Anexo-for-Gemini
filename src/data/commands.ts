@@ -38,6 +38,12 @@ export type DbCommand =
   | { kind: 'pack/remove'; id: string }
   | { kind: 'settings/patch'; patch: DeepPartial<Settings> }
   | { kind: 'flags/patch'; patch: Partial<LocalFlags> }
+  | { kind: 'batch/apply'; commands: DbCommand[] }
+  | {
+      kind: 'organization/restore';
+      folders: Record<string, Folder>;
+      conversationFolders: Record<string, string>;
+    }
   | { kind: 'db/replace'; db: AnexoDb }
   | { kind: 'db/reset' };
 
@@ -225,6 +231,26 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
 
     case 'flags/patch': {
       db.flags = { ...db.flags, ...command.patch };
+      return db;
+    }
+
+    case 'batch/apply': {
+      let next = db;
+      for (const subcommand of command.commands) {
+        if (subcommand.kind === 'db/reset' || subcommand.kind === 'db/replace') {
+          throw new Error(`Disallowed command in batch/apply: ${subcommand.kind}`);
+        }
+        next = applyCommand(next, subcommand);
+      }
+      return next;
+    }
+
+    case 'organization/restore': {
+      db.folders = structuredClone(command.folders);
+      db.conversationFolders = structuredClone(command.conversationFolders);
+      db.settings.ui.collapsedFolderIds = db.settings.ui.collapsedFolderIds.filter((id) =>
+        Object.hasOwn(db.folders, id),
+      );
       return db;
     }
 

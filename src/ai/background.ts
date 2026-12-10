@@ -58,6 +58,17 @@ function isSemanticRequest(value: unknown): value is AiSemanticRequest {
   if (record.kind === 'followups') {
     return typeof record.context === 'string';
   }
+  if (record.kind === 'sessionAgent') {
+    const snapshot = record.snapshot as Record<string, unknown> | null | undefined;
+    return (
+      typeof record.instruction === 'string' &&
+      Array.isArray(record.history) &&
+      snapshot !== null &&
+      typeof snapshot === 'object' &&
+      Array.isArray(snapshot.folders) &&
+      Array.isArray(snapshot.conversations)
+    );
+  }
   return false;
 }
 

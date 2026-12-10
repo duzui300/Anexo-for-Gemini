@@ -57,7 +57,8 @@ two-column ledger.
   drag-to-nest and sibling ordering, search over the Gemini chats already loaded in the sidebar,
   time buckets, infinite scroll, multi-select, and bulk moves.
 - **Session board** — a full-screen workspace with a flat folder rail, notes/bookmark filters,
-  time-grouped cards, folder pills, drag-and-drop moves, and title search.
+  time-grouped cards, folder pills, drag-and-drop moves, title search, and a collapsible BYOK
+  **AI Organize** copilot for batch folder categorization with one-click undo.
 - **Quick switch** — `Ctrl/Cmd+Shift+K` opens a keyboard palette for chats, folders, prompts, and
   commands.
 - **Command Center** — workspace, conversation tools, appearance, privacy, AI provider, prompt

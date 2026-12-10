@@ -1,6 +1,7 @@
 import type { ChatMessage, AiSemanticRequest } from '../types';
 import { buildFollowupMessages } from './followups';
 import { buildOptimizerMessages } from './optimizer';
+import { buildSessionAgentMessages } from './session-agent';
 import { buildSideChatMessages } from './side-chat';
 
 export interface BuiltPrompt {
@@ -20,6 +21,13 @@ export function buildPrompt(request: AiSemanticRequest): BuiltPrompt {
     return {
       messages: buildSideChatMessages(request),
       maxTokens: 900,
+    };
+  }
+
+  if (request.kind === 'sessionAgent') {
+    return {
+      messages: buildSessionAgentMessages(request),
+      maxTokens: 2048,
     };
   }
 

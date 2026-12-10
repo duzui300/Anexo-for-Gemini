@@ -403,6 +403,25 @@ export const en = {
   'toast.restored': 'Restored.',
   'toast.undoFailed': 'Could not undo that action.',
   'toast.linkCopied': 'Conversation link copied.',
+
+  'board.copilot': 'AI Organize',
+  'copilot.title': 'Session Copilot',
+  'copilot.scopeMeta': '{total} loaded · {unfiled} unfiled',
+  'copilot.configure': 'Configure an AI provider in Options to organize sessions with AI.',
+  'copilot.empty':
+    'Ask AI to sort loaded chats into folders, clean up or recolor folders, or group by topic. Changes stay Anexo-local and can be undone in one click.',
+  'copilot.placeholder': 'Tell AI how to organize these sessions…',
+  'copilot.thinking': 'Planning organization…',
+  'copilot.applying': 'Applying changes…',
+  'copilot.applyFailed': 'Could not apply the suggested changes.',
+  'copilot.starterOrganize': 'Auto-organize unfiled chats into topic folders',
+  'copilot.starterCleanup': 'Clean up, merge, and color-code my folders',
+  'copilot.starterCoding': 'Group coding and technical chats into a folder',
+  'copilot.receiptCreated': 'Created {count} folders',
+  'copilot.receiptUpdated': 'Updated {count} folders',
+  'copilot.receiptDeleted': 'Deleted {count} folders',
+  'copilot.receiptMoved': 'Moved {count} chats',
+  'copilot.receiptUnfiled': 'Unfiled {count} chats',
 } as const;
 
 export type MessageKey = keyof typeof en;

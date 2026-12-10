@@ -400,4 +400,23 @@ export const zhCN: Record<MessageKey, string> = {
   'toast.restored': '已恢复。',
   'toast.undoFailed': '无法撤销此操作。',
   'toast.linkCopied': '已复制会话链接。',
+
+  'board.copilot': 'AI 整理',
+  'copilot.title': '会话整理助手',
+  'copilot.scopeMeta': '已加载 {total} 个 · 未分类 {unfiled} 个',
+  'copilot.configure': '请先在设置中配置 AI 服务商，即可使用 AI 自动整理会话。',
+  'copilot.empty':
+    '让 AI 帮你把已加载的对话按主题归类、整理或配色文件夹。所有改动仅保存在 Anexo 本地，随时一键撤销。',
+  'copilot.placeholder': '告诉 AI 想怎么整理这些会话…',
+  'copilot.thinking': '正在规划分类方案…',
+  'copilot.applying': '正在应用整理结果…',
+  'copilot.applyFailed': '未能应用 AI 的整理操作。',
+  'copilot.starterOrganize': '把未分类的会话按主题自动建文件夹并归类',
+  'copilot.starterCleanup': '整理并重新配色我现有的文件夹',
+  'copilot.starterCoding': '把编程与技术类会话集中到一个文件夹',
+  'copilot.receiptCreated': '新建 {count} 个文件夹',
+  'copilot.receiptUpdated': '更新 {count} 个文件夹',
+  'copilot.receiptDeleted': '删除 {count} 个文件夹',
+  'copilot.receiptMoved': '移动 {count} 个会话',
+  'copilot.receiptUnfiled': '取消归类 {count} 个会话',
 };

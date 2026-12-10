@@ -24,6 +24,28 @@ export interface OptimizerContextMessage {
   content: string;
 }
 
+export interface SessionAgentFolderSummary {
+  id: string;
+  name: string;
+  parentId: string | null;
+  color: string | null;
+}
+
+export interface SessionAgentConversationSummary {
+  id: string;
+  title: string;
+  folderId: string | null;
+  noteCount: number;
+  bookmarkCount: number;
+}
+
+export interface SessionAgentSnapshot {
+  folders: SessionAgentFolderSummary[];
+  conversations: SessionAgentConversationSummary[];
+  activeConversationId: string | null;
+  totalLoaded: number;
+}
+
 export type AiSemanticRequest =
   | { kind: 'optimizer'; input: string; context: OptimizerContextMessage[] }
   | {
@@ -33,7 +55,13 @@ export type AiSemanticRequest =
       context: string;
       history: { role: 'user' | 'assistant'; content: string }[];
     }
-  | { kind: 'followups'; context: string };
+  | { kind: 'followups'; context: string }
+  | {
+      kind: 'sessionAgent';
+      instruction: string;
+      snapshot: SessionAgentSnapshot;
+      history: { role: 'user' | 'assistant'; content: string }[];
+    };
 
 export interface AiStartMessage {
   type: 'start';

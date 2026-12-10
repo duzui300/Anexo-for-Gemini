@@ -22,6 +22,10 @@ All notable changes to this project are documented here. The format follows
   `section[data-test-id="user-query"]` / `[data-test-id="model-response"]`, prompt/response text
   extraction that strips thinking steps and action bars, deterministic positional turn IDs, and
   ancestor scroll-container resolution for minimap jumps.
+- Session Board AI Copilot (V1): collapsible BYOK assistant inside the Session Board that organizes
+  loaded conversations into Anexo-local folders via `<agent_actions>`, applies changes atomically
+  through `batch/apply`, and supports one-click undo (`organization/restore`) from both the chat
+  receipt and toast.
 - A deterministic Gemini fixture and `npm run test:live` smoke test against the real anonymous
   Gemini page.
 
@@ -71,7 +75,11 @@ All notable changes to this project are documented here. The format follows
   Mode tokens apply, cleared the local conversation cache with a monotonic epoch guard on
   `resetData()`, prevented `loadOlderHistory()` scroll self-invalidation, flushed deferred index
   invalidations when surfaces close, guarded infinite-scroll `loadMore` against unmounted or stale
-  query races, and expanded transcript observation to include `characterData` and total text length.
+  query races, guarded `storage.onChanged` and `runtime.onMessage` teardown on extension reload,
+  and expanded transcript observation to include `characterData` and total text length.
+- Prompt palette (`//`) and composer insertion now verify the editor actually updated after
+  `document.execCommand`, blur any active Shadow DOM overlay input first, and fall back to a
+  synthetic `paste` event and direct DOM write when Gemini's editor ignores `execCommand`.
 
 Historical entries below describe the original ChatGPT build and are kept as provenance for the
 codebase this port started from.
