@@ -12,7 +12,7 @@ describe('buildPrompt', () => {
   it('builds optimizer prompts without answering the request', () => {
     const prompt = buildPrompt({ kind: 'optimizer', input: 'write a haiku', context: [] });
     expect(prompt.messages[0]?.content).toContain('<enhanced>');
-    expect(prompt.maxTokens).toBe(700);
+    expect(prompt.maxTokens).toBe(2048);
   });
 });
 
