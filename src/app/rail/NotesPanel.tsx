@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Pencil, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { buildConversationUrl } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { useConversationDetail } from '@/features/conversations/hooks';
@@ -7,6 +7,7 @@ import { newId } from '@/domain/id';
 import { getLocale, t } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore } from '@/stores/db-store';
+import { showUndoToast } from '@/stores/toast-store';
 import { useUiStore, type NoteTarget } from '@/stores/ui-store';
 import { jumpToMessage } from './jump';
 
@@ -39,6 +40,7 @@ export function NotesPanel() {
   const noteTarget = useUiStore((state) => state.noteTarget);
   const closeNoteTarget = useUiStore((state) => state.closeNoteTarget);
   const [scope, setScope] = useState<'current' | 'all'>('current');
+  const [composerOpen, setComposerOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
@@ -78,8 +80,10 @@ export function NotesPanel() {
     setEditingId(null);
     setEditText('');
     setError(null);
-  }, [conversationId, noteTarget?.messageId, noteTarget?.messageIndex]);
+    setComposerOpen(Boolean(noteTarget));
+  }, [conversationId, noteTarget]);
 
+  const totalNotes = Object.keys(db.notes).length;
   const notes = useMemo(
     () =>
       Object.values(db.notes)
@@ -87,6 +91,8 @@ export function NotesPanel() {
         .sort((a, b) => b.updatedAt - a.updatedAt),
     [db.notes, scope, conversationId],
   );
+
+  const showComposer = Boolean(target) && (composerOpen || Boolean(noteTarget) || notes.length === 0);
 
   const save = async () => {
     const text = draft.trim().slice(0, 20_000);
@@ -110,6 +116,7 @@ export function NotesPanel() {
         },
       });
       setDraft('');
+      setComposerOpen(false);
       closeNoteTarget();
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));
@@ -130,11 +137,38 @@ export function NotesPanel() {
   };
 
   const remove = async (id: string) => {
+    const removed = db.notes[id];
+    if (!removed) return;
     try {
       setError(null);
       await dispatchAndCommit({ kind: 'note/remove', id });
+      showUndoToast(t('toast.noteDeleted'), () =>
+        dispatchAndCommit({ kind: 'note/add', note: removed }).then(() => {}),
+      );
     } catch (removeError) {
       setError(removeError instanceof Error ? removeError.message : String(removeError));
+    }
+  };
+
+  const onDraftKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void save();
+    } else if (event.key === 'Escape' && (composerOpen || noteTarget)) {
+      event.preventDefault();
+      setComposerOpen(false);
+      closeNoteTarget();
+    }
+  };
+
+  const onEditKeyDown = (id: string, event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault();
+      void saveEdit(id);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setEditingId(null);
+      setEditText('');
     }
   };
 
@@ -188,43 +222,68 @@ export function NotesPanel() {
       {error ? <div className="ax-error">{error}</div> : null}
 
       {target ? (
-        <div className="ax-note-editor">
-          <div className="ax-note-editor__anchor">
-            <span>{t('rail.noteOnMessage', { index: String(target.messageIndex + 1) })}</span>
-            <span>{preview(target.anchorText ?? '', 120)}</span>
-          </div>
-          <textarea
-            className="ax-input ax-note-editor__input"
-            rows={3}
-            maxLength={20_000}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder={t('rail.notesPlaceholder')}
-            aria-label={t('rail.notesPlaceholder')}
-          />
-          <div className="ax-inline">
-            <button
-              type="button"
-              className="ax-btn ax-btn--primary"
-              disabled={!draft.trim()}
-              onClick={() => void save()}
-            >
-              {t('rail.addNote')}
-            </button>
-            {noteTarget ? (
-              <button type="button" className="ax-btn" onClick={closeNoteTarget}>
-                {t('common.cancel')}
+        showComposer ? (
+          <div className="ax-note-editor">
+            <div className="ax-note-editor__anchor">
+              <span>{t('rail.noteOnMessage', { index: String(target.messageIndex + 1) })}</span>
+              <span>{preview(target.anchorText ?? '', 120)}</span>
+            </div>
+            <textarea
+              className="ax-input ax-note-editor__input"
+              rows={3}
+              maxLength={20_000}
+              value={draft}
+              autoFocus={composerOpen || Boolean(noteTarget)}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={onDraftKeyDown}
+              placeholder={t('rail.notesPlaceholder')}
+              aria-label={t('rail.notesPlaceholder')}
+            />
+            <div className="ax-inline">
+              <button
+                type="button"
+                className="ax-btn ax-btn--primary"
+                disabled={!draft.trim()}
+                onClick={() => void save()}
+              >
+                {t('rail.addNote')}
               </button>
-            ) : null}
+              {noteTarget || (composerOpen && notes.length > 0) ? (
+                <button
+                  type="button"
+                  className="ax-btn"
+                  onClick={() => {
+                    setComposerOpen(false);
+                    closeNoteTarget();
+                  }}
+                >
+                  {t('common.cancel')}
+                </button>
+              ) : null}
+            </div>
           </div>
-        </div>
+        ) : (
+          <button
+            type="button"
+            className="ax-btn ax-notes__compose-trigger"
+            onClick={() => setComposerOpen(true)}
+          >
+            <Plus size={13} />
+            {t('rail.addNote')}
+          </button>
+        )
       ) : (
         <div className="ax-empty">{t('rail.notesNoTarget')}</div>
       )}
 
       {notes.length === 0 ? (
-        <div className="ax-empty">
-          {scope === 'all' ? t('rail.notesAllEmpty') : t('rail.notesEmpty')}
+        <div className="ax-empty-state ax-empty-state--compact">
+          <span>{scope === 'all' ? t('rail.notesAllEmpty') : t('rail.notesEmpty')}</span>
+          {scope === 'current' && totalNotes > 0 ? (
+            <button type="button" className="ax-btn" onClick={() => setScope('all')}>
+              {t('rail.viewAllNotes', { count: totalNotes })}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -238,7 +297,9 @@ export function NotesPanel() {
                   rows={3}
                   maxLength={20_000}
                   value={editText}
+                  autoFocus
                   onChange={(event) => setEditText(event.target.value)}
+                  onKeyDown={(event) => onEditKeyDown(note.id, event)}
                   aria-label={t('rail.notesPlaceholder')}
                 />
                 <div className="ax-inline">

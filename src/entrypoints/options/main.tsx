@@ -389,55 +389,6 @@ function Options() {
                   />
                 </label>
 
-                <label className="ax-options__field">
-                  <span>{t('options.utilityModel')}</span>
-                  <input
-                    className="ax-input"
-                    value={form.utilityModel}
-                    onChange={(event) => update({ utilityModel: event.target.value })}
-                    placeholder="gpt-5-mini"
-                  />
-                </label>
-
-                <label className="ax-options__field ax-options__field--half">
-                  <span>{t('options.reasoningEffort')}</span>
-                  <select
-                    className="ax-select"
-                    value={form.reasoningEffort}
-                    onChange={(event) =>
-                      update({ reasoningEffort: event.target.value as ReasoningEffort })
-                    }
-                  >
-                    <option value="default">{t('options.reasoningDefault')}</option>
-                    <option value="none">{t('options.reasoningNone')}</option>
-                    <option value="low">{t('options.reasoningLow')}</option>
-                    <option value="medium">{t('options.reasoningMedium')}</option>
-                    <option value="high">{t('options.reasoningHigh')}</option>
-                    <option value="max">{t('options.reasoningMax')}</option>
-                  </select>
-                </label>
-
-                <label className="ax-options__field ax-options__field--half">
-                  <span>{t('options.thinkingBudget')}</span>
-                  <input
-                    className="ax-input"
-                    type="number"
-                    min={0}
-                    max={100_000}
-                    step={256}
-                    value={form.thinkingBudget}
-                    onChange={(event) =>
-                      update({
-                        thinkingBudget: Math.max(
-                          0,
-                          Math.min(100_000, Number(event.target.value) || 0),
-                        ),
-                      })
-                    }
-                  />
-                  <small className="ax-options__hint">{t('options.thinkingBudgetHint')}</small>
-                </label>
-
                 <label className="ax-options__field ax-options__field--full">
                   <span>{t('options.apiKey')}</span>
                   <div className="ax-inline ax-options__key-row">
@@ -463,64 +414,118 @@ function Options() {
                   </small>
                 </label>
 
-                <label className="ax-options__field ax-options__field--half">
-                  <span>{t('options.keyStorage')}</span>
-                  <select
-                    className="ax-select"
-                    value={form.keyStorage}
-                    onChange={(event) =>
-                      update({ keyStorage: event.target.value as AiSettings['keyStorage'] })
-                    }
-                  >
-                    <option value="device">{t('options.keyStorageDevice')}</option>
-                    <option value="session">{t('options.keyStorageSession')}</option>
-                  </select>
-                </label>
+                <details className="ax-disclosure ax-options__field--full">
+                  <summary className="ax-disclosure__summary">{t('options.advanced')}</summary>
+                  <div className="ax-options__form ax-disclosure__body">
+                    <label className="ax-options__field">
+                      <span>{t('options.utilityModel')}</span>
+                      <input
+                        className="ax-input"
+                        value={form.utilityModel}
+                        onChange={(event) => update({ utilityModel: event.target.value })}
+                        placeholder="gpt-5-mini"
+                      />
+                    </label>
 
-                <label className="ax-options__field ax-options__field--half">
-                  <span>{t('options.temperature')}</span>
-                  <input
-                    className="ax-input"
-                    type="number"
-                    min={0}
-                    max={2}
-                    step={0.1}
-                    value={form.temperature}
-                    onChange={(event) =>
-                      update({
-                        temperature: Math.max(0, Math.min(2, Number(event.target.value) || 0)),
-                      })
-                    }
-                  />
-                </label>
+                    <label className="ax-options__field ax-options__field--half">
+                      <span>{t('options.reasoningEffort')}</span>
+                      <select
+                        className="ax-select"
+                        value={form.reasoningEffort}
+                        onChange={(event) =>
+                          update({ reasoningEffort: event.target.value as ReasoningEffort })
+                        }
+                      >
+                        <option value="default">{t('options.reasoningDefault')}</option>
+                        <option value="none">{t('options.reasoningNone')}</option>
+                        <option value="low">{t('options.reasoningLow')}</option>
+                        <option value="medium">{t('options.reasoningMedium')}</option>
+                        <option value="high">{t('options.reasoningHigh')}</option>
+                        <option value="max">{t('options.reasoningMax')}</option>
+                      </select>
+                    </label>
 
-                <label className="ax-options__field ax-options__field--half">
-                  <span>{t('options.maxTokens')}</span>
-                  <input
-                    className="ax-input"
-                    type="number"
-                    min={1}
-                    max={32768}
-                    value={form.maxOutputTokens}
-                    onChange={(event) =>
-                      update({
-                        maxOutputTokens: Math.max(
-                          1,
-                          Math.min(32_768, Math.floor(Number(event.target.value)) || 1),
-                        ),
-                      })
-                    }
-                  />
-                </label>
+                    <label className="ax-options__field ax-options__field--half">
+                      <span>{t('options.thinkingBudget')}</span>
+                      <input
+                        className="ax-input"
+                        type="number"
+                        min={0}
+                        max={100_000}
+                        step={256}
+                        value={form.thinkingBudget}
+                        onChange={(event) =>
+                          update({
+                            thinkingBudget: Math.max(
+                              0,
+                              Math.min(100_000, Number(event.target.value) || 0),
+                            ),
+                          })
+                        }
+                      />
+                      <small className="ax-options__hint">{t('options.thinkingBudgetHint')}</small>
+                    </label>
 
-                <div className="ax-options__field ax-options__inline">
-                  <span>{t('options.stream')}</span>
-                  <Toggle
-                    label={t('options.stream')}
-                    checked={form.stream}
-                    onChange={(value) => update({ stream: value })}
-                  />
-                </div>
+                    <label className="ax-options__field ax-options__field--half">
+                      <span>{t('options.keyStorage')}</span>
+                      <select
+                        className="ax-select"
+                        value={form.keyStorage}
+                        onChange={(event) =>
+                          update({ keyStorage: event.target.value as AiSettings['keyStorage'] })
+                        }
+                      >
+                        <option value="device">{t('options.keyStorageDevice')}</option>
+                        <option value="session">{t('options.keyStorageSession')}</option>
+                      </select>
+                    </label>
+
+                    <label className="ax-options__field ax-options__field--half">
+                      <span>{t('options.temperature')}</span>
+                      <input
+                        className="ax-input"
+                        type="number"
+                        min={0}
+                        max={2}
+                        step={0.1}
+                        value={form.temperature}
+                        onChange={(event) =>
+                          update({
+                            temperature: Math.max(0, Math.min(2, Number(event.target.value) || 0)),
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label className="ax-options__field ax-options__field--half">
+                      <span>{t('options.maxTokens')}</span>
+                      <input
+                        className="ax-input"
+                        type="number"
+                        min={1}
+                        max={32768}
+                        value={form.maxOutputTokens}
+                        onChange={(event) =>
+                          update({
+                            maxOutputTokens: Math.max(
+                              1,
+                              Math.min(32_768, Math.floor(Number(event.target.value)) || 1),
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+
+                    <div className="ax-options__field ax-options__inline">
+                      <span>{t('options.stream')}</span>
+                      <Toggle
+                        label={t('options.stream')}
+                        checked={form.stream}
+                        onChange={(value) => update({ stream: value })}
+                      />
+                    </div>
+                  </div>
+                </details>
               </div>
             ) : (
               <p>{t('popup.loading')}</p>

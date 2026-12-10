@@ -252,6 +252,7 @@ export function SidebarBody({ open }: { open: boolean }) {
         <FolderSection
           selected={selected}
           onSelect={setSelected}
+          onNewFolder={() => openFolderForm(null)}
           onNewSubfolder={openFolderForm}
           unfiledCount={unfiledCount}
           allCount={total}

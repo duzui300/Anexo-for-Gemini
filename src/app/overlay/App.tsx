@@ -6,6 +6,7 @@ import { OptimizerDialog } from './OptimizerDialog';
 import { PromptPalette } from './PromptPalette';
 import { SelectionActions } from './SelectionActions';
 import { SessionBoard } from './SessionBoard';
+import { ToastHost } from './ToastHost';
 
 export function OverlayApp() {
   const commandCenterOpen = useUiStore((state) => state.commandCenterOpen);
@@ -24,6 +25,7 @@ export function OverlayApp() {
       <OptimizerDialog />
       <PromptPalette />
       {paletteOpen ? <CommandPalette /> : null}
+      <ToastHost />
     </>
   );
 }

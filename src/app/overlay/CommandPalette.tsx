@@ -11,6 +11,7 @@ import {
   Link2,
   Map as MapIcon,
   MessageSquare,
+  PanelRight,
   Plus,
   Search,
   Settings,
@@ -35,6 +36,7 @@ import { t, type MessageKey } from '@/i18n';
 import { request } from '@/platform/messaging';
 import { updateSettings } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
+import { showToast } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
 
 type PaletteGroupKey = 'action' | 'conversation' | 'folder' | 'prompt';
@@ -112,6 +114,51 @@ export function CommandPalette() {
   const actions = useMemo(() => {
     const list: PaletteEntry[] = [];
     const push = (entry: Omit<PaletteEntry, 'group'>) => list.push({ ...entry, group: 'action' });
+    const pushRailActions = () => {
+      if (!settings.features.rightRail) return;
+      const rail = (id: string, label: string, icon: LucideIcon, tab: UiSettings['railTab']) => {
+        push({
+          id,
+          label,
+          icon,
+          run: () => {
+            void updateSettings({ ui: { railTab: tab, railOpen: true } }).catch(() => {});
+          },
+        });
+      };
+      if (settings.features.minimap) rail('action-minimap', t('rail.minimap'), MapIcon, 'minimap');
+      rail('action-side-chat', t('rail.sideChat'), MessageSquare, 'sideChat');
+      if (settings.features.followUps !== 'off') {
+        rail('action-followups', t('rail.followups'), Lightbulb, 'followups');
+      }
+      if (settings.features.notes) rail('action-notes', t('rail.notes'), StickyNote, 'notes');
+      if (settings.features.bookmarks) {
+        rail('action-bookmarks', t('rail.bookmarks'), Bookmark, 'bookmarks');
+      }
+      push({
+        id: 'action-toggle-rail',
+        label: t('palette.toggleRail'),
+        icon: PanelRight,
+        run: () => {
+          void updateSettings({ ui: { railOpen: !settings.ui.railOpen } }).catch(() => {});
+        },
+      });
+    };
+
+    if (currentConversationId) {
+      pushRailActions();
+      push({
+        id: 'action-copy-link',
+        label: t('palette.copyLink'),
+        icon: Link2,
+        run: () => {
+          void navigator.clipboard
+            .writeText(new URL(buildConversationUrl(currentConversationId), location.origin).href)
+            .then(() => showToast({ message: t('toast.linkCopied'), tone: 'success', durationMs: 2200 }))
+            .catch(() => {});
+        },
+      });
+    }
 
     if (settings.features.sidebar) {
       push({
@@ -127,6 +174,12 @@ export function CommandPalette() {
         run: () => openBoard(),
       });
     }
+    push({
+      id: 'action-new-chat',
+      label: t('palette.newChat'),
+      icon: Plus,
+      run: () => window.location.assign(buildConversationUrl()),
+    });
     push({
       id: 'action-command-center',
       label: t('settings.title'),
@@ -149,46 +202,9 @@ export function CommandPalette() {
         void request({ type: 'ui:openOptions' }).catch(() => {});
       },
     });
-    push({
-      id: 'action-new-chat',
-      label: t('palette.newChat'),
-      icon: Plus,
-      run: () => window.location.assign(buildConversationUrl()),
-    });
 
-    if (settings.features.rightRail) {
-      const rail = (id: string, label: string, icon: LucideIcon, tab: UiSettings['railTab']) => {
-        push({
-          id,
-          label,
-          icon,
-          run: () => {
-            void updateSettings({ ui: { railTab: tab, railOpen: true } }).catch(() => {});
-          },
-        });
-      };
-      if (settings.features.minimap) rail('action-minimap', t('rail.minimap'), MapIcon, 'minimap');
-      if (settings.features.bookmarks) {
-        rail('action-bookmarks', t('rail.bookmarks'), Bookmark, 'bookmarks');
-      }
-      if (settings.features.notes) rail('action-notes', t('rail.notes'), StickyNote, 'notes');
-      rail('action-side-chat', t('rail.sideChat'), MessageSquare, 'sideChat');
-      if (settings.features.followUps !== 'off') {
-        rail('action-followups', t('rail.followups'), Lightbulb, 'followups');
-      }
-    }
-
-    if (currentConversationId) {
-      push({
-        id: 'action-copy-link',
-        label: t('palette.copyLink'),
-        icon: Link2,
-        run: () => {
-          void navigator.clipboard
-            .writeText(new URL(buildConversationUrl(currentConversationId), location.origin).href)
-            .catch(() => {});
-        },
-      });
+    if (!currentConversationId) {
+      pushRailActions();
     }
 
     return list;
@@ -204,6 +220,7 @@ export function CommandPalette() {
     settings.features.promptLibrary,
     settings.features.rightRail,
     settings.features.sidebar,
+    settings.ui.railOpen,
   ]);
 
   const chatEntries = useMemo(() => {

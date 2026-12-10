@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { LayoutGrid, Settings, X } from 'lucide-react';
+import { LayoutGrid, Search, Settings, X } from 'lucide-react';
 import { onLocationChange } from '@/gemini/navigation';
 import { getConversationId } from '@/gemini/selectors';
 import { t } from '@/i18n';
@@ -7,6 +7,7 @@ import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
 import { AnexoMark } from '@/ui/AnexoMark';
+import { formatShortcut } from '@/ui/shortcuts';
 import { SidebarBody } from './SidebarBody';
 import { takePendingFolderAssignment } from './pending-folder';
 
@@ -101,6 +102,7 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
   const features = settings.features;
   const openCommandCenter = useUiStore((state) => state.openCommandCenter);
   const openBoard = useUiStore((state) => state.openBoard);
+  const openPalette = useUiStore((state) => state.openPalette);
   const organizerRequest = useUiStore((state) => state.organizerRequest);
   const anchor = useDrawerAnchor();
   const [open, setOpen] = useState(false);
@@ -202,9 +204,10 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
         id={PANEL_ID}
         className="ax-sidebar ax-sidebar--drawer"
         data-open={open}
+        aria-hidden={!open}
+        inert={!open || undefined}
         aria-label={t('sidebar.title')}
         style={{
-          display: open ? undefined : 'none',
           top: panelTop,
           right: panelRight,
           width: panelWidth,
@@ -216,6 +219,18 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
             <AnexoMark />
             <span className="ax-sidebar__title">{t('sidebar.title')}</span>
           </div>
+          <button
+            type="button"
+            className="ax-icon-btn"
+            title={`${t('palette.title')} (${formatShortcut('⌘⇧K', 'Ctrl+Shift+K')})`}
+            aria-label={t('palette.title')}
+            onClick={() => {
+              setOpen(false);
+              openPalette();
+            }}
+          >
+            <Search size={15} />
+          </button>
           <button
             type="button"
             className="ax-icon-btn"

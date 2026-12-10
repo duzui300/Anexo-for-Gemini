@@ -112,6 +112,11 @@ export const en = {
   'rail.minimapEmpty': 'Open a chat to use the minimap.',
   'rail.minimapHint': 'No messages match these filters.',
   'rail.minimapLoading': 'Loading messages…',
+  'rail.minimapKeys': 'navigate · Enter jump · B bookmark',
+  'rail.clearFilters': 'Clear filters',
+  'rail.openMinimap': 'Open minimap',
+  'rail.viewAllBookmarks': 'View all ({count})',
+  'rail.viewAllNotes': 'View all ({count})',
   'rail.addBookmark': 'Bookmark message',
   'rail.removeBookmark': 'Remove bookmark',
   'rail.addNote': 'Add note',
@@ -334,6 +339,7 @@ export const en = {
   'options.temperature': 'Temperature',
   'options.maxTokens': 'Max output tokens',
   'options.stream': 'Stream responses',
+  'options.advanced': 'Advanced parameters',
   'options.save': 'Save',
   'options.saved': 'Saved',
   'options.test': 'Test connection',
@@ -377,6 +383,7 @@ export const en = {
   'palette.openSettings': 'Open AI settings',
   'palette.copyLink': 'Copy current conversation link',
   'palette.newChat': 'Start a new chat',
+  'palette.toggleRail': 'Toggle right panel',
   'palette.noComposer': 'Open a chat before inserting a prompt.',
   'palette.searching': 'Searching…',
 
@@ -385,6 +392,15 @@ export const en = {
   'selection.prompt': 'Save prompt',
   'selection.copy': 'Copy',
   'selection.promptLabel': 'Saved passage',
+
+  'toast.undo': 'Undo',
+  'toast.folderDeleted': 'Deleted folder “{name}”.',
+  'toast.bookmarkDeleted': 'Bookmark removed.',
+  'toast.noteDeleted': 'Note deleted.',
+  'toast.promptDeleted': 'Deleted prompt “{name}”.',
+  'toast.restored': 'Restored.',
+  'toast.undoFailed': 'Could not undo that action.',
+  'toast.linkCopied': 'Conversation link copied.',
 } as const;
 
 export type MessageKey = keyof typeof en;

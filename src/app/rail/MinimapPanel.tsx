@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Bookmark, BookmarkCheck, Code2, StickyNote } from 'lucide-react';
 import type { ConversationMessage } from '@/types/conversation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
@@ -32,10 +32,13 @@ export function MinimapPanel() {
   const openNoteTarget = useUiStore((state) => state.openNoteTarget);
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [focusedIndex, setFocusedIndex] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setQuery('');
     setError(null);
+    setFocusedIndex(0);
   }, [conversationId]);
 
   const messages = useMemo(
@@ -120,12 +123,83 @@ export function MinimapPanel() {
     void updateSettings({ ui: { railTab: 'notes', railOpen: true } }).catch(() => {});
   };
 
+  useEffect(() => {
+    setFocusedIndex((current) => {
+      if (filtered.length === 0) return 0;
+      return Math.min(current, filtered.length - 1);
+    });
+  }, [filtered.length]);
+
+  const hasActiveFilters =
+    query.trim().length > 0 ||
+    settings.ui.minimapDepth !== 'all' ||
+    settings.ui.minimapCodeOnly;
+
+  const clearFilters = () => {
+    setQuery('');
+    void updateSettings({ ui: { minimapDepth: 'all', minimapCodeOnly: false } }).catch(() => {});
+  };
+
+  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (filtered.length === 0) return;
+    const isInput = event.target instanceof HTMLInputElement;
+    if (event.key === 'ArrowDown' || (!isInput && event.key === 'j')) {
+      event.preventDefault();
+      setFocusedIndex((current) => {
+        const next = Math.min(filtered.length - 1, current + 1);
+        listRef.current
+          ?.querySelector<HTMLElement>(`[data-minimap-pos="${next}"]`)
+          ?.scrollIntoView({ block: 'nearest' });
+        return next;
+      });
+      return;
+    }
+    if (event.key === 'ArrowUp' || (!isInput && event.key === 'k')) {
+      event.preventDefault();
+      setFocusedIndex((current) => {
+        const next = Math.max(0, current - 1);
+        listRef.current
+          ?.querySelector<HTMLElement>(`[data-minimap-pos="${next}"]`)
+          ?.scrollIntoView({ block: 'nearest' });
+        return next;
+      });
+      return;
+    }
+    if (event.key === 'Enter') {
+      if (event.nativeEvent.isComposing) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const inOtherControl =
+        target !== null &&
+        !isInput &&
+        target !== event.currentTarget &&
+        target.closest('.ax-outline-row__actions, .ax-subtab') !== null;
+      if (inOtherControl) return;
+      const item = filtered[focusedIndex];
+      if (!item) return;
+      event.preventDefault();
+      void jumpToMessage({
+        messageId: item.message.id,
+        index: item.index,
+        total: messages.length,
+        preview: item.message.text,
+        role: roleOf(item.message),
+      });
+      return;
+    }
+    if (!isInput && event.key.toLowerCase() === 'b' && settings.features.bookmarks) {
+      const item = filtered[focusedIndex];
+      if (!item) return;
+      event.preventDefault();
+      void toggleBookmark(item.message, item.index);
+    }
+  };
+
   if (!conversationId) {
     return <div className="ax-empty">{t('rail.minimapEmpty')}</div>;
   }
 
   return (
-    <div className="ax-minimap">
+    <div className="ax-minimap" tabIndex={-1} onKeyDown={onPanelKeyDown}>
       <div className="ax-inline ax-rail__toolbar">
         <input
           className="ax-input"
@@ -166,25 +240,48 @@ export function MinimapPanel() {
         </button>
       </div>
 
-      {detail.isLoading ? <div className="ax-empty">{t('rail.minimapLoading')}</div> : null}
+      {detail.isLoading ? (
+        <div className="ax-skeleton-list" aria-label={t('rail.minimapLoading')}>
+          {[0, 1, 2, 3].map((row) => (
+            <div key={row} className="ax-skeleton-row" />
+          ))}
+        </div>
+      ) : null}
       {detail.error ? (
-        <div className="ax-error">
-          {detail.error instanceof Error ? detail.error.message : String(detail.error)}
+        <div className="ax-error ax-inline">
+          <span>{detail.error instanceof Error ? detail.error.message : String(detail.error)}</span>
+          <button type="button" className="ax-btn" onClick={() => void detail.refetch()}>
+            {t('sidebar.retry')}
+          </button>
         </div>
       ) : null}
       {error ? <div className="ax-error">{error}</div> : null}
 
       {!detail.isLoading && !detail.error && filtered.length === 0 ? (
-        <div className="ax-empty">{t('rail.minimapHint')}</div>
+        <div className="ax-empty-state ax-empty-state--compact">
+          <span>{t('rail.minimapHint')}</span>
+          {hasActiveFilters ? (
+            <button type="button" className="ax-btn" onClick={clearFilters}>
+              {t('rail.clearFilters')}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
-      <div className="ax-outline">
-        {filtered.map(({ message, index }) => {
+      <div ref={listRef} className="ax-outline">
+        {filtered.map(({ message, index }, pos) => {
           const key = bookmarkKey(message, index);
           const bookmarked = bookmarksByKey.has(key) || bookmarksByKey.has(`index:${index}`);
           const role = roleOf(message);
           return (
-            <div key={`${message.id || index}`} className="ax-outline-row" data-role={role}>
+            <div
+              key={`${message.id || index}`}
+              className="ax-outline-row"
+              data-role={role}
+              data-minimap-pos={pos}
+              data-focused={pos === focusedIndex}
+              onMouseEnter={() => setFocusedIndex(pos)}
+            >
               <button
                 type="button"
                 className="ax-outline-row__main"
@@ -232,6 +329,13 @@ export function MinimapPanel() {
           );
         })}
       </div>
+
+      {filtered.length > 0 ? (
+        <div className="ax-rail__hint">
+          <kbd className="ax-kbd">↑↓</kbd>
+          <span>{t('rail.minimapKeys')}</span>
+        </div>
+      ) : null}
     </div>
   );
 }

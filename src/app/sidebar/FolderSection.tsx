@@ -21,6 +21,7 @@ import { FOLDER_COLORS, folderColor, nextFolderColor } from '@/domain/folder-col
 import { t } from '@/i18n';
 import { dispatchAndCommit, updateSettings } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
+import { showUndoToast } from '@/stores/toast-store';
 
 export type FolderSelection = 'all' | 'unfiled' | string;
 type DropPosition = 'before' | 'after' | 'inside';
@@ -28,6 +29,7 @@ type DropPosition = 'before' | 'after' | 'inside';
 interface FolderSectionProps {
   selected: FolderSelection;
   onSelect: (selection: FolderSelection) => void;
+  onNewFolder: () => void;
   onNewSubfolder: (parentId: string) => void;
   unfiledCount: number;
   allCount: number | null;
@@ -118,7 +120,6 @@ function FolderRow({
     return 'inside';
   };
   const [renaming, setRenaming] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const rename = async (name: string) => {
     setRenaming(false);
@@ -136,8 +137,50 @@ function FolderRow({
   };
 
   const remove = async () => {
-    setConfirmingDelete(false);
+    const snapshot = useDbStore.getState().db;
+    const removedIds = folderDescendantIds(snapshot.folders, folder.id);
+    const depthOf = (id: string): number => {
+      let depth = 0;
+      let cursor = snapshot.folders[id];
+      const seen = new Set<string>();
+      while (cursor?.parentId && !seen.has(cursor.id)) {
+        seen.add(cursor.id);
+        depth += 1;
+        cursor = snapshot.folders[cursor.parentId];
+      }
+      return depth;
+    };
+    const removedFolders = [...removedIds]
+      .map((id) => snapshot.folders[id])
+      .filter((item): item is Folder => item !== undefined)
+      .sort((a, b) => depthOf(a.id) - depthOf(b.id));
+    const removedAssignments = Object.entries(snapshot.conversationFolders).filter(([, fid]) =>
+      removedIds.has(fid),
+    );
+    const removedCollapsed = snapshot.settings.ui.collapsedFolderIds.filter((id) =>
+      removedIds.has(id),
+    );
+
     await dispatchAndCommit({ kind: 'folder/delete', id: folder.id, reassignTo: null });
+
+    showUndoToast(t('toast.folderDeleted', { name: folder.name }), async () => {
+      for (const item of removedFolders) {
+        const current = useDbStore.getState().db;
+        const parentId = item.parentId && current.folders[item.parentId] ? item.parentId : null;
+        await dispatchAndCommit({
+          kind: 'folder/create',
+          folder: { ...item, parentId },
+        });
+      }
+      for (const [conversationId, folderId] of removedAssignments) {
+        await dispatchAndCommit({ kind: 'conversation/move', conversationId, folderId });
+      }
+      if (removedCollapsed.length > 0) {
+        const currentCollapsed = useDbStore.getState().db.settings.ui.collapsedFolderIds;
+        const merged = [...new Set([...currentCollapsed, ...removedCollapsed])];
+        await updateSettings({ ui: { collapsedFolderIds: merged } });
+      }
+    });
   };
 
   return (
@@ -248,27 +291,13 @@ function FolderRow({
             aria-label={t('sidebar.deleteFolder')}
             onClick={(event) => {
               event.stopPropagation();
-              setConfirmingDelete(true);
+              void remove().catch(() => {});
             }}
           >
             <Trash2 size={13} />
           </button>
         </span>
       </div>
-
-      {confirmingDelete ? (
-        <div className="ax-folder-confirm" onClick={(event) => event.stopPropagation()}>
-          <span>{t('sidebar.deleteFolderConfirm', { name: folder.name })}</span>
-          <div className="ax-inline">
-            <button type="button" className="ax-btn ax-btn--danger" onClick={() => void remove()}>
-              {t('common.delete')}
-            </button>
-            <button type="button" className="ax-btn" onClick={() => setConfirmingDelete(false)}>
-              {t('common.cancel')}
-            </button>
-          </div>
-        </div>
-      ) : null}
     </>
   );
 }
@@ -276,6 +305,7 @@ function FolderRow({
 export function FolderSection({
   selected,
   onSelect,
+  onNewFolder,
   onNewSubfolder,
   unfiledCount,
   allCount,
@@ -437,28 +467,33 @@ export function FolderSection({
           ))}
 
           {rows.length === 0 ? (
-            <div className="ax-empty ax-empty--compact">
-              {t('sidebar.emptyFolders')}
-              <br />
-              {t('sidebar.emptyHint')}
+            <div className="ax-empty-state ax-empty-state--compact">
+              <strong>{t('sidebar.emptyFolders')}</strong>
+              <span>{t('sidebar.emptyHint')}</span>
+              <button type="button" className="ax-btn ax-btn--primary" onClick={onNewFolder}>
+                <FolderPlus size={13} />
+                {t('sidebar.newFolder')}
+              </button>
             </div>
           ) : null}
 
-          <div
-            className="ax-folder-dropzone"
-            data-active={dragId !== null && over === null}
-            onDragOver={(event) => {
-              if (!dragId) return;
-              event.preventDefault();
-              setOver((current) => (current === null ? current : null));
-            }}
-            onDrop={(event) => {
-              event.preventDefault();
-              void dropInto(dragId, null, 'inside');
-            }}
-          >
-            {dragId ? t('sidebar.dropToRoot') : t('sidebar.dropHint')}
-          </div>
+          {rows.length >= 2 || dragId !== null ? (
+            <div
+              className="ax-folder-dropzone"
+              data-active={dragId !== null && over === null}
+              onDragOver={(event) => {
+                if (!dragId) return;
+                event.preventDefault();
+                setOver((current) => (current === null ? current : null));
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                void dropInto(dragId, null, 'inside');
+              }}
+            >
+              {dragId ? t('sidebar.dropToRoot') : t('sidebar.dropHint')}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

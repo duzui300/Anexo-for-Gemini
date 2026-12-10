@@ -10,6 +10,7 @@ import { t } from '@/i18n';
 import { request } from '@/platform/messaging';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
+import { showUndoToast } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
 
 interface ImportedPrompt {
@@ -44,7 +45,6 @@ export function PromptLibrary() {
   const [content, setContent] = useState('');
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
   const [insertedId, setInsertedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
@@ -156,15 +156,15 @@ export function PromptLibrary() {
   };
 
   const remove = async (id: string) => {
-    if (confirmId !== id) {
-      setConfirmId(id);
-      return;
-    }
+    const removed = db.prompts[id];
+    if (!removed) return;
     try {
       setError(null);
       await dispatchAndCommit({ kind: 'prompt/remove', id });
-      setConfirmId(null);
       if (editingId === id) resetForm();
+      showUndoToast(t('toast.promptDeleted', { name: removed.label }), () =>
+        dispatchAndCommit({ kind: 'prompt/add', prompt: removed }).then(() => {}),
+      );
     } catch (removeError) {
       setError(removeError instanceof Error ? removeError.message : String(removeError));
     }
@@ -373,19 +373,13 @@ export function PromptLibrary() {
               </button>
               <button
                 type="button"
-                className={`ax-btn${confirmId === prompt.id ? ' ax-btn--danger' : ''}`}
-                title={confirmId === prompt.id ? t('common.confirm') : t('common.delete')}
-                aria-label={confirmId === prompt.id ? t('common.confirm') : t('common.delete')}
+                className="ax-icon-btn"
+                title={t('common.delete')}
+                aria-label={t('common.delete')}
                 onClick={() => void remove(prompt.id)}
               >
                 <Trash2 size={13} />
-                {confirmId === prompt.id ? t('common.confirm') : ''}
               </button>
-              {confirmId === prompt.id ? (
-                <button type="button" className="ax-btn" onClick={() => setConfirmId(null)}>
-                  {t('common.cancel')}
-                </button>
-              ) : null}
             </div>
           </div>
         ))}

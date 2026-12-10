@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Map as MapIcon, Trash2 } from 'lucide-react';
 import { buildConversationUrl } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { useConversationDetail } from '@/features/conversations/hooks';
 import { getLocale, t } from '@/i18n';
-import { dispatchAndCommit } from '@/stores/actions';
-import { useDbStore } from '@/stores/db-store';
+import { dispatchAndCommit, updateSettings } from '@/stores/actions';
+import { useDbStore, useSettings } from '@/stores/db-store';
+import { showUndoToast } from '@/stores/toast-store';
 import { jumpToMessage } from './jump';
 
 const PENDING_JUMP = 'anexo:pendingJump';
@@ -34,9 +35,11 @@ export function BookmarksPanel() {
   const conversationId = useCurrentConversationId();
   const detail = useConversationDetail(conversationId);
   const db = useDbStore((state) => state.db);
+  const settings = useSettings();
   const [scope, setScope] = useState<'current' | 'all'>('current');
   const [error, setError] = useState<string | null>(null);
 
+  const totalBookmarks = Object.keys(db.bookmarks).length;
   const bookmarks = useMemo(() => {
     return Object.values(db.bookmarks)
       .filter((bookmark) => scope === 'all' || bookmark.conversationId === conversationId)
@@ -78,9 +81,14 @@ export function BookmarksPanel() {
   };
 
   const remove = async (id: string) => {
+    const removed = db.bookmarks[id];
+    if (!removed) return;
     try {
       setError(null);
       await dispatchAndCommit({ kind: 'bookmark/remove', id });
+      showUndoToast(t('toast.bookmarkDeleted'), () =>
+        dispatchAndCommit({ kind: 'bookmark/add', bookmark: removed }).then(() => {}),
+      );
     } catch (removeError) {
       setError(removeError instanceof Error ? removeError.message : String(removeError));
     }
@@ -110,10 +118,28 @@ export function BookmarksPanel() {
       {error ? <div className="ax-error">{error}</div> : null}
 
       {bookmarks.length === 0 ? (
-        <div className="ax-empty">
-          {scope === 'all' ? t('rail.bookmarksAllEmpty') : t('rail.bookmarksEmpty')}
-          <br />
-          {t('rail.bookmarksHow')}
+        <div className="ax-empty-state">
+          <strong>
+            {scope === 'all' ? t('rail.bookmarksAllEmpty') : t('rail.bookmarksEmpty')}
+          </strong>
+          <span>{t('rail.bookmarksHow')}</span>
+          <div className="ax-inline">
+            {scope === 'current' && totalBookmarks > 0 ? (
+              <button type="button" className="ax-btn" onClick={() => setScope('all')}>
+                {t('rail.viewAllBookmarks', { count: totalBookmarks })}
+              </button>
+            ) : null}
+            {conversationId && settings.features.minimap ? (
+              <button
+                type="button"
+                className="ax-btn ax-btn--primary"
+                onClick={() => void updateSettings({ ui: { railTab: 'minimap', railOpen: true } })}
+              >
+                <MapIcon size={13} />
+                {t('rail.openMinimap')}
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 

@@ -72,8 +72,9 @@
   --ax-text-2xl: 24px;
   --ax-text-3xl: 30px;
   --ax-line: 1.5;
-  --ax-transition: 180ms ease-in-out;
-  --ax-transition-slow: 220ms ease-in-out;
+  --ax-ease: cubic-bezier(0.2, 0, 0, 1);
+  --ax-transition: 180ms var(--ax-ease);
+  --ax-transition-slow: 220ms var(--ax-ease);
 
   --ax-paper-texture: none;
   --ax-gradient: linear-gradient(135deg, #4285f4 0%, #9b72cb 48%, #d96570 100%);
