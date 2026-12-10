@@ -18,8 +18,8 @@ import {
   StickyNote,
   type LucideIcon,
 } from 'lucide-react';
-import { setComposerText } from '@/chatgpt/composer';
-import { useCurrentConversationId } from '@/chatgpt/use-current-conversation';
+import { setComposerText } from '@/gemini/composer';
+import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { UiSettings } from '@/data/schema';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
 import { rankByQuery } from '@/domain/command-search';
@@ -152,7 +152,7 @@ export function CommandPalette() {
       id: 'action-new-chat',
       label: t('palette.newChat'),
       icon: Plus,
-      run: () => window.location.assign('/'),
+      run: () => window.location.assign('/app'),
     });
 
     if (settings.features.rightRail) {
@@ -184,7 +184,7 @@ export function CommandPalette() {
         icon: Link2,
         run: () => {
           void navigator.clipboard
-            .writeText(`https://chatgpt.com/c/${currentConversationId}`)
+            .writeText(`https://gemini.google.com/app/${currentConversationId}`)
             .catch(() => {});
         },
       });
@@ -224,11 +224,10 @@ export function CommandPalette() {
       id: `chat:${conversation.id}`,
       group: 'conversation',
       label: conversation.title,
-      hint: conversation.isStarred ? '★' : undefined,
       icon: MessageSquare,
       run: () => {
         if (conversation.id === currentConversationId) return;
-        window.location.assign(`/c/${conversation.id}`);
+        window.location.assign(`/app/${conversation.id}`);
       },
     }));
   }, [currentConversationId, debouncedQuery, indexItems, query, serverItems]);

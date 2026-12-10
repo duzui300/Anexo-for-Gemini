@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bookmark, BookmarkCheck, Code2, StickyNote } from 'lucide-react';
-import type { ConversationMessage } from '@/types/chatgpt';
-import { useCurrentConversationId } from '@/chatgpt/use-current-conversation';
+import type { ConversationMessage } from '@/types/conversation';
+import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { useConversationDetail } from '@/features/conversations/hooks';
 import { newId } from '@/domain/id';
 import { t } from '@/i18n';

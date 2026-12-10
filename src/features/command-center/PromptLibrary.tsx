@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Download, Pencil, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import { extractEnhanced } from '@/ai/prompts/optimizer';
 import { useAiStream } from '@/ai/use-ai-stream';
-import { setComposerText } from '@/chatgpt/composer';
+import { setComposerText } from '@/gemini/composer';
 import { downloadText } from '@/data/import-export';
 import type { Prompt } from '@/data/schema';
 import { newId } from '@/domain/id';

@@ -9,7 +9,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useCurrentConversationId } from '@/chatgpt/use-current-conversation';
+import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { UiSettings } from '@/data/schema';
 import { useConversationDetail } from '@/features/conversations/hooks';
 import { t, type MessageKey } from '@/i18n';
@@ -104,7 +104,9 @@ export function RailApp({ host }: { host: HTMLElement }) {
       const path = event.composedPath();
       if (
         path.includes(host) ||
-        path.some((node) => node instanceof Element && node.classList.contains('ax-selection-actions'))
+        path.some(
+          (node) => node instanceof Element && node.classList.contains('ax-selection-actions'),
+        )
       ) {
         return;
       }

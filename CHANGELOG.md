@@ -6,6 +6,42 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Anexo for Gemini: an independent, MIT-licensed companion for `gemini.google.com`, not affiliated
+  with Google. The extension injects three shadow-DOM surfaces — the organizer drawer, right rail,
+  and overlay — and ships the popup, welcome, and options pages.
+- A DOM-backed Gemini adapter: `/app/<id>` conversation ids, the `rich-textarea` Quill composer,
+  `user-query`/`model-response` turns, `bard-sidenav` history anchors, current-conversation detail
+  and export, and live capability diagnostics in Command Center > About.
+- Google Material redesign: Google Sans stack, Google blue, a twelve-color Google Material folder
+  palette, light and dark tokens, pill controls, Material elevation, and a spark mark.
+- A deterministic Gemini fixture and `npm run test:live` smoke test against the real anonymous
+  Gemini page.
+
+### Changed
+
+- Organizer and session board search cover the chats Gemini has rendered in its sidebar plus the
+  open conversation, and say "loaded"; search matches titles only, not message content or
+  off-screen chats.
+- Markdown and HTML export are offered only for the conversation currently open in Gemini.
+- The session board scopes to All chats and Unfiled folders; bulk actions move chats only.
+- Folder assignments, bookmarks, and notes remain Anexo-local; Gemini's own conversation list is
+  never modified.
+- Host access is `https://gemini.google.com/*`, plus optional host access to the configured AI
+  provider.
+
+### Removed
+
+- Native rename, star, archive, and delete actions, along with the mutation calls and auth bridge
+  that supported them. The DOM adapter is read-only and gates these controls off.
+- Inline per-turn timestamps, because Gemini's DOM does not expose them.
+- Bulk ZIP export and bulk archive/delete/star actions.
+- Projects/Gems mirroring.
+
+Historical entries below describe the original ChatGPT build and are kept as provenance for the
+codebase this port started from.
+
 ## [0.3.3] - 2026-12-10
 
 ### Added

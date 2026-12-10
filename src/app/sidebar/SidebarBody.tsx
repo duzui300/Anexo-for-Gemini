@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { FolderPlus, Search, Star, X } from 'lucide-react';
+import { FolderPlus, Search, X } from 'lucide-react';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
 import { newId } from '@/domain/id';
 import { FOLDER_COLORS, folderColor } from '@/domain/folder-colors';
@@ -18,18 +18,18 @@ import { ConversationSection } from './ConversationSection';
 import { FolderSection, type FolderSelection } from './FolderSection';
 
 const COLOR_NAME_KEYS: Record<(typeof FOLDER_COLORS)[number], MessageKey> = {
-  '#6b4f3a': 'sidebar.colorBark',
-  '#8b9d77': 'sidebar.colorSage',
-  '#b08968': 'sidebar.colorClay',
-  '#a65b45': 'sidebar.colorTerracotta',
-  '#667a55': 'sidebar.colorMoss',
-  '#c9a26b': 'sidebar.colorSand',
-  '#7a6a58': 'sidebar.colorStone',
-  '#9e8c6a': 'sidebar.colorWheat',
-  '#4f7c85': 'sidebar.colorRiver',
-  '#6a6f9e': 'sidebar.colorIris',
-  '#8a5f7d': 'sidebar.colorPlum',
-  '#a45f72': 'sidebar.colorRose',
+  '#1a73e8': 'sidebar.colorBlue',
+  '#d93025': 'sidebar.colorRed',
+  '#f9ab00': 'sidebar.colorYellow',
+  '#188038': 'sidebar.colorGreen',
+  '#9334e6': 'sidebar.colorPurple',
+  '#007b83': 'sidebar.colorTeal',
+  '#e8710a': 'sidebar.colorOrange',
+  '#d01884': 'sidebar.colorPink',
+  '#3f51b5': 'sidebar.colorIndigo',
+  '#7cb342': 'sidebar.colorLime',
+  '#00acc1': 'sidebar.colorCyan',
+  '#795548': 'sidebar.colorBrown',
 };
 
 export function SidebarBody({ open }: { open: boolean }) {
@@ -39,7 +39,6 @@ export function SidebarBody({ open }: { open: boolean }) {
   const [search, setSearch] = useState('');
   const query = useDebouncedValue(search.trim(), 220);
   const [selected, setSelected] = useState<FolderSelection>('all');
-  const [starredOnly, setStarredOnly] = useState(false);
   const [folderForm, setFolderForm] = useState<{ parentId: string | null } | null>(null);
   const [folderName, setFolderName] = useState('');
   const [folderColorDraft, setFolderColorDraft] = useState<string>(FOLDER_COLORS[0]);
@@ -77,13 +76,12 @@ export function SidebarBody({ open }: { open: boolean }) {
 
   const filtered = useMemo(() => {
     return sourceItems.filter((conversation) => {
-      if (starredOnly && !conversation.isStarred) return false;
       if (selected === 'all') return true;
       const assigned = db.conversationFolders[conversation.id] ?? null;
       if (selected === 'unfiled') return assigned === null;
       return assigned !== null && selectedSet?.has(assigned) === true;
     });
-  }, [sourceItems, starredOnly, selected, selectedSet, db.conversationFolders]);
+  }, [sourceItems, selected, selectedSet, db.conversationFolders]);
 
   const unfiledCount = useMemo(
     () => items.filter((item) => !db.conversationFolders[item.id]).length,
@@ -131,7 +129,7 @@ export function SidebarBody({ open }: { open: boolean }) {
   const parentName = folderForm?.parentId ? db.folders[folderForm.parentId]?.name : null;
   const searchTotal = serverSearch.data?.pages[0]?.total ?? null;
   const viewTotal =
-    starredOnly || selected !== 'all'
+    selected !== 'all'
       ? filtered.length
       : query
         ? Math.max(searchTotal ?? 0, filtered.length)
@@ -180,17 +178,6 @@ export function SidebarBody({ open }: { open: boolean }) {
           onClick={() => openFolderForm(null)}
         >
           <FolderPlus size={15} />
-        </button>
-        <button
-          type="button"
-          className="ax-icon-btn ax-sidebar__star-filter"
-          data-active={starredOnly}
-          aria-pressed={starredOnly}
-          title={t('sidebar.starredOnly')}
-          aria-label={t('sidebar.starredOnly')}
-          onClick={() => setStarredOnly((value) => !value)}
-        >
-          <Star size={15} fill={starredOnly ? 'currentColor' : 'none'} />
         </button>
       </div>
 

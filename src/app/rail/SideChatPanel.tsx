@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, RotateCcw, Square } from 'lucide-react';
 import { useAiStream } from '@/ai/use-ai-stream';
-import { contextToText, getConversationContextForChat, getSelectedText } from '@/chatgpt/context';
-import { useCurrentConversationId } from '@/chatgpt/use-current-conversation';
+import { contextToText, getConversationContextForChat, getSelectedText } from '@/gemini/context';
+import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { t } from '@/i18n';
 import { request } from '@/platform/messaging';
 import { useSettings } from '@/stores/db-store';
@@ -40,16 +40,13 @@ export function SideChatPanel() {
   const runIdRef = useRef(0);
   const cancel = stream.cancel;
 
-  useEffect(
-    () => {
-      mountedRef.current = true;
-      return () => {
-        mountedRef.current = false;
-        runIdRef.current += 1;
-      };
-    },
-    [],
-  );
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      runIdRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (previousConversationId.current === conversationId) return;

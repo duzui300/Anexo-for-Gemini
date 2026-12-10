@@ -1,21 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Anexo">
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="512"
+  height="512"
+  viewBox="0 0 24 24"
+  role="img"
+  aria-label="Anexo"
+>
+  <defs>
+    <linearGradient id="ax-spark-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4285f4" />
+      <stop offset="48%" stop-color="#9b72cb" />
+      <stop offset="100%" stop-color="#d96570" />
+    </linearGradient>
+  </defs>
   <path
-    d="M32 4h64c15 0 28 12 28 28v59c0 18-14 33-32 33H34C16 124 4 109 4 91V32C4 16 16 4 32 4Z"
-    fill="#5c4033"
+    d="M12 2c.65 4.9 3.1 7.35 8 8-4.9.65-7.35 3.1-8 8-.65-4.9-3.1-7.35-8-8 4.9-.65 7.35-3.1 8-8Z"
+    fill="url(#ax-spark-gradient)"
   />
-  <path d="M30 94C30 56 58 25 106 18c4 48-24 81-70 81H30Z" fill="#faf6f1" />
   <path
-    d="M35 89c22-24 44-41 66-55"
-    fill="none"
-    stroke="#8b9d77"
-    stroke-width="5"
-    stroke-linecap="round"
-  />
-  <path
-    d="M55 69c2-12 9-24 19-34M63 60c12-1 22-5 31-12"
-    fill="none"
-    stroke="#8b9d77"
-    stroke-width="4"
-    stroke-linecap="round"
+    d="M18.7 15.3c.32 2.25 1.45 3.38 3.7 3.7-2.25.32-3.38 1.45-3.7 3.7-.32-2.25-1.45-3.38-3.7-3.7 2.25-.32 3.38-1.45 3.7-3.7Z"
+    fill="url(#ax-spark-gradient)"
+    opacity="0.9"
   />
 </svg>

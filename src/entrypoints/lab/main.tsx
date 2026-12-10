@@ -9,10 +9,8 @@ function Lab() {
       <header className="ax-lab__header">
         <AnexoMark size={30} />
         <div>
-          <h1>Anexo UI Lab</h1>
-          <p>
-            Internal gallery for the natural-organic components. Not linked from the product UI.
-          </p>
+          <h1>Anexo for Gemini UI Lab</h1>
+          <p>Internal gallery for the Gemini components. Not linked from the product UI.</p>
         </div>
       </header>
 
@@ -85,7 +83,7 @@ function Lab() {
             <div className="ax-empty">No conversations match your filters.</div>
             <div className="ax-error">Invalid API key. Check the provider settings.</div>
             <div className="ax-note">
-              Folders are stored locally. ChatGPT history stays in ChatGPT.
+              Folders are stored locally. Gemini history stays in Gemini.
             </div>
           </div>
         </section>

@@ -5,7 +5,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'system',
   features: {
     sidebar: true,
-    timestamps: true,
+    timestamps: false,
     rightRail: true,
     minimap: true,
     selectionActions: true,

@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Lightbulb, RotateCcw, Sparkles } from 'lucide-react';
 import { parseFollowups } from '@/ai/prompts/followups';
 import { useAiStream } from '@/ai/use-ai-stream';
-import { setComposerText } from '@/chatgpt/composer';
-import { contextToText, getConversationContextForChat } from '@/chatgpt/context';
-import { getConversationId } from '@/chatgpt/selectors';
-import { useCurrentConversationId } from '@/chatgpt/use-current-conversation';
+import { setComposerText } from '@/gemini/composer';
+import { contextToText, getConversationContextForChat } from '@/gemini/context';
+import { getConversationId } from '@/gemini/selectors';
+import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { heuristicFollowups } from '@/domain/followup-heuristic';
 import { t } from '@/i18n';
 import { request } from '@/platform/messaging';
@@ -53,16 +53,13 @@ export function FollowupsPanel() {
   const runIdRef = useRef(0);
   const cancel = stream.cancel;
 
-  useEffect(
-    () => {
-      mountedRef.current = true;
-      return () => {
-        mountedRef.current = false;
-        runIdRef.current += 1;
-      };
-    },
-    [],
-  );
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      runIdRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     runIdRef.current += 1;

@@ -1,7 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { buildConversationZip } from '@/domain/export-bulk';
-import type { ConversationDetail } from '@/types/chatgpt';
+import type { ConversationDetail } from '@/types/conversation';
 
 const first: ConversationDetail = {
   id: 'conv-1',
@@ -31,7 +31,7 @@ describe('buildConversationZip', () => {
     expect(names.filter((name) => name.endsWith('.html'))).toHaveLength(2);
     expect(names).toContain('README.txt');
 
-    const markdownName = names.find((name) => name.startsWith('chatgpt-alpha-'));
+    const markdownName = names.find((name) => name.startsWith('gemini-alpha-'));
     expect(markdownName).toBeDefined();
     expect(strFromU8(files[markdownName!]!)).toContain('First question');
     expect(strFromU8(files['README.txt']!)).toContain('Conversations: 2');

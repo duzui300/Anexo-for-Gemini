@@ -36,8 +36,7 @@ function requestBody(config: ProviderConfig, options: CompletionOptions): Record
   };
 
   if (config.reasoningEffort !== 'default') {
-    body.reasoning_effort =
-      config.reasoningEffort === 'none' ? 'minimal' : config.reasoningEffort;
+    body.reasoning_effort = config.reasoningEffort === 'none' ? 'minimal' : config.reasoningEffort;
   }
   if (config.thinkingBudget > 0) {
     body.thinking = { type: 'enabled', budget_tokens: config.thinkingBudget };
@@ -182,10 +181,13 @@ export async function testProvider(config: ProviderConfig): Promise<ConnectionTe
   const started = performance.now();
   const controller = new AbortController();
   let timedOut = false;
-  const timeout = globalThis.setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, Math.min(config.timeoutMs, 30_000));
+  const timeout = globalThis.setTimeout(
+    () => {
+      timedOut = true;
+      controller.abort();
+    },
+    Math.min(config.timeoutMs, 30_000),
+  );
 
   try {
     const response = await fetch(modelsUrl(config.baseUrl), {

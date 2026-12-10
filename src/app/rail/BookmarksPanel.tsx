@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { useCurrentConversationId } from '@/chatgpt/use-current-conversation';
+import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { useConversationDetail } from '@/features/conversations/hooks';
 import { t } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
@@ -73,7 +73,7 @@ export function BookmarksPanel() {
         role: bookmark.role,
       } satisfies PendingJump),
     );
-    window.location.assign(`/c/${bookmark.conversationId}`);
+    window.location.assign(`/app/${bookmark.conversationId}`);
   };
 
   const remove = async (id: string) => {

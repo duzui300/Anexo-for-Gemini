@@ -1,4 +1,4 @@
-import type { ConversationSummary } from '@/types/chatgpt';
+import type { ConversationSummary } from '@/types/conversation';
 
 /**
  * Concatenate conversation lists in priority order, keeping the first copy of each id.

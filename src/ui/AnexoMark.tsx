@@ -7,22 +7,25 @@ export function AnexoMark({
 }) {
   return (
     <span className={className} style={{ width: size, height: size }} aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          {/* Every instance carries the same defs. Duplicate ids in one shadow
+              root resolve to the first matching gradient, and objectBoundingBox
+              coordinates keep that shared gradient correct for each mark size. */}
+          <linearGradient id="ax-spark-gradient" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#4285f4" />
+            <stop offset="48%" stopColor="#9b72cb" />
+            <stop offset="100%" stopColor="#d96570" />
+          </linearGradient>
+        </defs>
         <path
-          d="M4.4 19.4C4.4 11.6 10.3 5 20 3.9c.7 9.5-4.5 15.5-13.2 15.5H4.4Z"
-          fill="currentColor"
+          d="M12 2c.65 4.9 3.1 7.35 8 8-4.9.65-7.35 3.1-8 8-.65-4.9-3.1-7.35-8-8 4.9-.65 7.35-3.1 8-8Z"
+          fill="url(#ax-spark-gradient)"
         />
         <path
-          d="M5.6 18.2C9 13.8 12.9 10.1 17.4 6.9"
-          stroke="var(--ax-accent-500)"
-          strokeWidth="1.3"
-          strokeLinecap="round"
-        />
-        <path
-          d="M9.8 14.5c.3-2 1.4-4.2 3.2-6.2M12.4 12c1.8-.2 3.5-.9 5-2.1"
-          stroke="var(--ax-accent-500)"
-          strokeWidth="1.1"
-          strokeLinecap="round"
+          d="M18.7 15.3c.32 2.25 1.45 3.38 3.7 3.7-2.25.32-3.38 1.45-3.7 3.7-.32-2.25-1.45-3.38-3.7-3.7 2.25-.32 3.38-1.45 3.7-3.7Z"
+          fill="url(#ax-spark-gradient)"
+          opacity="0.9"
         />
       </svg>
     </span>

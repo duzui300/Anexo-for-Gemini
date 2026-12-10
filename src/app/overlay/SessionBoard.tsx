@@ -9,12 +9,11 @@ import {
   Inbox,
   Search,
   Square,
-  Star,
   StickyNote,
   X,
 } from 'lucide-react';
-import { ChatGptApiError } from '@/chatgpt/client';
-import { useCurrentConversationId } from '@/chatgpt/use-current-conversation';
+import { GeminiApiError } from '@/gemini/conversations';
+import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { Folder as FolderRecord } from '@/data/schema';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
 import { folderColor } from '@/domain/folder-colors';
@@ -27,9 +26,7 @@ import {
 import { groupByTimeBucket } from '@/domain/time-buckets';
 import {
   conversationItems,
-  useConversationDelete,
   useConversationIndex,
-  useConversationPatch,
   useConversationSearch,
 } from '@/features/conversations/hooks';
 import { useDebouncedValue } from '@/features/conversations/use-debounced-value';
@@ -38,11 +35,11 @@ import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { AnexoMark } from '@/ui/AnexoMark';
 import { useDialogFocus } from '@/ui/use-dialog-focus';
-import type { ConversationSummary } from '@/types/chatgpt';
+import type { ConversationSummary } from '@/types/conversation';
 import { TIME_KEYS } from '../sidebar/ConversationSection';
 import { SessionMoveMenu } from './SessionMoveMenu';
 
-type BoardScope = 'all' | 'starred' | 'unfiled' | { folderId: string };
+type BoardScope = 'all' | 'unfiled' | { folderId: string };
 
 interface MoveMenuState {
   conversationId: string;
@@ -72,7 +69,7 @@ function readDraggedIds(data: DataTransfer): string[] {
 }
 
 function errorMessage(error: unknown): string {
-  if (error instanceof ChatGptApiError) {
+  if (error instanceof GeminiApiError) {
     if (error.status === 401) return t('sidebar.signIn');
     if (error.status === 429) return t('sidebar.rateLimited');
   }
@@ -91,7 +88,6 @@ function BoardCard({
   menuOpen,
   dragging,
   onToggleSelected,
-  onToggleStar,
   onOpen,
   onOpenMoveMenu,
   onDragStart,
@@ -108,7 +104,6 @@ function BoardCard({
   menuOpen: boolean;
   dragging: boolean;
   onToggleSelected: (checked: boolean) => void;
-  onToggleStar: () => void;
   onOpen: () => void;
   onOpenMoveMenu: (anchor: HTMLElement) => void;
   onDragStart: (event: DragEvent<HTMLElement>) => void;
@@ -196,25 +191,11 @@ function BoardCard({
         >
           <FolderInput size={14} />
         </button>
-        <button
-          type="button"
-          className="ax-board-card__star"
-          data-starred={conversation.isStarred}
-          aria-pressed={conversation.isStarred}
-          aria-label={conversation.isStarred ? t('sidebar.unstar') : t('sidebar.star')}
-          title={conversation.isStarred ? t('sidebar.unstar') : t('sidebar.star')}
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggleStar();
-          }}
-        >
-          <Star size={14} fill={conversation.isStarred ? 'currentColor' : 'none'} />
-        </button>
       </div>
 
       <a
         className="ax-board-card__title"
-        href={`/c/${conversation.id}`}
+        href={`/app/${conversation.id}`}
         title={conversation.title}
         onClick={(event) => {
           event.preventDefault();
@@ -270,8 +251,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkMoveTarget, setBulkMoveTarget] = useState('');
-  const [bulkConfirm, setBulkConfirm] = useState(false);
-  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [draggingIds, setDraggingIds] = useState<Set<string>>(new Set());
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
@@ -324,10 +303,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   );
   const noteCounts = useMemo(() => countByConversationId(db.notes), [db.notes]);
   const bookmarkCounts = useMemo(() => countByConversationId(db.bookmarks), [db.bookmarks]);
-  const starredCount = useMemo(
-    () => items.filter((conversation) => conversation.isStarred).length,
-    [items],
-  );
   const unfiledCount = useMemo(
     () => items.filter((conversation) => !db.conversationFolders[conversation.id]).length,
     [items, db.conversationFolders],
@@ -359,7 +334,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     if (settings.features.bulk) return;
     setSelecting(false);
     setSelectedIds(new Set());
-    setBulkConfirm(false);
   }, [settings.features.bulk]);
 
   useEffect(() => {
@@ -380,7 +354,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   const filtered = useMemo(() => {
     return sourceItems.filter((conversation) => {
       const assigned = db.conversationFolders[conversation.id] ?? null;
-      if (scope === 'starred' && !conversation.isStarred) return false;
       if (scope === 'unfiled' && assigned !== null) return false;
       if (typeof scope === 'object') {
         if (assigned === null || selectedFolderIds?.has(assigned) !== true) return false;
@@ -411,7 +384,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     setMoveMenu(null);
     setSelecting(false);
     setSelectedIds(new Set());
-    setBulkConfirm(false);
   }, [scope, notesOnly, bookmarksOnly, immediateQuery]);
 
   useEffect(() => {
@@ -455,13 +427,9 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     else void index.refetch();
   };
 
-  const patch = useConversationPatch();
-  const deleteChat = useConversationDelete();
-
   const exitSelection = () => {
     setSelecting(false);
     setSelectedIds(new Set());
-    setBulkConfirm(false);
   };
 
   const toggleSelectMode = () => {
@@ -471,7 +439,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
 
   const toggleSelected = (id: string, checked: boolean) => {
     if (!settings.features.bulk) return;
-    setBulkConfirm(false);
     setSelectedIds((current) => {
       const next = new Set(current);
       if (checked) next.add(id);
@@ -528,18 +495,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     void moveConversations([conversationId], folderId);
   };
 
-  const bulkStar = (isStarred: boolean) => {
-    if (selectedIds.size === 0) return;
-    for (const id of selectedIds) patch.mutate({ id, patch: { isStarred } });
-    exitSelection();
-  };
-
-  const bulkArchive = () => {
-    if (selectedIds.size === 0) return;
-    for (const id of selectedIds) patch.mutate({ id, patch: { isArchived: true } });
-    exitSelection();
-  };
-
   const bulkMove = async () => {
     if (selectedIds.size === 0 || !bulkMoveTarget) return;
     const target = bulkMoveTarget === 'unfiled' ? null : bulkMoveTarget;
@@ -547,37 +502,10 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     setBulkMoveTarget('');
   };
 
-  const bulkDelete = async () => {
-    if (selectedIds.size === 0 || bulkDeleting) return;
-    if (!bulkConfirm) {
-      setBulkConfirm(true);
-      return;
-    }
-
-    setBulkDeleting(true);
-    const failed: string[] = [];
-    for (const id of selectedIds) {
-      try {
-        await deleteChat.mutateAsync(id);
-      } catch {
-        failed.push(id);
-      }
-    }
-    setBulkDeleting(false);
-    setBulkConfirm(false);
-    if (failed.length > 0) {
-      setNotice({
-        text: t('sidebar.bulkDeleteFailed', { count: failed.length }),
-        error: true,
-      });
-    }
-    exitSelection();
-  };
-
   const openConversation = (id: string) => {
     onClose();
     if (id === currentConversationId) return;
-    window.location.assign(`/c/${id}`);
+    window.location.assign(`/app/${id}`);
   };
 
   const startDrag = (event: DragEvent<HTMLElement>, id: string) => {
@@ -616,13 +544,11 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   const scopeTitle =
     scope === 'all'
       ? t('sidebar.allChats')
-      : scope === 'starred'
-        ? t('board.starred')
-        : scope === 'unfiled'
-          ? t('sidebar.unfiled')
-          : (pathById.get(scope.folderId) ??
-            db.folders[scope.folderId]?.name ??
-            t('sidebar.unfiled'));
+      : scope === 'unfiled'
+        ? t('sidebar.unfiled')
+        : (pathById.get(scope.folderId) ??
+          db.folders[scope.folderId]?.name ??
+          t('sidebar.unfiled'));
 
   const hasActiveFilters = immediateQuery.length > 0 || notesOnly || bookmarksOnly;
   const clearFilters = () => {
@@ -689,17 +615,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
               <Inbox className="ax-board-rail__icon" size={15} />
               <span className="ax-board-rail__label">{t('sidebar.allChats')}</span>
               {total !== null && total > 0 ? <span className="ax-row-badge">{total}</span> : null}
-            </button>
-
-            <button
-              type="button"
-              className="ax-board-rail__row"
-              data-active={scope === 'starred'}
-              onClick={() => setScope('starred')}
-            >
-              <Star className="ax-board-rail__icon" size={15} />
-              <span className="ax-board-rail__label">{t('board.starred')}</span>
-              {starredCount > 0 ? <span className="ax-row-badge">{starredCount}</span> : null}
             </button>
 
             <button
@@ -892,12 +807,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
                         menuOpen={moveMenu?.conversationId === conversation.id}
                         dragging={draggingIds.has(conversation.id)}
                         onToggleSelected={(checked) => toggleSelected(conversation.id, checked)}
-                        onToggleStar={() =>
-                          patch.mutate({
-                            id: conversation.id,
-                            patch: { isStarred: !conversation.isStarred },
-                          })
-                        }
                         onOpen={() => openConversation(conversation.id)}
                         onOpenMoveMenu={(anchor) => openMoveMenu(conversation.id, anchor)}
                         onDragStart={(event) => startDrag(event, conversation.id)}
@@ -925,11 +834,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
               <div className="ax-board-bulk">
                 <div className="ax-board-bulk__summary">
                   <span>{t('sidebar.selectedCount', { count: selectedIds.size })}</span>
-                  {bulkConfirm ? (
-                    <span className="ax-board-bulk__confirm">
-                      {t('board.confirmDelete', { count: selectedIds.size })}
-                    </span>
-                  ) : null}
                   <button type="button" className="ax-board-clear" onClick={exitSelection}>
                     {t('common.cancel')}
                   </button>
@@ -939,10 +843,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
                     className="ax-select"
                     value={bulkMoveTarget}
                     aria-label={t('sidebar.moveTo')}
-                    onChange={(event) => {
-                      setBulkMoveTarget(event.target.value);
-                      setBulkConfirm(false);
-                    }}
+                    onChange={(event) => setBulkMoveTarget(event.target.value)}
                   >
                     <option value="" disabled>
                       {t('sidebar.moveTo')}
@@ -961,42 +862,6 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
                     onClick={() => void bulkMove()}
                   >
                     {t('sidebar.bulkMove')}
-                  </button>
-                  <button
-                    type="button"
-                    className="ax-btn"
-                    disabled={selectedIds.size === 0}
-                    onClick={() => bulkStar(true)}
-                  >
-                    {t('sidebar.bulkStar')}
-                  </button>
-                  <button
-                    type="button"
-                    className="ax-btn"
-                    disabled={selectedIds.size === 0}
-                    onClick={() => bulkStar(false)}
-                  >
-                    {t('sidebar.bulkUnstar')}
-                  </button>
-                  <button
-                    type="button"
-                    className="ax-btn"
-                    disabled={selectedIds.size === 0}
-                    onClick={bulkArchive}
-                  >
-                    {t('sidebar.bulkArchive')}
-                  </button>
-                  <button
-                    type="button"
-                    className={`ax-btn${bulkConfirm ? ' ax-btn--danger' : ''}`}
-                    disabled={selectedIds.size === 0 || bulkDeleting}
-                    onClick={() => void bulkDelete()}
-                  >
-                    {bulkDeleting
-                      ? t('sidebar.bulkDeleting')
-                      : bulkConfirm
-                        ? t('common.confirm')
-                        : t('sidebar.bulkDelete')}
                   </button>
                 </div>
               </div>

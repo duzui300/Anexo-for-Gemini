@@ -29,7 +29,8 @@ async function withStore<T>(
       const request = run(transaction.objectStore(SECRETS_IDB_STORE));
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error ?? new Error('Secrets store request failed'));
-      transaction.onerror = () => reject(transaction.error ?? new Error('Secrets transaction failed'));
+      transaction.onerror = () =>
+        reject(transaction.error ?? new Error('Secrets transaction failed'));
     });
   } finally {
     db.close();

@@ -66,7 +66,7 @@ function Popup() {
   };
 
   const openChat = async () => {
-    await browser.tabs.create({ url: 'https://chatgpt.com/' });
+    await browser.tabs.create({ url: 'https://gemini.google.com/app' });
     window.close();
   };
 
@@ -78,7 +78,7 @@ function Popup() {
         window.close();
         return;
       } catch {
-        // Not a ChatGPT tab; fall through and open one.
+        // Not a Gemini tab; fall through and open one.
       }
     }
     await openChat();
@@ -130,11 +130,11 @@ function Popup() {
                 />
               </div>
               <div className="ax-popup__tile">
-                <span className="ax-popup__tile-label">{t('popup.timestamps')}</span>
+                <span className="ax-popup__tile-label">{t('settings.minimap')}</span>
                 <Toggle
-                  label={t('settings.timestamps')}
-                  checked={features.timestamps}
-                  onChange={(value) => void patch({ features: { timestamps: value } })}
+                  label={t('settings.minimap')}
+                  checked={features.minimap}
+                  onChange={(value) => void patch({ features: { minimap: value } })}
                 />
               </div>
               <button

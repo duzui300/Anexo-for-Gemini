@@ -30,8 +30,7 @@ export function setComposerText(text: string): boolean {
     selection?.addRange(range);
 
     const inserted =
-      typeof document.execCommand === 'function' &&
-      document.execCommand('insertText', false, text);
+      typeof document.execCommand === 'function' && document.execCommand('insertText', false, text);
 
     if (!inserted) {
       composer.textContent = text;

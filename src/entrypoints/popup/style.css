@@ -5,7 +5,6 @@
 html,
 body {
   background-color: var(--ax-surface);
-  background-image: var(--ax-paper-texture);
 }
 
 body {
@@ -18,10 +17,9 @@ body {
   min-height: 100%;
   flex-direction: column;
   gap: 14px;
-  border-radius: 22px 17px 20px 15px;
+  border-radius: var(--ax-radius-lg);
   padding: 18px 16px 16px;
   background-color: var(--ax-surface);
-  background-image: var(--ax-paper-texture);
   overflow: hidden;
 }
 
@@ -30,7 +28,7 @@ body {
   align-items: center;
   gap: 10px;
   padding-bottom: 12px;
-  border-bottom: 1px dashed var(--ax-border);
+  border-bottom: 1px solid var(--ax-border);
 }
 
 .ax-popup__brand {
@@ -86,7 +84,7 @@ body {
   justify-content: space-between;
   gap: 6px;
   border: 1px solid var(--ax-border);
-  border-radius: 14px 10px 13px 9px;
+  border-radius: var(--ax-radius-sm);
   padding: 9px 10px;
   background: var(--ax-surface-sunken);
   font-size: 12px;
@@ -138,7 +136,7 @@ body {
 
 .ax-popup__row--plain {
   border: 1px solid var(--ax-border);
-  border-radius: 15px 11px 14px 10px;
+  border-radius: var(--ax-radius-md);
   padding: 10px 12px;
   background: var(--ax-surface);
 }
@@ -179,9 +177,8 @@ body {
   justify-content: space-between;
   gap: 8px;
   padding-top: 10px;
-  border-top: 1px dashed var(--ax-border);
+  border-top: 1px solid var(--ax-border);
   color: var(--ax-text-subtle);
   font-family: var(--ax-font-serif);
   font-size: 11px;
-  font-style: italic;
 }

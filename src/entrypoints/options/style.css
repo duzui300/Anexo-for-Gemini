@@ -4,7 +4,6 @@
 
 body {
   background-color: var(--ax-bg);
-  background-image: var(--ax-paper-texture);
 }
 
 .ax-options {
@@ -22,7 +21,7 @@ body {
   justify-content: space-between;
   gap: 16px;
   padding-bottom: 20px;
-  border-bottom: 1px dashed var(--ax-border);
+  border-bottom: 1px solid var(--ax-border);
 }
 
 .ax-options__brand {
@@ -74,7 +73,6 @@ body {
   color: var(--ax-text-subtle);
   font-family: var(--ax-font-serif);
   font-size: 11px;
-  font-style: italic;
 }
 
 .ax-options__index-nav {
@@ -100,7 +98,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  border-top: 1px dashed var(--ax-border);
+  border-top: 1px solid var(--ax-border);
   padding-top: 12px;
   color: var(--ax-text-subtle);
   font-size: 11px;
@@ -193,7 +191,7 @@ body {
   justify-content: space-between;
   flex-direction: row;
   border: 1px solid var(--ax-border);
-  border-radius: 15px 11px 14px 10px;
+  border-radius: var(--ax-radius-md);
   padding: 12px;
   background: var(--ax-surface-sunken);
 }
@@ -217,7 +215,7 @@ body {
   .ax-options__index-card {
     gap: 10px;
     border-left: 0;
-    border-top: 1px dashed var(--ax-border);
+    border-top: 1px solid var(--ax-border);
     padding: 14px 0 0;
   }
 

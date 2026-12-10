@@ -35,6 +35,10 @@ type AnexoDb = {
 - `Prompt`: `{ id, label, content, source, sourceMessageId?, createdAt, updatedAt }`
 - `InstalledPack`: `{ id, name, slug, version, installedAt }`
 
+Conversation ids are Gemini path ids (`/app/<id>`). Message ids are `<containerId>:user` or
+`<containerId>:assistant` when Gemini renders a turn container, with the rendered
+`message-content` element id as the assistant fallback.
+
 There are no tier, plan, quota, or usage-counter fields anywhere.
 
 ## Folder tree
@@ -57,7 +61,8 @@ There are no tier, plan, quota, or usage-counter fields anywhere.
 ## Migrations and recovery
 
 - Pure migration map keyed by `schemaVersion`.
-- Strict validation for our own DB; tolerant parsing for external ChatGPT responses.
+- Strict validation for our own DB; import parsing is tolerant of older Anexo export shapes and
+  database-shaped documents.
 - Unreadable payloads are preserved in `anexo:backup:<timestamp>` (max 3) before defaults are used.
 - Import requires an Anexo export marker or a database-shaped document with a numeric schema version. It replaces the whole document, and the previous document is copied to a backup key first. Merge import is not implemented.
 

@@ -9,10 +9,7 @@ import { AiError, errorPayload } from './errors';
 import { buildPrompt } from './prompts';
 import type { AiClientMessage, AiSemanticRequest, AiServerMessage } from './types';
 
-async function resolveProvider(
-  requestKind?: AiSemanticRequest['kind'],
-  requireEnabled = true,
-) {
+async function resolveProvider(requestKind?: AiSemanticRequest['kind'], requireEnabled = true) {
   const db = await getDb();
   const ai = db.settings.ai;
   if (requireEnabled && !ai.enabled) {

@@ -5,7 +5,7 @@ const MAX_SELECTION = 8_192;
 const MAX_QUESTION = 500;
 const MAX_HISTORY = 12_000;
 
-const SYSTEM = `You answer questions about the supplied ChatGPT conversation.
+const SYSTEM = `You answer questions about the supplied Gemini conversation.
 Use only the context and selection below.
 
 Rules:

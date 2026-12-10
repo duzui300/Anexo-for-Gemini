@@ -13,9 +13,9 @@ import {
   searchConversationPage,
   type ConversationPage,
   type ConversationPatch,
-} from '@/chatgpt/conversations';
+} from '@/gemini/conversations';
 import { dispatchAndCommit } from '@/stores/actions';
-import type { ConversationDetail, ConversationSummary } from '@/types/chatgpt';
+import type { ConversationDetail, ConversationSummary } from '@/types/conversation';
 import { conversationKeys } from './query-keys';
 
 const PAGE_SIZE = 40;
@@ -143,8 +143,8 @@ export function useConversationDelete() {
         (data) => removeFromPages(data, id),
       );
       client.removeQueries({ queryKey: conversationKeys.detail(id) });
-      // ChatGPT's list endpoint can lag behind a successful delete. Refetching
-      // right away makes the row reappear, so let the next natural fetch reconcile.
+      // Gemini's sidebar can lag behind a local delete. Refetching right away
+      // makes the row reappear, so let the next natural fetch reconcile.
     },
   });
 }

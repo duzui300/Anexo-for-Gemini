@@ -1,28 +1,8 @@
-import type { ConversationMessage } from '@/types/chatgpt';
-import { getConversation } from './conversations';
-import {
-  getAssistantContent,
-  getConversationId,
-  getMessageNodes,
-  getMessageRole,
-} from './selectors';
+import { getMessageNodes, getMessageRole, getMessageText } from './selectors';
 
 export interface PageContextMessage {
   role: 'user' | 'assistant';
   content: string;
-}
-
-function nodeText(node: Element, role: string): string {
-  if (role === 'assistant') {
-    const content = getAssistantContent(node);
-    return (content?.textContent ?? '').trim();
-  }
-
-  const clone = node.cloneNode(true) as HTMLElement;
-  for (const element of clone.querySelectorAll('button, [role="button"], svg, time')) {
-    element.remove();
-  }
-  return (clone.innerText ?? clone.textContent ?? '').trim();
 }
 
 function clipMessages(messages: PageContextMessage[], maxChars: number): PageContextMessage[] {
@@ -43,46 +23,21 @@ export function getConversationContext(maxChars = 24_000): PageContextMessage[] 
   for (const node of getMessageNodes()) {
     const role = getMessageRole(node);
     if (role !== 'user' && role !== 'assistant') continue;
-    const content = nodeText(node, role).slice(0, 8_000);
-    if (!content) continue;
+    const content = getMessageText(node).slice(0, 8_000);
+    if (!content.trim()) continue;
     messages.push({ role, content });
   }
 
   return clipMessages(messages, maxChars);
 }
 
-function apiMessagesToContext(messages: ConversationMessage[]): PageContextMessage[] {
-  return messages
-    .filter((message) => message.role === 'user' || message.role === 'assistant')
-    .map((message) => ({
-      role: message.role as 'user' | 'assistant',
-      content: message.text.slice(0, 8_000),
-    }))
-    .filter((message) => message.content.trim().length > 0);
-}
-
 /**
- * Prefer the backend conversation detail. ChatGPT's current DOM no longer exposes
- * `data-message-author-role` reliably, while the backend mapping is stable and includes
- * messages that are virtualized out of the page. Fall back to DOM extraction for unsaved
- * chats or when the backend is unavailable.
+ * Gemini's adapter reads the rendered transcript only. Kept async so callers
+ * do not need to know whether a backend exists.
  */
 export async function getConversationContextForChat(
   maxChars = 24_000,
 ): Promise<PageContextMessage[]> {
-  const id = getConversationId();
-  if (id) {
-    try {
-      const detail = await getConversation(id);
-      if (detail && detail.messages.length > 0) {
-        const messages = apiMessagesToContext(detail.messages);
-        if (messages.length > 0) return clipMessages(messages, maxChars);
-      }
-    } catch {
-      // Fall through to the DOM.
-    }
-  }
-
   return getConversationContext(maxChars);
 }
 

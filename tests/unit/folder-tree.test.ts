@@ -59,10 +59,7 @@ describe('flattenFolderTree', () => {
       'child',
       'b',
     ]);
-    expect(flattenFolderTree(tree, new Set(['a'])).map((row) => row.folder.id)).toEqual([
-      'a',
-      'b',
-    ]);
+    expect(flattenFolderTree(tree, new Set(['a'])).map((row) => row.folder.id)).toEqual(['a', 'b']);
   });
 });
 

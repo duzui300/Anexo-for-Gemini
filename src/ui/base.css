@@ -12,7 +12,6 @@ body {
 
 body {
   background-color: var(--ax-bg);
-  background-image: var(--ax-paper-texture);
   color: var(--ax-text);
   font-family: var(--ax-font);
   font-size: var(--ax-text-md);

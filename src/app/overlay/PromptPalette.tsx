@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CornerDownLeft, Search } from 'lucide-react';
-import { setComposerText } from '@/chatgpt/composer';
-import { getComposer } from '@/chatgpt/selectors';
+import { setComposerText } from '@/gemini/composer';
+import { getComposer } from '@/gemini/selectors';
 import type { Prompt } from '@/data/schema';
 import { t } from '@/i18n';
 import { useDbStore, useSettings } from '@/stores/db-store';

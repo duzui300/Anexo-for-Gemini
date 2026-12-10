@@ -42,7 +42,17 @@ describe('normalizeDb', () => {
     expect(() =>
       normalizeDb({
         schemaVersion: 1,
-        folders: { x: { id: 'x', name: '', color: null, parentId: null, order: 0, createdAt: 1, updatedAt: 1 } },
+        folders: {
+          x: {
+            id: 'x',
+            name: '',
+            color: null,
+            parentId: null,
+            order: 0,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        },
       }),
     ).toThrow();
   });

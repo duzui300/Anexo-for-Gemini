@@ -18,7 +18,7 @@ export function isRuntimeRequest(value: unknown): value is RuntimeRequest {
 export function isTrustedSender(sender: SenderInfo): boolean {
   if (sender.id !== browser.runtime.id) return false;
   const url = sender.url ?? sender.tab?.url ?? '';
-  if (url.startsWith('https://chatgpt.com/') || url.startsWith('https://chat.openai.com/')) {
+  if (url.startsWith('https://gemini.google.com/')) {
     return true;
   }
   return url.startsWith(browser.runtime.getURL(''));

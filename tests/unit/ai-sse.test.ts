@@ -21,7 +21,9 @@ describe('SseDecoder', () => {
   it('handles CRLF split across chunk boundaries without prematurely ending an event', () => {
     const decoder = new SseDecoder();
     expect(decoder.push(encoder.encode('data: line one\r'))).toEqual([]);
-    expect(decoder.push(encoder.encode('\ndata: line two\r\n\r\n'))).toEqual(['line one\nline two']);
+    expect(decoder.push(encoder.encode('\ndata: line two\r\n\r\n'))).toEqual([
+      'line one\nline two',
+    ]);
   });
 
   it('flushes a final frame without a trailing blank line', () => {
@@ -49,15 +51,18 @@ describe('extractChatChunk', () => {
   it('reads content-block arrays and finish reasons', () => {
     expect(
       extractChatChunk({
-        choices: [{ delta: { content: [{ type: 'text', text: 'a' }, { text: 'b' }] }, finish_reason: 'stop' }],
+        choices: [
+          {
+            delta: { content: [{ type: 'text', text: 'a' }, { text: 'b' }] },
+            finish_reason: 'stop',
+          },
+        ],
       }),
     ).toEqual({ text: 'ab', usage: null, done: true });
   });
 
   it('reads non-streaming message content', () => {
-    expect(
-      extractChatChunk({ choices: [{ message: { content: 'full' } }] }).text,
-    ).toBe('full');
+    expect(extractChatChunk({ choices: [{ message: { content: 'full' } }] }).text).toBe('full');
   });
 
   it('ignores malformed SSE data', () => {

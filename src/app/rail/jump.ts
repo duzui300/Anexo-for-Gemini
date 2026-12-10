@@ -1,3 +1,5 @@
+import { getMessageElement, getMessageRole, getMessageText } from '@/gemini/selectors';
+
 export interface JumpTarget {
   messageId?: string | null;
   index: number;
@@ -24,7 +26,7 @@ function stripMarkdown(text: string): string {
     .replace(/[*_`~]/g, ' ');
 }
 
-/** Strip the markdown syntax ChatGPT removes when it renders a message. */
+/** Strip the markdown syntax Gemini removes when it renders a message. */
 function searchable(text: string): string {
   return normalize(stripMarkdown(text).replace(/[#>*_`~|]/g, ' '));
 }
@@ -33,12 +35,6 @@ function searchable(text: string): string {
 function plainNeedle(text: string): string | null {
   const plain = normalize(stripMarkdown(text).replace(/[>|]/g, ' '));
   return plain.length >= 16 ? plain.slice(0, 100) : null;
-}
-
-function escapeAttribute(value: string): string {
-  return typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-    ? CSS.escape(value)
-    : value.replace(/["\\]/g, '\\$&');
 }
 
 function outermost(elements: HTMLElement[]): HTMLElement[] {
@@ -54,54 +50,20 @@ function outermost(elements: HTMLElement[]): HTMLElement[] {
 }
 
 function turnElements(): HTMLElement[] {
-  const primary = Array.from(
-    document.querySelectorAll<HTMLElement>('[data-content-search-turn-key]'),
-  );
-  const candidates =
-    primary.length > 0
-      ? primary
-      : Array.from(document.querySelectorAll<HTMLElement>('[data-turn-key]'));
-  return outermost(candidates);
+  return outermost(Array.from(document.querySelectorAll<HTMLElement>('.conversation-container')));
 }
 
 /**
- * ChatGPT wraps every prompt and its response in a turn. The turn key is the user
- * message id, and the search index attributes carry both message ids. Prefer the
- * rendered content node, then the user bubble, and only then the whole turn.
+ * Gemini wraps each prompt and response in a `.conversation-container` whose id
+ * is shared by both. Anexo stores `<containerId>:user` / `<containerId>:assistant`;
+ * assistant ids may fall back to the `message-content` element id.
  */
 function findById(messageId: string): HTMLElement | null {
-  const id = escapeAttribute(messageId);
-  const content = document.querySelector<HTMLElement>(
-    `[data-chatgpt-selection-message-id="${id}"], [data-dil-message-id="${id}"]`,
-  );
-  if (content) return content;
-
-  const host = document.querySelector<HTMLElement>(
-    `[data-message-id="${id}"], [data-message-uuid="${id}"]`,
-  );
-  if (host) {
-    return (
-      host.querySelector<HTMLElement>('[data-user-message-bubble="true"], [data-message-content]') ??
-      host
-    );
-  }
-
-  const searchNode = document.querySelector<HTMLElement>(
-    `[data-chatgpt-search-message-ids~="${id}"]`,
-  );
-  if (searchNode) {
-    return searchNode.querySelector<HTMLElement>('[data-user-message-bubble="true"]') ?? searchNode;
-  }
-
-  return document.querySelector<HTMLElement>(`[data-turn-key="${id}"]`);
+  return getMessageElement(messageId);
 }
 
 function idAttributesInDom(): boolean {
-  return Boolean(
-    document.querySelector(
-      '[data-turn-key], [data-chatgpt-search-message-ids], [data-chatgpt-selection-message-id], [data-message-id], [data-message-uuid]',
-    ),
-  );
+  return document.querySelector('.conversation-container[id]') !== null;
 }
 
 interface TextCandidate {
@@ -116,17 +78,7 @@ interface JumpHit {
 }
 
 function textCandidates(): TextCandidate[] {
-  const userNodes = Array.from(
-    document.querySelectorAll<HTMLElement>('[data-chatgpt-search-message-ids]'),
-  ).filter((element) => element.querySelector('[data-user-message-bubble="true"]'));
-  const assistantNodes = Array.from(
-    document.querySelectorAll<HTMLElement>(
-      '[data-chatgpt-selection-message-id], [data-dil-message-id]',
-    ),
-  );
-
-  let elements: HTMLElement[] =
-    assistantNodes.length > 0 ? [...userNodes, ...assistantNodes] : turnElements();
+  let elements = Array.from(document.querySelectorAll<HTMLElement>('user-query, model-response'));
   if (elements.length === 0) elements = turnElements();
 
   const unique = outermost(elements);
@@ -134,8 +86,8 @@ function textCandidates(): TextCandidate[] {
 
   return unique.map((element) => ({
     element,
-    text: searchable(element.innerText || element.textContent || ''),
-    user: Boolean(element.querySelector('[data-user-message-bubble="true"]')),
+    text: searchable(getMessageText(element)),
+    user: getMessageRole(element) === 'user' || Boolean(element.querySelector('user-query')),
   }));
 }
 
@@ -190,8 +142,8 @@ function findByText(target: JumpTarget, uniqueOnly = false): JumpHit | null {
           ? []
           : candidates.filter((candidate) => candidate.text.includes(needle.value));
     if (uniqueOnly) {
-      // A missing id can mean ChatGPT merged several assistant messages into one
-      // rendered response. Match its text only when exactly one node contains it.
+      // A missing id can mean the rendered turn was replaced. Match its text
+      // only when exactly one node contains it.
       if (matches.length === 1) {
         return {
           element: matches[0]!.element,
@@ -216,8 +168,8 @@ function findTarget(target: JumpTarget): JumpHit | null {
   if (target.messageId) {
     const byId = findById(target.messageId);
     if (byId) return { element: byId };
-    // ChatGPT renders some consecutive assistant messages as one node and keeps
-    // only one id on it. A unique text match still lands on the right response.
+    // The id may have been dropped while the response stayed rendered; a
+    // unique text match still lands on the right message.
     if (idAttributesInDom()) return findByText(target, true);
   }
   return findByText(target);
@@ -278,7 +230,7 @@ const activeFlashes = new WeakMap<HTMLElement, FlashState>();
 function flashElement(element: HTMLElement): void {
   let target = element;
   if (target.getBoundingClientRect().height === 0) {
-    const turn = target.closest<HTMLElement>('[data-turn-key]');
+    const turn = target.closest<HTMLElement>('.conversation-container');
     if (turn && turn.getBoundingClientRect().height > 0) target = turn;
   }
   const existing = activeFlashes.get(target);
@@ -296,7 +248,7 @@ function flashElement(element: HTMLElement): void {
   if (existing) window.clearTimeout(existing.timer);
 
   target.style.transition = 'outline-color 480ms ease-in-out';
-  target.style.outline = '2px solid #8b9d77';
+  target.style.outline = '2px solid #0b57d0';
   target.style.outlineOffset = '4px';
   const timer = window.setTimeout(() => {
     target.style.outline = previous.outline;
@@ -335,24 +287,19 @@ function flash(hit: JumpHit): void {
 }
 
 function threadScroller(): HTMLElement | null {
-  const direct = Array.from(
-    document.querySelectorAll<HTMLElement>(
-      '.thread-scroll-container, [data-app-action-timeline-scroll]',
-    ),
-  )
-    .filter((element) => {
-      const style = getComputedStyle(element);
-      return (
-        (style.overflowY === 'auto' || style.overflowY === 'scroll') && element.clientHeight > 200
-      );
-    })
-    .sort((a, b) => b.clientHeight - a.clientHeight);
-  if (direct[0]) return direct[0];
+  // The sidebar also renders an infinite scroller; never let it win over the
+  // transcript. Prefer the chat window, then any scroller outside the sidenav.
+  const direct =
+    document.querySelector<HTMLElement>('chat-window infinite-scroller.chat-history') ??
+    Array.from(document.querySelectorAll<HTMLElement>('infinite-scroller.chat-history')).find(
+      (element) => !element.closest('bard-sidenav'),
+    ) ??
+    null;
+  if (direct) return direct;
 
-  const anchor =
-    document.querySelector<HTMLElement>('[data-thread-find-target="conversation"]') ??
-    document.querySelector<HTMLElement>('main');
-  let current = anchor?.parentElement ?? null;
+  let current: HTMLElement | null =
+    document.querySelector<HTMLElement>('.conversation-container') ??
+    document.querySelector<HTMLElement>('chat-window');
   while (current) {
     const style = getComputedStyle(current);
     if (
@@ -368,9 +315,9 @@ function threadScroller(): HTMLElement | null {
 
 function domSignal(): string {
   return [
-    document.querySelectorAll('[data-turn-key]').length,
-    document.querySelectorAll('[data-chatgpt-search-message-ids]').length,
-    document.querySelectorAll('[data-chatgpt-selection-message-id]').length,
+    document.querySelectorAll('.conversation-container').length,
+    document.querySelectorAll('user-query').length,
+    document.querySelectorAll('model-response').length,
   ].join(':');
 }
 
@@ -443,10 +390,11 @@ async function findAfterLoading(
 }
 
 /**
- * Jump to a backend message in ChatGPT's virtualized transcript. Message ids are
- * the only reliable mapping: a turn groups a prompt and its answer, so a backend
- * message index does not equal a DOM turn index. When fewer turns are mounted than
- * the conversation contains, progressively load older history before matching.
+ * Jump to a stored message in Gemini's virtualized transcript. Message ids are
+ * the only reliable mapping: a turn groups a prompt and its answer, so a local
+ * message index does not equal a DOM turn index. When fewer turns are mounted
+ * than the conversation contains, progressively load older history before
+ * matching.
  */
 export async function jumpToMessage(target: JumpTarget): Promise<boolean> {
   const seq = ++activeJumpSeq;

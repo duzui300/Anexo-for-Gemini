@@ -25,11 +25,6 @@ export interface ConversationDetail {
   updateTime: number | null;
 }
 
-export interface ProjectSummary {
-  id: string;
-  name: string;
-}
-
 export interface BackendStatus {
   ok: boolean;
   plan: string | null;

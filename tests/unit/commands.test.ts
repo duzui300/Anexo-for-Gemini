@@ -162,7 +162,7 @@ describe('settings commands', () => {
     });
 
     expect(next.settings.features.sidebar).toBe(false);
-    expect(next.settings.features.timestamps).toBe(true);
+    expect(next.settings.features.timestamps).toBe(false);
     expect(next.settings.ui.railWidth).toBe(360);
     expect(next.settings.ui.railTab).toBe('minimap');
     expect(db.settings.features.sidebar).toBe(true);

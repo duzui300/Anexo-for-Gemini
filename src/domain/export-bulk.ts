@@ -1,6 +1,10 @@
 import { strToU8, zipSync } from 'fflate';
-import type { ConversationDetail } from '@/types/chatgpt';
-import { conversationFileName, conversationToHtml, conversationToMarkdown } from './export-conversation';
+import type { ConversationDetail } from '@/types/conversation';
+import {
+  conversationFileName,
+  conversationToHtml,
+  conversationToMarkdown,
+} from './export-conversation';
 
 export interface BulkExportResult {
   bytes: Uint8Array;
@@ -34,12 +38,12 @@ export function buildConversationZip(
 
   entries['README.txt'] = strToU8(
     [
-      `Anexo conversation export`,
+      `Anexo for Gemini conversation export`,
       `Generated: ${generatedAt.toISOString()}`,
       `Conversations: ${details.length}`,
       '',
       'Each conversation includes a Markdown transcript and a self-contained HTML file.',
-      'Anexo is an independent, MIT-licensed project and is not affiliated with OpenAI.',
+      'Anexo is an independent, MIT-licensed project and is not affiliated with Google.',
       '',
     ].join('\n'),
   );

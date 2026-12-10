@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
-import { useCurrentConversationId } from '@/chatgpt/use-current-conversation';
+import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { useConversationDetail } from '@/features/conversations/hooks';
 import { newId } from '@/domain/id';
 import { t } from '@/i18n';
@@ -160,7 +160,7 @@ export function NotesPanel() {
         role: note.role,
       } satisfies PendingJump),
     );
-    window.location.assign(`/c/${note.conversationId}`);
+    window.location.assign(`/app/${note.conversationId}`);
   };
 
   return (

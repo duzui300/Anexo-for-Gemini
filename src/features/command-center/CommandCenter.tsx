@@ -10,9 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import { browser } from 'wxt/browser';
-import { ChatGptApiError } from '@/chatgpt/client';
-import { checkBackend } from '@/chatgpt/conversations';
-import { getConversationId, probeCapabilities, type Capabilities } from '@/chatgpt/selectors';
+import { GeminiApiError, checkBackend } from '@/gemini/conversations';
+import { getConversationId, probeCapabilities, type Capabilities } from '@/gemini/selectors';
 import { downloadText, exportFileName, parseDbFile, serializeDb } from '@/data/import-export';
 import { dispatchDbCommand } from '@/data/repository';
 import type { DeepPartial, Settings } from '@/data/schema';
@@ -164,7 +163,7 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
       setBackendStatus(status.ok ? `ok${status.plan ? ` · ${status.plan}` : ''}` : 'error');
     } catch (connectionError) {
       setBackendStatus(
-        connectionError instanceof ChatGptApiError && connectionError.status === 401
+        connectionError instanceof GeminiApiError && connectionError.status === 401
           ? t('settings.unauthorized')
           : t('settings.connectionError'),
       );
@@ -237,12 +236,6 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
                       descriptionKey="settings.sidebarDesc"
                       checked={settings.features.sidebar}
                       onChange={(value) => void patch({ features: { sidebar: value } })}
-                    />
-                    <ToggleRow
-                      labelKey="settings.timestamps"
-                      descriptionKey="settings.timestampsDesc"
-                      checked={settings.features.timestamps}
-                      onChange={(value) => void patch({ features: { timestamps: value } })}
                     />
                     <ToggleRow
                       labelKey="settings.rightRail"

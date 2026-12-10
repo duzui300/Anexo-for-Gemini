@@ -1,229 +1,239 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChatGptApiError } from '../../src/chatgpt/client';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   checkBackend,
   deleteConversation,
+  getConversation,
+  listConversationPage,
   listConversations,
-  normalizeConversationDetail,
-  normalizeConversationSummary,
-  toTimestamp,
-} from '../../src/chatgpt/conversations';
+  patchConversation,
+  searchConversationPage,
+  searchConversations,
+} from '../../src/gemini/conversations';
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
+function setPath(path: string): void {
+  history.replaceState({}, '', path);
+}
+
+function renderSidebar(): void {
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    `
+    <bard-sidenav>
+      <div class="chat-history">
+        <a href="/app/aaaaaaaaaaaaaaaa">First chat</a>
+        <a href="/app">New chat</a>
+        <a href="/app/">New chat slash</a>
+        <a href="/app/aaaaaaaaaaaaaaaa">First chat duplicate</a>
+        <a href="/app/bbbbbbbbbbbbbbbb">Second chat</a>
+      </div>
+    </bard-sidenav>
+  `,
+  );
+}
+
+function renderTurn(
+  containerId: string,
+  userText: string | null,
+  assistantText: string | null,
+): void {
+  const user =
+    userText === null
+      ? ''
+      : `
+      <user-query>
+        <div class="query-text">
+          <h5 class="cdk-visually-hidden screen-reader-user-query-label">You said ${userText}</h5>
+          <p class="query-text-line">${userText}</p>
+        </div>
+      </user-query>`;
+  const assistant =
+    assistantText === null
+      ? ''
+      : `
+      <model-response>
+        <message-content id="message-content-id-r_${containerId}">
+          <div class="markdown"><p>${assistantText}</p></div>
+        </message-content>
+      </model-response>`;
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    `<div class="conversation-container" id="${containerId}">${user}${assistant}</div>`,
+  );
 }
 
 afterEach(() => {
-  vi.unstubAllGlobals();
+  document.body.innerHTML = '';
+  document.title = '';
+  setPath('/');
 });
 
-describe('toTimestamp', () => {
-  it('normalizes seconds, milliseconds and ISO strings', () => {
-    expect(toTimestamp(1_700_000_000)).toBe(1_700_000_000_000);
-    expect(toTimestamp(1_700_000_000_000)).toBe(1_700_000_000_000);
-    expect(toTimestamp('2026-10-01T00:00:00.000Z')).toBe(Date.parse('2026-10-01T00:00:00.000Z'));
-    expect(toTimestamp('nope')).toBeNull();
-    expect(toTimestamp(undefined)).toBeNull();
-  });
-});
+describe('listConversationPage', () => {
+  it('scrapes unique sidebar anchors in DOM order and excludes new chats', async () => {
+    setPath('/app/cccccccccccccccc');
+    renderSidebar();
 
-describe('normalizeConversationSummary', () => {
-  it('normalizes a typical list item', () => {
-    expect(
-      normalizeConversationSummary({
-        id: 'conv-1',
-        title: 'Hello',
-        create_time: 1_700_000_000,
-        update_time: '2026-10-01T00:00:00.000Z',
-        is_archived: false,
-        is_starred: true,
-        gizmo_id: 'g-1',
-      }),
-    ).toEqual({
-      id: 'conv-1',
-      title: 'Hello',
-      createTime: 1_700_000_000_000,
-      updateTime: Date.parse('2026-10-01T00:00:00.000Z'),
+    const page = await listConversationPage();
+    expect(page.items.map((item) => item.id)).toEqual(['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb']);
+    expect(page.items.map((item) => item.title)).toEqual(['First chat', 'Second chat']);
+    expect(page.total).toBe(2);
+    expect(page.offset).toBe(0);
+    expect(page.limit).toBe(20);
+    expect(page.cursor).toBeNull();
+    expect(page.items[0]).toMatchObject({
+      createTime: null,
+      updateTime: null,
       isArchived: false,
-      isStarred: true,
-      gizmoId: 'g-1',
+      isStarred: false,
+      gizmoId: null,
     });
   });
 
-  it('rejects items without an id', () => {
-    expect(normalizeConversationSummary({ title: 'x' })).toBeNull();
+  it('applies offset and limit after computing the total', async () => {
+    setPath('/app/cccccccccccccccc');
+    renderSidebar();
+
+    const page = await listConversationPage({ offset: 1, limit: 1 });
+    expect(page.items.map((item) => item.id)).toEqual(['bbbbbbbbbbbbbbbb']);
+    expect(page.total).toBe(2);
+    expect(page.offset).toBe(1);
+    expect(page.limit).toBe(1);
+    expect(page.cursor).toBeNull();
   });
 
-  it('accepts conversation_id as a fallback', () => {
-    expect(normalizeConversationSummary({ conversation_id: 'conv-2' })?.id).toBe('conv-2');
+  it('prepends the current conversation when it is not in the sidebar', async () => {
+    setPath('/app/cccccccccccccccc');
+    renderSidebar();
+    renderTurn('cccccccccccccccc', 'A current question', 'An answer');
+
+    const items = await listConversations();
+    expect(items.map((item) => item.id)).toEqual([
+      'cccccccccccccccc',
+      'aaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbb',
+    ]);
+    expect(items[0]?.title).toBe('A current question');
+  });
+
+  it('caps the synthesized title at 80 characters', async () => {
+    setPath('/app/cccccccccccccccc');
+    renderSidebar();
+    const question = 'q'.repeat(120);
+    renderTurn('cccccccccccccccc', question, 'answer');
+
+    const items = await listConversations();
+    expect(items[0]?.title).toBe(question.slice(0, 80));
+  });
+
+  it('uses the sidebar title when the current conversation is already listed', async () => {
+    setPath('/app/aaaaaaaaaaaaaaaa');
+    renderSidebar();
+    renderTurn('aaaaaaaaaaaaaaaa', 'A different question', 'answer');
+
+    const items = await listConversations();
+    expect(items.map((item) => item.id)).toEqual(['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb']);
+    expect(items[0]?.title).toBe('First chat');
+  });
+
+  it('does not add a current conversation without messages', async () => {
+    setPath('/app/cccccccccccccccc');
+    renderSidebar();
+
+    const items = await listConversations();
+    expect(items.map((item) => item.id)).toEqual(['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb']);
+  });
+
+  it('falls back to document.title when the current turn has no user query', async () => {
+    setPath('/app/cccccccccccccccc');
+    document.title = 'Gemini page title';
+    renderSidebar();
+    renderTurn('cccccccccccccccc', null, 'answer only');
+
+    const items = await listConversations();
+    expect(items[0]?.title).toBe('Gemini page title');
   });
 });
 
-describe('normalizeConversationDetail', () => {
-  it('walks the active branch from current_node', () => {
-    const detail = normalizeConversationDetail({
-      id: 'conv-1',
-      title: 'Branch',
-      current_node: 'a3',
-      mapping: {
-        a1: {
-          id: 'a1',
-          parent: null,
-          children: ['a2'],
-          message: {
-            id: 'm1',
-            author: { role: 'user' },
-            create_time: 1,
-            content: { parts: ['first'] },
-          },
-        },
-        a2: {
-          id: 'a2',
-          parent: 'a1',
-          children: ['a3'],
-          message: {
-            id: 'm2',
-            author: { role: 'assistant' },
-            create_time: 2,
-            content: { parts: ['second'] },
-          },
-        },
-        a3: {
-          id: 'a3',
-          parent: 'a2',
-          children: [],
-          message: {
-            id: 'm3',
-            author: { role: 'user' },
-            create_time: 3,
-            content: { parts: ['third'] },
-          },
-        },
-      },
-    });
+describe('searchConversationPage', () => {
+  it('filters scraped titles case-insensitively', async () => {
+    setPath('/app/cccccccccccccccc');
+    renderSidebar();
 
-    expect(detail?.messages.map((message) => message.text)).toEqual(['first', 'second', 'third']);
-    expect(detail?.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+    const page = await searchConversationPage('SECOND');
+    expect(page.items.map((item) => item.id)).toEqual(['bbbbbbbbbbbbbbbb']);
+    expect(page.total).toBe(1);
+    expect(page.offset).toBe(0);
+    expect(page.cursor).toBeNull();
+    expect((await searchConversations('first')).map((item) => item.id)).toEqual([
+      'aaaaaaaaaaaaaaaa',
+    ]);
   });
 
-  it('falls back to walking roots when current_node is missing', () => {
-    const detail = normalizeConversationDetail({
-      id: 'conv-2',
-      mapping: {
-        r: {
-          id: 'r',
-          parent: null,
-          children: ['c'],
-          message: { id: 'm1', author: { role: 'user' }, content: { parts: ['root'] } },
-        },
-        c: {
-          id: 'c',
-          parent: 'r',
-          children: [],
-          message: { id: 'm2', author: { role: 'assistant' }, content: { parts: ['child'] } },
-        },
-      },
-    });
-    expect(detail?.messages.map((message) => message.text)).toEqual(['root', 'child']);
-  });
-
-  it('skips empty messages and unknown roles', () => {
-    const detail = normalizeConversationDetail({
-      id: 'conv-3',
-      current_node: 'a2',
-      mapping: {
-        a1: {
-          id: 'a1',
-          parent: null,
-          message: { id: 'm1', author: { role: 'tool' }, content: { parts: [''] } },
-        },
-        a2: {
-          id: 'a2',
-          parent: 'a1',
-          message: { id: 'm2', author: { role: 'critic' }, content: { parts: ['kept'] } },
-        },
-      },
-    });
-    expect(detail?.messages).toHaveLength(1);
-    expect(detail?.messages[0]?.role).toBe('unknown');
+  it('returns an empty page when nothing matches', async () => {
+    setPath('/app/cccccccccccccccc');
+    renderSidebar();
+    const page = await searchConversationPage('no such chat');
+    expect(page.items).toEqual([]);
+    expect(page.total).toBe(0);
   });
 });
 
-describe('backend calls', () => {
-  it('lists conversations with the expected query', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const url = String(input);
-      if (url === '/api/auth/session') {
-        return jsonResponse({
-          accessToken: 'session-token',
-          expires: new Date(Date.now() + 3_600_000).toISOString(),
-        });
-      }
-      return jsonResponse({ items: [{ id: 'c1', title: 'T' }] });
-    });
-    vi.stubGlobal('fetch', fetchMock);
+describe('getConversation', () => {
+  it('returns the detail for the current conversation only', async () => {
+    setPath('/app/aaaaaaaaaaaaaaaa');
+    renderSidebar();
+    renderTurn('aaaaaaaaaaaaaaaa', 'Reply with exactly the word: hello', 'hello');
 
-    const items = await listConversations({ limit: 5, offset: 10 });
-    expect(items[0]?.id).toBe('c1');
-
-    const conversationCall = fetchMock.mock.calls.find(([input]) =>
-      String(input).includes('/backend-api/conversations'),
-    );
-    const requested = new URL(String(conversationCall?.[0]));
-    expect(requested.pathname).toBe('/backend-api/conversations');
-    expect(requested.searchParams.get('limit')).toBe('5');
-    expect(requested.searchParams.get('offset')).toBe('10');
-    expect(requested.searchParams.get('order')).toBe('updated');
-
-    const headers = new Headers(conversationCall?.[1]?.headers);
-    expect(headers.get('Authorization')).toBe('Bearer session-token');
+    const detail = await getConversation('aaaaaaaaaaaaaaaa');
+    expect(detail?.id).toBe('aaaaaaaaaaaaaaaa');
+    expect(detail?.title).toBe('First chat');
+    expect(detail?.createTime).toBeNull();
+    expect(detail?.updateTime).toBeNull();
+    expect(detail?.messages).toEqual([
+      {
+        id: 'aaaaaaaaaaaaaaaa:user',
+        role: 'user',
+        text: 'Reply with exactly the word: hello',
+        createTime: null,
+      },
+      {
+        id: 'aaaaaaaaaaaaaaaa:assistant',
+        role: 'assistant',
+        text: 'hello',
+        createTime: null,
+      },
+    ]);
+    expect(detail?.messages[0]?.text).not.toContain('You said');
   });
 
-  it('deletes through the id endpoint and tolerates an already-deleted chat', async () => {
-    const calls: { path: string; method: string | undefined }[] = [];
-    let status = 204;
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input));
-      if (url.pathname === '/api/auth/session') {
-        return jsonResponse({
-          accessToken: 'session-token',
-          expires: new Date(Date.now() + 3_600_000).toISOString(),
-        });
-      }
-      calls.push({ path: url.pathname, method: init?.method });
-      return new Response(null, { status });
-    });
-    vi.stubGlobal('fetch', fetchMock);
+  it('returns null for an off-screen conversation', async () => {
+    setPath('/app/aaaaaaaaaaaaaaaa');
+    renderSidebar();
+    renderTurn('aaaaaaaaaaaaaaaa', 'current', 'answer');
 
-    await deleteConversation('conv-1');
-    expect(calls).toEqual([{ path: '/backend-api/conversation/id/conv-1', method: 'DELETE' }]);
-
-    status = 404;
-    await expect(deleteConversation('conv-1')).resolves.toBeUndefined();
+    await expect(getConversation('bbbbbbbbbbbbbbbb')).resolves.toBeNull();
   });
 
-  it('maps an unauthorized response to ChatGptApiError', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => jsonResponse({ detail: 'unauthorized' }, 401)),
-    );
-    await expect(checkBackend()).rejects.toBeInstanceOf(ChatGptApiError);
+  it('derives the title from the first user query when the sidebar has none', async () => {
+    setPath('/app/cccccccccccccccc');
+    document.title = 'Google Gemini';
+    renderTurn('cccccccccccccccc', 'Current only chat', 'answer');
+
+    const detail = await getConversation('cccccccccccccccc');
+    expect(detail?.title).toBe('Current only chat');
+  });
+});
+
+describe('native mutations', () => {
+  it('resolves delete and patch as no-ops', async () => {
+    await expect(deleteConversation('aaaaaaaaaaaaaaaa')).resolves.toBeUndefined();
+    await expect(
+      patchConversation('aaaaaaaaaaaaaaaa', { title: 'Renamed', isStarred: true }),
+    ).resolves.toBeUndefined();
   });
 
-  it('parses the ChatGPT plan', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () =>
-        jsonResponse({
-          accounts: {
-            default: { account: { plan_type: 'plus' } },
-          },
-        }),
-      ),
-    );
-    await expect(checkBackend()).resolves.toEqual({ ok: true, plan: 'plus' });
+  it('reports backend availability from the sidenav shell', async () => {
+    await expect(checkBackend()).resolves.toEqual({ ok: false, plan: null });
+    document.body.innerHTML = '<bard-sidenav></bard-sidenav>';
+    await expect(checkBackend()).resolves.toEqual({ ok: true, plan: null });
   });
 });

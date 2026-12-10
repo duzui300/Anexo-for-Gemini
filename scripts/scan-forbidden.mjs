@@ -12,6 +12,8 @@ const FORBIDDEN = [
   'api.gptmaster.app',
   'gptmaster',
   'gpt-master',
+  'chatgpt.com',
+  'chat.openai.com',
   'google-analytics.com',
   'googletagmanager.com',
   'stripe.com',
@@ -29,7 +31,16 @@ const SKIP_DIRS = new Set([
   'test-results',
   'reference-local',
 ]);
-const SKIP_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2']);
+const SKIP_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.ico',
+  '.woff',
+  '.woff2',
+]);
 const SCAN_ROOTS = ['src', 'scripts', 'tests', 'public'];
 const SCAN_FILES = ['wxt.config.ts', 'package.json'];
 

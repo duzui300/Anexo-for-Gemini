@@ -1,31 +1,48 @@
 export const FOLDER_COLORS = [
-  '#6b4f3a',
-  '#8b9d77',
-  '#b08968',
-  '#a65b45',
-  '#667a55',
-  '#c9a26b',
-  '#7a6a58',
-  '#9e8c6a',
-  '#4f7c85',
-  '#6a6f9e',
-  '#8a5f7d',
-  '#a45f72',
+  '#1a73e8',
+  '#d93025',
+  '#f9ab00',
+  '#188038',
+  '#9334e6',
+  '#007b83',
+  '#e8710a',
+  '#d01884',
+  '#3f51b5',
+  '#7cb342',
+  '#00acc1',
+  '#795548',
 ] as const;
 
-/** Older folders may still carry the original saturated palette. */
+/**
+ * Older folders may still carry the earlier warm palette or the original
+ * saturated one. Map both onto the nearest Google Material hue.
+ */
 const LEGACY_COLORS: Record<string, string> = {
-  '#14b8a6': '#4f7c85',
-  '#0ea5e9': '#6a6f9e',
-  '#6366f1': '#6a6f9e',
-  '#8b5cf6': '#8a5f7d',
-  '#ec4899': '#a45f72',
-  '#f59e0b': '#c9a26b',
-  '#ef4444': '#a65b45',
-  '#84cc16': '#667a55',
+  // Earlier warm palette.
+  '#6b4f3a': '#795548', // bark -> brown
+  '#8b9d77': '#7cb342', // sage -> lime
+  '#b08968': '#e8710a', // clay -> orange
+  '#a65b45': '#d93025', // terracotta -> red
+  '#667a55': '#188038', // moss -> green
+  '#c9a26b': '#f9ab00', // sand -> yellow
+  '#7a6a58': '#795548', // stone -> brown
+  '#9e8c6a': '#f9ab00', // wheat -> yellow
+  '#4f7c85': '#007b83', // river -> teal
+  '#6a6f9e': '#3f51b5', // iris -> indigo
+  '#8a5f7d': '#9334e6', // plum -> purple
+  '#a45f72': '#d01884', // rose -> pink
+  // Original saturated palette.
+  '#14b8a6': '#007b83',
+  '#0ea5e9': '#1a73e8',
+  '#6366f1': '#3f51b5',
+  '#8b5cf6': '#9334e6',
+  '#ec4899': '#d01884',
+  '#f59e0b': '#f9ab00',
+  '#ef4444': '#d93025',
+  '#84cc16': '#7cb342',
 };
 
-/** Maps the legacy palette onto the warm organic one without rewriting stored data. */
+/** Maps older palettes onto the Material palette without rewriting stored data. */
 export function folderColor(color: string | null | undefined): string {
   if (!color) return FOLDER_COLORS[0];
   return LEGACY_COLORS[color] ?? color;

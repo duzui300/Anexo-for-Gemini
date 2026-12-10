@@ -19,10 +19,5 @@ export default defineConfig({
       port: 11435,
       reuseExistingServer: true,
     },
-    {
-      command: 'node scripts/mock-chatgpt-server.mjs',
-      port: 4173,
-      reuseExistingServer: true,
-    },
   ],
 });

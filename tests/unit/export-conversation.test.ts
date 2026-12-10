@@ -4,7 +4,7 @@ import {
   conversationToHtml,
   conversationToMarkdown,
 } from '@/domain/export-conversation';
-import type { ConversationDetail } from '@/types/chatgpt';
+import type { ConversationDetail } from '@/types/conversation';
 
 const detail: ConversationDetail = {
   id: 'conv-1234abcd',
@@ -37,9 +37,7 @@ describe('conversation export', () => {
   it('escapes untrusted text in the HTML export', () => {
     const html = conversationToHtml({
       ...detail,
-      messages: [
-        { id: 'm1', role: 'user', text: '<script>alert("x")</script>', createTime: null },
-      ],
+      messages: [{ id: 'm1', role: 'user', text: '<script>alert("x")</script>', createTime: null }],
     });
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;');
@@ -56,9 +54,9 @@ describe('conversation export', () => {
   });
 
   it('builds a filesystem-safe file name', () => {
-    expect(conversationFileName(detail, 'md')).toBe('chatgpt-local-first-notes-conv-123.md');
+    expect(conversationFileName(detail, 'md')).toBe('gemini-local-first-notes-conv-123.md');
     expect(conversationFileName({ ...detail, id: '../evil/id' }, 'md')).toBe(
-      'chatgpt-local-first-notes-evilid.md',
+      'gemini-local-first-notes-evilid.md',
     );
   });
 });

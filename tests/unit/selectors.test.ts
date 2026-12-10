@@ -1,98 +1,235 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  getAssistantContent,
+  getComposer,
   getConversationId,
+  getHistoryRoot,
+  getMessageElement,
   getMessageId,
+  getMessageNodes,
   getMessageRole,
+  getMessageText,
+  getSendButton,
   getSidebarMount,
+  getStopButton,
   getTurnIndex,
-} from '../../src/chatgpt/selectors';
+  hasNativeConversationActions,
+  probeCapabilities,
+} from '../../src/gemini/selectors';
+
+const CONTAINER_ID = '500473c3b21febfd';
+
+function renderTurn(
+  containerId = CONTAINER_ID,
+  userText = 'Reply with exactly the word: hello',
+  assistantText = 'hello',
+): void {
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    `
+    <div class="conversation-container" id="${containerId}">
+      <user-query>
+        <div class="query-text">
+          <h5 class="cdk-visually-hidden screen-reader-user-query-label">You said ${userText}</h5>
+          <p class="query-text-line">${userText}</p>
+        </div>
+      </user-query>
+      <model-response>
+        <message-content id="message-content-id-r_${containerId}">
+          <div class="markdown"><p>${assistantText}</p></div>
+        </message-content>
+      </model-response>
+    </div>
+  `,
+  );
+}
 
 afterEach(() => {
   document.body.innerHTML = '';
+  document.title = '';
 });
 
 describe('getConversationId', () => {
-  it('reads the path id', () => {
-    expect(getConversationId('https://chatgpt.com/c/abc-123')).toBe('abc-123');
+  it('reads the /app/<id> path', () => {
+    expect(getConversationId('https://gemini.google.com/app/d822b692c736f8cf')).toBe(
+      'd822b692c736f8cf',
+    );
   });
 
-  it('falls back to the hash', () => {
-    expect(getConversationId('https://chatgpt.com/?conversation=conv-9')).toBe('conv-9');
+  it('accepts a trailing slash', () => {
+    expect(getConversationId('https://gemini.google.com/app/abc123/')).toBe('abc123');
+  });
+
+  it('accepts a relative path', () => {
+    expect(getConversationId('/app/abc123')).toBe('abc123');
   });
 
   it('returns null for a new chat', () => {
-    expect(getConversationId('https://chatgpt.com/')).toBeNull();
+    expect(getConversationId('https://gemini.google.com/app')).toBeNull();
+    expect(getConversationId('https://gemini.google.com/app/')).toBeNull();
+    expect(getConversationId('https://gemini.google.com/')).toBeNull();
   });
 
-  it('ignores the temporary local chat id used before the first message', () => {
-    expect(
-      getConversationId(
-        'https://chatgpt.com/c/local-chatgpt%3Ae74d477d-0c25-49d6-9809-4907a11171a4',
-      ),
-    ).toBeNull();
-    expect(getConversationId('https://chatgpt.com/c/local-chatgpt')).toBeNull();
-  });
-
-  it('decodes ids with escaped characters', () => {
-    expect(getConversationId('https://chatgpt.com/c/a%3Ab')).toBe('a:b');
+  it('ignores non-conversation routes', () => {
+    expect(getConversationId('https://gemini.google.com/image')).toBeNull();
+    expect(getConversationId('https://gemini.google.com/app/abc/extra')).toBeNull();
   });
 });
 
-describe('getSidebarMount', () => {
-  it('prefers the legacy #history list', () => {
-    document.body.innerHTML = '<nav id="history"></nav>';
-    const mount = getSidebarMount();
-    expect(mount?.dock).toBe('history');
-    expect(mount?.parent.id).toBe('history');
-    expect(mount?.after).toBeNull();
-  });
-
-  it('mounts at the top of the history list inside #ds-sidebar', () => {
+describe('composer and action buttons', () => {
+  it('finds the rich-textarea Quill editor, send and stop buttons', () => {
     document.body.innerHTML = `
-      <aside id="ds-sidebar" aria-label="侧边栏">
-        <div>
-          <div data-testid="header"></div>
-          <nav aria-label="Chat history"></nav>
-        </div>
-      </aside>
+      <rich-textarea>
+        <div class="ql-editor" contenteditable="true" role="textbox" aria-label="Enter a prompt for Gemini"></div>
+      </rich-textarea>
+      <button aria-label="Send message"></button>
+      <button aria-label="Stop response"></button>
     `;
-    const mount = getSidebarMount();
-    expect(mount?.dock).toBe('history');
-    expect(mount?.parent).toBe(document.querySelector('nav[aria-label="Chat history"]'));
-    expect(mount?.after).toBeNull();
+
+    expect(getComposer()?.classList.contains('ql-editor')).toBe(true);
+    expect(getSendButton()?.getAttribute('aria-label')).toBe('Send message');
+    expect(getStopButton()?.getAttribute('aria-label')).toBe('Stop response');
   });
 
-  it('falls back to a localized chat history nav', () => {
-    document.body.innerHTML = '<div id="wrap"><nav aria-label="聊天记录"></nav></div>';
-    const mount = getSidebarMount();
-    expect(mount?.dock).toBe('nav');
-    expect(mount?.parent).toBe(document.querySelector('nav'));
-    expect(mount?.after).toBeNull();
-  });
-
-  it('returns null when no sidebar exists', () => {
+  it('returns null when the controls are absent', () => {
     document.body.innerHTML = '<main></main>';
-    expect(getSidebarMount()).toBeNull();
+    expect(getComposer()).toBeNull();
+    expect(getSendButton()).toBeNull();
+    expect(getStopButton()).toBeNull();
   });
 });
 
 describe('message helpers', () => {
-  it('reads stable ids and roles', () => {
-    document.body.innerHTML = `
-      <div data-testid="conversation-turn-3">
-        <div data-message-author-role="assistant" data-message-id="msg-1"></div>
-      </div>
-    `;
-    const node = document.querySelector('[data-message-id]')!;
-    expect(getMessageId(node)).toBe('msg-1');
-    expect(getMessageRole(node)).toBe('assistant');
-    expect(getTurnIndex(node)).toBe(2);
+  it('classifies user-query and model-response nodes', () => {
+    renderTurn();
+    const nodes = getMessageNodes();
+    expect(nodes).toHaveLength(2);
+    expect(getMessageRole(nodes[0]!)).toBe('user');
+    expect(getMessageRole(nodes[1]!)).toBe('assistant');
   });
 
-  it('supports data-message-uuid', () => {
-    document.body.innerHTML =
-      '<div data-message-author-role="user" data-message-uuid="uuid-1"></div>';
-    const node = document.querySelector('[data-message-uuid]')!;
-    expect(getMessageId(node)).toBe('uuid-1');
+  it('resolves roles for descendants', () => {
+    renderTurn();
+    const userLine = document.querySelector('.query-text-line')!;
+    const markdown = document.querySelector('.markdown')!;
+    expect(getMessageRole(userLine)).toBe('user');
+    expect(getMessageRole(markdown)).toBe('assistant');
+  });
+
+  it('reads assistant content from message-content .markdown', () => {
+    renderTurn(CONTAINER_ID, 'question', 'the answer');
+    const response = document.querySelector('model-response')!;
+    expect(getAssistantContent(response)?.textContent).toBe('the answer');
+  });
+
+  it('extracts user text without the screen-reader label', () => {
+    renderTurn(CONTAINER_ID, 'Reply with exactly the word: hello');
+    const query = document.querySelector('user-query')!;
+    const text = getMessageText(query);
+    expect(text).toBe('Reply with exactly the word: hello');
+    expect(text).not.toContain('You said');
+  });
+
+  it('joins multiple query lines', () => {
+    document.body.innerHTML = `
+      <user-query>
+        <div class="query-text">
+          <h5 class="cdk-visually-hidden screen-reader-user-query-label">You said first second</h5>
+          <p class="query-text-line">first</p>
+          <p class="query-text-line">second</p>
+        </div>
+      </user-query>
+    `;
+    expect(getMessageText(document.querySelector('user-query')!)).toBe('first\nsecond');
+  });
+
+  it('builds container-scoped message ids', () => {
+    renderTurn();
+    const [user, assistant] = getMessageNodes();
+    expect(getMessageId(user!)).toBe(`${CONTAINER_ID}:user`);
+    expect(getMessageId(assistant!)).toBe(`${CONTAINER_ID}:assistant`);
+  });
+
+  it('falls back to the message-content id for assistant messages', () => {
+    document.body.innerHTML = `
+      <model-response>
+        <message-content id="message-content-id-r_orphan">
+          <div class="markdown">orphan</div>
+        </message-content>
+      </model-response>
+    `;
+    const response = document.querySelector('model-response')!;
+    expect(getMessageId(response)).toBe('message-content-id-r_orphan');
+    expect(getMessageElement('message-content-id-r_orphan')).toBe(
+      document.querySelector('message-content'),
+    );
+  });
+
+  it('resolves message ids back to their nodes', () => {
+    renderTurn();
+    const [user, assistant] = getMessageNodes();
+    expect(getMessageElement(`${CONTAINER_ID}:user`)).toBe(user);
+    expect(getMessageElement(`${CONTAINER_ID}:assistant`)).toBe(assistant);
+    expect(getMessageElement('missing:user')).toBeNull();
+  });
+
+  it('reports the zero-based turn index', () => {
+    renderTurn(CONTAINER_ID, 'first');
+    renderTurn('aaaaaaaaaaaaaaaa', 'second');
+    const [first, , second] = getMessageNodes();
+    expect(getTurnIndex(first!)).toBe(0);
+    expect(getTurnIndex(second!)).toBe(1);
+  });
+});
+
+describe('sidebar helpers', () => {
+  it('mounts at the top of the sidenav history list', () => {
+    document.body.innerHTML = `
+      <bard-sidenav>
+        <div class="chat-history"><a href="/app/aaaaaaaaaaaaaaaa">Chat</a></div>
+      </bard-sidenav>
+    `;
+    const mount = getSidebarMount();
+    expect(mount?.dock).toBe('history');
+    expect(mount?.parent).toBe(document.querySelector('.chat-history'));
+    expect(getHistoryRoot()).toBe(document.querySelector('.chat-history'));
+  });
+
+  it('returns null without bard-sidenav', () => {
+    document.body.innerHTML = '<main></main>';
+    expect(getSidebarMount()).toBeNull();
+    expect(getHistoryRoot()).toBeNull();
+  });
+});
+
+describe('probeCapabilities', () => {
+  it('reports DOM capabilities and no timestamp or native mutation support', () => {
+    document.body.innerHTML = `
+      <bard-sidenav><div class="chat-history"></div></bard-sidenav>
+      <rich-textarea><div class="ql-editor" contenteditable="true" role="textbox"></div></rich-textarea>
+      <button aria-label="Stop response"></button>
+    `;
+    renderTurn();
+
+    const capabilities = probeCapabilities();
+    expect(capabilities.sidebar).toBe(true);
+    expect(capabilities.composer).toBe(true);
+    expect(capabilities.messageIds).toBe(true);
+    expect(capabilities.streaming).toBe(true);
+    expect(capabilities.assistantContent).toBe(true);
+    expect(capabilities.timestamps).toBe(false);
+    expect(capabilities.toolbar).toBe(false);
+    expect(capabilities.historyApi).toBe(false);
+    expect(capabilities.nativeMutations).toBe(false);
+    expect(hasNativeConversationActions()).toBe(false);
+  });
+
+  it('reports everything unavailable on a bare page', () => {
+    const capabilities = probeCapabilities();
+    expect(capabilities.sidebar).toBe(false);
+    expect(capabilities.composer).toBe(false);
+    expect(capabilities.messageIds).toBe(false);
+    expect(capabilities.streaming).toBe(false);
+    expect(capabilities.assistantContent).toBe(false);
   });
 });

@@ -6,16 +6,14 @@ import type { AnexoDb } from './schema';
 
 export async function fetchDbSnapshot(): Promise<AnexoDb> {
   const response = (await browser.runtime.sendMessage({ type: 'db:snapshot' })) as
-    | RuntimeResult<AnexoDb>
-    | undefined;
+    RuntimeResult<AnexoDb> | undefined;
   if (!response?.ok) throw new Error(response?.error ?? 'Anexo background did not respond');
   return response.data;
 }
 
 export async function dispatchDbCommand(command: DbCommand): Promise<AnexoDb> {
   const response = (await browser.runtime.sendMessage({ type: 'db:command', command })) as
-    | RuntimeResult<AnexoDb>
-    | undefined;
+    RuntimeResult<AnexoDb> | undefined;
   if (!response?.ok) throw new Error(response?.error ?? 'Anexo command failed');
   return response.data;
 }

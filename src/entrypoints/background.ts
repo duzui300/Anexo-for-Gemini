@@ -42,7 +42,7 @@ export default defineBackground(() => {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id) return;
     await browser.tabs.sendMessage(tab.id, { type: 'ui:openCommandCenter' }).catch(() => {
-      // The active tab is not a ChatGPT page.
+      // The active tab is not a Gemini page.
     });
   });
 });

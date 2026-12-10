@@ -1,6 +1,5 @@
 import { CommandCenter } from '@/features/command-center/CommandCenter';
 import { useUiStore } from '@/stores/ui-store';
-import { TurnTimestamps } from '../turn-timestamps';
 import { CommandPalette, CommandPaletteShortcut } from './CommandPalette';
 import { ComposerTools } from './ComposerTools';
 import { OptimizerDialog } from './OptimizerDialog';
@@ -18,7 +17,6 @@ export function OverlayApp() {
   return (
     <>
       <CommandPaletteShortcut />
-      <TurnTimestamps />
       <SelectionActions />
       <ComposerTools />
       {commandCenterOpen ? <CommandCenter onClose={closeCommandCenter} /> : null}

@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { browser } from 'wxt/browser';
-import { getConversationId } from '@/chatgpt/selectors';
+import { getConversationId } from '@/gemini/selectors';
 import { fetchDbSnapshot, watchDb } from '@/data/repository';
 import { conversationQueryClient } from '@/features/conversations/query-client';
 import type { Theme } from '@/data/schema';

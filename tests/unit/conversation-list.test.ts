@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
-import type { ConversationSummary } from '@/types/chatgpt';
+import type { ConversationSummary } from '@/types/conversation';
 
 function summary(id: string, title = id): ConversationSummary {
   return {

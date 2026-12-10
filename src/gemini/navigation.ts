@@ -1,7 +1,7 @@
 export type LocationChangeHandler = (next: URL, previous: URL) => void;
 
 /**
- * ChatGPT is a SPA. popstate covers back/forward; a bounded poll covers pushState navigations
+ * Gemini is a SPA. popstate covers back/forward; a bounded poll covers pushState navigations
  * that do not emit an event we can observe from an isolated world.
  */
 export function onLocationChange(handler: LocationChangeHandler): () => void {

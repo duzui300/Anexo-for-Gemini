@@ -81,7 +81,7 @@ function Welcome() {
         kind: 'flags/patch',
         patch: { welcomeSeen: true, onboardingSeenAt: Date.now() },
       });
-      await browser.tabs.create({ url: 'https://chatgpt.com/' });
+      await browser.tabs.create({ url: 'https://gemini.google.com/app' });
       window.close();
     } catch (finishError) {
       setError(finishError instanceof Error ? finishError.message : String(finishError));

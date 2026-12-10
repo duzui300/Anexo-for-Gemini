@@ -1,4 +1,4 @@
-// Injected UI must sit above ChatGPT's own fixed header and dialogs. Keep
+// Injected UI must sit above Gemini's own fixed header and dialogs. Keep
 // these near the top of the 32-bit z-index range so host-page stacking
 // contexts cannot cover the rail, overlay or Command Center.
 export const Z_INDEX = {

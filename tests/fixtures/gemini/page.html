@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Gemini mock — Anexo fixtures</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --m-bg: #faf9f9;
+        --m-surface: #ffffff;
+        --m-sunken: #f0f4f9;
+        --m-text: #1f1f1f;
+        --m-muted: #444746;
+        --m-border: #dadce0;
+        --m-blue: #0b57d0;
+        font-family: 'Google Sans', Roboto, ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
+      }
+      body.dark-theme {
+        color-scheme: dark;
+        --m-bg: #131314;
+        --m-surface: #1e1f20;
+        --m-sunken: #0e0e0e;
+        --m-text: #e3e3e3;
+        --m-muted: #c4c7c5;
+        --m-border: #444746;
+        --m-blue: #a8c7fa;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: flex;
+        background: var(--m-bg);
+        color: var(--m-text);
+      }
+      bard-sidenav {
+        display: flex;
+        width: 288px;
+        flex: 0 0 288px;
+        flex-direction: column;
+        overflow: hidden;
+        background: var(--m-surface);
+        border-right: 1px solid var(--m-border);
+      }
+      .side-brand {
+        padding: 16px 16px 8px;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .side-nav {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 8px;
+      }
+      .side-nav a {
+        border-radius: 999px;
+        padding: 8px 12px;
+        color: var(--m-text);
+        font-size: 14px;
+        text-decoration: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .side-nav a:hover {
+        background: var(--m-sunken);
+      }
+      .side-nav a[aria-current='page'] {
+        background: #d3e3fd;
+        color: #0842a0;
+      }
+      body.dark-theme .side-nav a[aria-current='page'] {
+        background: #0842a0;
+        color: #d3e3fd;
+      }
+      .side-label {
+        padding: 14px 16px 4px;
+        color: var(--m-muted);
+        font-size: 12px;
+      }
+      main {
+        display: flex;
+        min-width: 0;
+        flex: 1;
+        flex-direction: column;
+      }
+      .top-bar {
+        display: flex;
+        min-height: 64px;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 0 16px;
+      }
+      .top-bar a {
+        color: var(--m-blue);
+        font-size: 14px;
+        text-decoration: none;
+      }
+      chat-window {
+        display: flex;
+        min-height: 0;
+        flex: 1;
+        flex-direction: column;
+      }
+      infinite-scroller.chat-history {
+        display: flex;
+        min-height: 0;
+        flex: 1;
+        flex-direction: column;
+        gap: 24px;
+        overflow-y: auto;
+        padding: 24px 32px 120px;
+      }
+      .conversation-container {
+        display: flex;
+        width: min(100%, 900px);
+        flex-direction: column;
+        gap: 18px;
+        margin: 0 auto;
+      }
+      user-query {
+        display: flex;
+        justify-content: flex-end;
+      }
+      .user-query-bubble-with-background {
+        display: block;
+        max-width: 72%;
+        border-radius: 24px;
+        padding: 12px 18px;
+        background: var(--m-sunken);
+        font-size: 16px;
+        line-height: 24px;
+      }
+      .query-text-line {
+        margin: 0;
+      }
+      model-response {
+        display: block;
+      }
+      message-content {
+        display: block;
+        font-size: 16px;
+        line-height: 26px;
+      }
+      message-content .markdown p {
+        margin: 0 0 10px;
+      }
+      .input-area-container {
+        padding: 0 32px 40px;
+      }
+      input-area-v2 {
+        display: flex;
+        width: min(100%, 720px);
+        min-height: 64px;
+        align-items: center;
+        gap: 8px;
+        margin: 0 auto;
+        border-radius: 32px;
+        padding: 12px 16px;
+        background: var(--m-surface);
+        box-shadow: rgba(0, 0, 0, 0.16) 0 2px 8px -2px;
+        border: 1px solid var(--m-border);
+      }
+      rich-textarea {
+        flex: 1;
+        min-width: 0;
+      }
+      .ql-editor {
+        min-height: 24px;
+        outline: none;
+        font-size: 17px;
+        line-height: 24px;
+      }
+      .ql-editor:empty::before {
+        content: 'Ask Gemini';
+        color: var(--m-muted);
+      }
+      input-area-v2 button {
+        width: 36px;
+        height: 36px;
+        border: 0;
+        border-radius: 50%;
+        background: var(--m-blue);
+        color: #fff;
+        cursor: pointer;
+      }
+      .zero-state {
+        margin: auto;
+        color: var(--m-muted);
+        font-size: 28px;
+      }
+    </style>
+    <script>
+      // Build a Gemini-like DOM from the route. The extension only depends on
+      // tags, classes, and ids, so the fixture stays readable and static.
+      const CHATS = {
+        'conv-1': {
+          title: 'Designing a local-first bookmark system',
+          turns: [
+            {
+              id: 'turn-1',
+              user: 'How should I design bookmarks that survive DOM changes?',
+              assistant:
+                'Anchor to stable identifiers.\n\nStore a conversation ID plus a stable message ID.',
+            },
+          ],
+        },
+        'conv-2': {
+          title: 'Chrome MV3 service worker notes',
+          turns: [
+            {
+              id: 'turn-2',
+              user: 'How do I keep a service worker alive?',
+              assistant: 'Use alarms and event-driven handlers instead of a long-lived timer.',
+            },
+          ],
+        },
+        'conv-search-only': {
+          title: 'Hidden note-taking chat',
+          turns: [
+            {
+              id: 'turn-3',
+              user: 'Summarize the note-taking plan.',
+              assistant: 'Keep the plan short and local-first.',
+            },
+          ],
+        },
+      };
+    </script>
+  </head>
+  <body>
+    <bard-sidenav aria-label="Side Navigation">
+      <div class="side-brand">Gemini</div>
+      <nav class="side-nav" aria-label="Chat history"></nav>
+    </bard-sidenav>
+    <main>
+      <header class="top-bar">
+        <a href="https://gemini.google.com/app">About Gemini</a>
+      </header>
+      <chat-window></chat-window>
+    </main>
+    <script>
+      const params = new URLSearchParams(location.search);
+      if (params.get('theme') === 'dark') document.body.classList.add('dark-theme');
+
+      const match = location.pathname.match(/^\/app\/([^/]+)$/);
+      const currentId = match ? decodeURIComponent(match[1]) : null;
+      const current = currentId ? CHATS[currentId] : null;
+      if (current) document.title = current.title;
+
+      const nav = document.querySelector('.side-nav');
+      for (const [id, chat] of Object.entries(CHATS)) {
+        if (id === 'conv-search-only' && !currentId) continue;
+        const link = document.createElement('a');
+        link.href = `/app/${id}`;
+        link.textContent = chat.title;
+        if (id === currentId) link.setAttribute('aria-current', 'page');
+        nav.append(link);
+      }
+
+      const chatWindow = document.querySelector('chat-window');
+      if (!current) {
+        const zero = document.createElement('div');
+        zero.className = 'zero-state';
+        zero.textContent = 'What are you working on?';
+        chatWindow.append(zero);
+      } else {
+        const scroller = document.createElement('infinite-scroller');
+        scroller.className = 'chat-history';
+        for (const turn of current.turns) {
+          const container = document.createElement('div');
+          container.className = 'conversation-container';
+          container.id = turn.id;
+
+          const query = document.createElement('user-query');
+          const bubble = document.createElement('span');
+          bubble.className = 'user-query-bubble-with-background';
+          const queryText = document.createElement('div');
+          queryText.className = 'query-text';
+          const hidden = document.createElement('h5');
+          hidden.className = 'cdk-visually-hidden screen-reader-user-query-label';
+          hidden.textContent = `You said ${turn.user}`;
+          const line = document.createElement('p');
+          line.className = 'query-text-line';
+          line.textContent = turn.user;
+          queryText.append(hidden, line);
+          bubble.append(queryText);
+          query.append(bubble);
+
+          const response = document.createElement('model-response');
+          const responseContainer = document.createElement('response-container');
+          const content = document.createElement('message-content');
+          content.id = `message-content-id-r_${turn.id}`;
+          const markdown = document.createElement('div');
+          markdown.className = 'markdown';
+          for (const paragraph of turn.assistant.split('\n\n')) {
+            const p = document.createElement('p');
+            p.textContent = paragraph;
+            markdown.append(p);
+          }
+          content.append(markdown);
+          responseContainer.append(content);
+          response.append(responseContainer);
+
+          container.append(query, response);
+          scroller.append(container);
+        }
+        chatWindow.append(scroller);
+      }
+
+      const inputArea = document.createElement('input-area-v2');
+      inputArea.innerHTML =
+        '<fieldset class="input-area-fieldset"><div class="text-input-field simplified-input-area"><rich-textarea><div class="ql-editor" contenteditable="true" role="textbox" aria-label="Enter a prompt for Gemini"></div></rich-textarea></div></fieldset>' +
+        '<button type="button" aria-label="Send message">Send</button>';
+      const inputContainer = document.createElement('div');
+      inputContainer.className = 'input-area-container';
+      inputContainer.append(inputArea);
+      chatWindow.after(inputContainer);
+
+      // The extension inserts prompts with execCommand; keep input events real.
+      const editor = document.querySelector('.ql-editor');
+      editor.addEventListener('input', () => {
+        inputArea.dataset.dirty = editor.textContent.trim().length > 0 ? 'true' : 'false';
+      });
+    </script>
+  </body>
+</html>

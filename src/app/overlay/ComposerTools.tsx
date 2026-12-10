@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import { getComposerText } from '@/chatgpt/composer';
-import { getComposer } from '@/chatgpt/selectors';
+import { getComposerText } from '@/gemini/composer';
+import { getComposer } from '@/gemini/selectors';
 import { t } from '@/i18n';
 import { useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';

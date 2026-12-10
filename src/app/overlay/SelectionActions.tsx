@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Sparkles, StickyNote } from 'lucide-react';
-import { getMessageId, getMessageRole, getTurnIndex } from '@/chatgpt/selectors';
-import { useCurrentConversationId } from '@/chatgpt/use-current-conversation';
+import { getMessageId, getMessageRole, getTurnIndex } from '@/gemini/selectors';
+import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { MessageRole } from '@/data/schema';
 import { useConversationDetail } from '@/features/conversations/hooks';
 import { t } from '@/i18n';
@@ -29,21 +29,20 @@ function roleFrom(value: string | null): MessageRole {
 }
 
 function messageHost(element: Element): HTMLElement | null {
-  const direct = element.closest<HTMLElement>(
-    '[data-message-author-role], [data-message-id], [data-message-uuid], [data-turn]',
-  );
+  const direct = element.closest<HTMLElement>('user-query, model-response');
   if (direct) return direct;
 
-  const turn = element.closest<HTMLElement>('[data-testid^="conversation-turn-"]');
-  return (
-    turn?.querySelector<HTMLElement>(
-      '[data-message-author-role], [data-message-id], [data-message-uuid]',
-    ) ?? turn
+  const container = element.closest<HTMLElement>('.conversation-container');
+  if (!container) return null;
+
+  const messages = Array.from(
+    container.querySelectorAll<HTMLElement>('user-query, model-response'),
   );
+  return messages.find((node) => node.contains(element)) ?? null;
 }
 
 /**
- * A small toolbar for a text selection inside a ChatGPT message. The selection
+ * A small toolbar for a text selection inside a Gemini message. The selection
  * is captured on pointer or keyboard release and the coordinates are frozen so
  * clicking a button cannot lose the anchor text.
  */

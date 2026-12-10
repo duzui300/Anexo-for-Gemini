@@ -73,10 +73,7 @@ export function flattenFolderTree(
   return result;
 }
 
-export function folderDescendantIds(
-  folders: Record<string, Folder>,
-  rootId: string,
-): Set<string> {
+export function folderDescendantIds(folders: Record<string, Folder>, rootId: string): Set<string> {
   const result = new Set<string>([rootId]);
   const queue = [rootId];
   while (queue.length > 0) {
@@ -113,10 +110,7 @@ export function countAssignedConversations(
   return result;
 }
 
-export function nextFolderOrder(
-  folders: Record<string, Folder>,
-  parentId: string | null,
-): number {
+export function nextFolderOrder(folders: Record<string, Folder>, parentId: string | null): number {
   let max = 0;
   for (const folder of Object.values(folders)) {
     if (folder.parentId !== parentId) continue;

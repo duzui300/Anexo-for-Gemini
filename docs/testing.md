@@ -7,55 +7,73 @@ npm run typecheck
 npm run lint
 npm run test
 npm run test:coverage
+E2E=1 npm run build   # test extension with fixture origins
 npm run test:e2e
-npm run mock:openai     # http://127.0.0.1:11435/v1
-npm run build
+npm run build         # production build for the live smoke
+npm run test:live
+npm run mock:openai   # http://127.0.0.1:11435/v1
 npm run scan:forbidden
-npm run check           # everything above except e2e
+npm run check         # typecheck + lint + unit tests + production build + forbidden-string scan
+npm run format:check
 ```
 
 ## Unit tests (Vitest)
 
-Pure logic only:
+Vitest runs in jsdom with Testing Library matchers installed; the current suites cover pure logic
+and DOM parsing:
 
-- folder tree: cycle validation, ordering, rebalance, recursive delete, unfiled behavior
+- folder tree: cycle validation, ordering, rebalance, recursive delete, Unfiled behavior
+- folder colors and legacy-palette mapping
+- session board paths, assignment counts, and relative time formatting
 - time bucket boundaries in local timezone
-- message reference fallback and jump keys
-- minimap outline extraction and filters
-- prompt variable parsing and replacement
-- optimizer output parsing, no-op detection, code-fence stripping, clipping
-- side chat context budgeting
-- follow-up JSON parsing and heuristics
-- SSE parser: CRLF, multiple `data:`, `[DONE]`, content arrays, usage, malformed frames, abort
-- provider URL normalization and error mapping
-- export builders and ZIP filenames
-- schema validation, migrations, corrupt-payload salvage
-- import parsing: wrapper marker, raw database documents, rejected arbitrary JSON
-- palette ranking and conversation-list merging
-- inline timestamp formatting, idempotent decoration, stale cleanup
-
-## Component tests
-
-Testing Library + jsdom + MSW for menus, settings persistence, dialog focus, provider form masking,
-bookmark/note editors, toast undo, prompt palette, and empty/loading/error states.
+- Gemini selectors: `/app/<id>` ids, composer and send/stop buttons, message roles and ids, sidebar
+  mount, capability probe
+- Gemini conversations: sidebar scraping, title fallback, current-only detail, no-op mutations
+- conversation list merge and pending folder assignment
+- command search scoring and ranking
+- text utilities: whitespace normalization, hashing, clipping, byte estimates
+- AI provider URL normalization, error mapping, prompt builders, SSE frames, and follow-up parsing
+- export builders for Markdown, HTML, and the ZIP utility
+- schema validation, migrations, deep merge, import parsing
+- database commands
 
 ## End-to-end tests (Playwright)
 
-Build a test extension with `E2E=1 npm run build`; localhost mock hosts are added to the content
-script matches and localhost is allowed for the mock AI provider.
+Build a test extension with `E2E=1 npm run build`; the E2E build pre-grants the local mock provider
+origin so the optional-permission prompt stays out of automated runs. Then run `npm run test:e2e`.
 
-Fixtures:
+The deterministic fixture is `tests/fixtures/gemini/page.html`, served for
+`https://gemini.google.com/**`. It models the signed-out Gemini shape: a `bard-sidenav` with
+`/app/<id>` history anchors, a `chat-window` with `.conversation-container` turns built from
+`user-query` and `model-response`, a hidden `screen-reader-user-query-label`, a `rich-textarea`
+Quill composer, a Send button, and a `dark-theme` body mode. It contains three sample chats, one of
+which stays hidden on the empty `/app` route. It deliberately does not model native rename, star,
+archive, delete, timestamps, Projects/Gems, or a Gemini backend.
 
-- `tests/fixtures/chatgpt/page.html` — mock ChatGPT UI with old and new selectors
-- `scripts/mock-chatgpt-server.mjs` — mock `/backend-api/*`
-- `scripts/mock-openai-server.mjs` — SSE provider with `mock-ok`, `mock-optimizer`,
-  `mock-followups`, `mock-401`, `mock-429`, `mock-slow`, `mock-abort`
+Scenarios cover the three surfaces, organizer folders and assignment, loaded-chat search, feature
+toggles, quick switch, the session board, selection actions, the prompt palette, minimap,
+bookmarks and notes, current-conversation export, extension pages, and BYOK configuration and
+streaming through the mock OpenAI server.
 
-Scenarios: sidebar CRUD and drag-drop, search across chats outside the loaded page, quick switch
-commands and navigation, inline timestamps and their toggle, selection actions, feature-gated rail
-tabs and export, bookmarks/notes/highlights, minimap, bulk 429 pause/stop/retry, prompt palette,
-exports, settings persistence, onboarding, BYOK configuration and streaming, network allowlist,
-and secret non-exposure.
+`scripts/mock-openai-server.mjs` provides SSE responses with `mock-ok`, `mock-optimizer`,
+`mock-followups`, `mock-401`, `mock-429`, `mock-slow`, and `mock-abort`.
+
+## Live smoke
+
+```bash
+npm run build
+npm run test:live
+```
+
+`scripts/live-gemini-smoke.mjs` loads the production build in a headed Chromium profile and drives
+`gemini.google.com` anonymously. It checks that the surfaces inject, creates a local folder, sends
+one real prompt, confirms the open conversation is indexed, builds and jumps from the minimap,
+opens the selection toolbar and `//` palette, opens the session board, exports the open
+conversation as Markdown, and applies the dark theme. Screenshots are written under
+`reference-local/live-gemini/`.
+
+Anonymous Gemini has a prompt quota; the test can fail to receive a real reply and may need a
+retry after a pause. It is a smoke test, not a substitute for the fixture suite.
 
 ## Mock provider
 
@@ -73,12 +91,13 @@ Configure in Anexo options:
 
 Fresh Chrome profile; load `.output/chrome-mv3` unpacked. Check:
 
-- signed-out and signed-in ChatGPT; new chat, existing chat, SPA navigation
+- signed-out Gemini; new chat, existing chat, SPA navigation, streaming replies
 - light/dark/system; 80/100/125% zoom; 1280/1440/1920 widths
-- long conversation with code, headings, images, math, links, streaming, regeneration
-- every surface and setting; data export/import/reset
-- exports in an editor/browser/print dialog
+- long conversation with code, headings, images, math, links, regeneration
+- every surface and setting; organizer folders, moves, board filters, bulk moves
+- current-conversation export only; export in an editor/browser/print dialog
 - AI: valid/invalid key, wrong base URL, denied permission, 401, 429, timeout, abort
 - keyboard-only traversal, focus return, Escape, reduced motion
 - multi-tab storage sync, corrupt storage recovery, disable/re-enable cleanup
-- network audit: only ChatGPT and the configured provider; no key in DOM, storage, or console
+- network audit: only `https://gemini.google.com/*` and the configured provider; no key in DOM,
+  storage, or console

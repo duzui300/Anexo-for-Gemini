@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LayoutGrid, Settings, X } from 'lucide-react';
-import { onLocationChange } from '@/chatgpt/navigation';
-import { getConversationId } from '@/chatgpt/selectors';
+import { onLocationChange } from '@/gemini/navigation';
+import { getConversationId } from '@/gemini/selectors';
 import { t } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
@@ -16,7 +16,9 @@ const LAUNCHER_SIZE = 36;
 const LAUNCHER_GAP = 8;
 const PANEL_GAP = 8;
 const PANEL_WIDTH = 340;
-const FALLBACK_TOP = 52;
+const FALLBACK_TOP = 76;
+const FALLBACK_RIGHT = 12;
+const HOST_SELECTOR = '#anexo-sidebar-host, #anexo-rail-host, #anexo-overlay-host';
 
 interface DrawerAnchor {
   top: number;
@@ -25,20 +27,22 @@ interface DrawerAnchor {
   viewportHeight: number;
 }
 
+/**
+ * Gemini's top bar is about 64px tall. Anchor below its Share control when one
+ * is rendered, and fall back to a fixed offset under the top bar otherwise.
+ */
 function findShareButton(): HTMLElement | null {
-  const header = document.querySelector<HTMLElement>('header');
-  if (!header) return null;
-
-  const tagged = header.querySelector<HTMLElement>('[data-testid="share-button"]');
-  if (tagged) return tagged;
-
-  return (
-    Array.from(header.querySelectorAll<HTMLElement>('button, a')).find((element) => {
-      const label =
-        `${element.getAttribute('aria-label') ?? ''} ${element.textContent ?? ''}`.trim();
-      return /^(share\b|分享)/i.test(label);
-    }) ?? null
-  );
+  const candidates = document.querySelectorAll<HTMLElement>('button[aria-label], a[aria-label]');
+  for (const element of candidates) {
+    if (element.closest(HOST_SELECTOR)) continue;
+    const label = (element.getAttribute('aria-label') ?? '').trim();
+    if (!/^share\b/i.test(label)) continue;
+    const rect = element.getBoundingClientRect();
+    // Gemini also renders Share buttons on message action rows. Only anchor to
+    // one in the top-bar zone so the launcher cannot land mid-transcript.
+    if (rect.width > 0 && rect.height > 0 && rect.top < 140) return element;
+  }
+  return null;
 }
 
 function readAnchor(): DrawerAnchor {
@@ -57,7 +61,7 @@ function readAnchor(): DrawerAnchor {
 
   return {
     top: FALLBACK_TOP,
-    right: EDGE,
+    right: FALLBACK_RIGHT,
     viewportWidth: window.innerWidth,
     viewportHeight: window.innerHeight,
   };

@@ -16,7 +16,17 @@ export function Markdown({ text }: { text: string }) {
     const rendered = marked.parse(text, { async: false }) as string;
     return DOMPurify.sanitize(rendered, {
       USE_PROFILES: { html: true },
-      FORBID_TAGS: ['style', 'form', 'input', 'button', 'img', 'audio', 'video', 'source', 'picture'],
+      FORBID_TAGS: [
+        'style',
+        'form',
+        'input',
+        'button',
+        'img',
+        'audio',
+        'video',
+        'source',
+        'picture',
+      ],
       FORBID_ATTR: ['style'],
     });
   }, [text]);

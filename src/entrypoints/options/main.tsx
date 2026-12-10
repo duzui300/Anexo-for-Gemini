@@ -142,8 +142,8 @@ function Options() {
 
       const enabled = Boolean(
         form.baseUrl.trim() &&
-          form.model.trim() &&
-          (storedNewKey || hasKey || isLocalProvider(form)),
+        form.model.trim() &&
+        (storedNewKey || hasKey || isLocalProvider(form)),
       );
       const next = await dispatchDbCommand({
         kind: 'settings/patch',

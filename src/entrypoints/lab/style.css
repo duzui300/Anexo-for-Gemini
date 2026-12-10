@@ -4,7 +4,6 @@
 
 body {
   background-color: var(--ax-bg);
-  background-image: var(--ax-paper-texture);
 }
 
 .ax-lab {
@@ -18,7 +17,7 @@ body {
   align-items: center;
   gap: 12px;
   padding-bottom: 20px;
-  border-bottom: 1px dashed var(--ax-border);
+  border-bottom: 1px solid var(--ax-border);
 }
 
 .ax-lab__header h1 {

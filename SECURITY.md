@@ -5,13 +5,14 @@
 Anexo runs in two trust zones:
 
 - **Content script** — isolated from page JavaScript by Chrome, but sharing the DOM. It reads the
-  ChatGPT DOM and talks to ChatGPT's same-origin backend with the user's existing session.
+  rendered Gemini conversation and injects the Anexo surfaces. It does not call Gemini's internal
+  API and does not hold a Gemini access token.
 - **Extension background/options** — holds the AI provider configuration and API key. Content
   scripts cannot read extension-origin IndexedDB and are never sent the key.
 
 The AI key is stored in extension-origin IndexedDB by default, or in `chrome.storage.session` with
 `TRUSTED_CONTEXTS` access in session-only mode. It is never written to `chrome.storage.local`,
-never injected into ChatGPT pages, and never included in logs or error messages.
+never injected into Gemini pages, and never included in logs or error messages.
 
 This protects against page JavaScript and accidental exposure through content scripts. It does not
 protect against a compromised browser profile, malicious local software, or a malicious extension
@@ -21,19 +22,23 @@ replacement for OS account security.
 ## AI requests
 
 - Requests are constructed and sent by the background service worker.
-- Content scripts send semantic requests only (`optimize`, `sideChat`, `followUps`); they cannot
+- Content scripts send semantic requests only (`optimizer`, `sideChat`, `followups`); they cannot
   choose the base URL, model, headers, or key.
 - Base URLs must be HTTPS, except `localhost`/`127.0.0.1`.
 - Redirects to a different origin are rejected.
 - Response bodies are streamed to the requesting tab and not persisted.
 - Prompt text is never logged. A local debug buffer, if enabled, records metadata only.
 
-## ChatGPT integration
+## Gemini integration
 
-Anexo uses ChatGPT's internal web endpoints for conversation list/search/detail and for mutations
-such as rename, archive, delete, star, and move-to-project. These endpoints are unofficial and may
-change without notice. Access uses the user's own ChatGPT session. Anexo does not store the
-ChatGPT access token; if a token bridge is required, the token stays in memory for the tab lifetime.
+Anexo's adapter is DOM-backed and read-only. It reads conversation anchors from `bard-sidenav` and
+message nodes from the rendered transcript. It does not use Gemini's internal RPC endpoints, does
+not store a Gemini token, and does not offer native rename, star, archive, or delete. Conversation
+detail and export cover only the conversation currently open. The selectors are unofficial and may
+change without notice; Command Center > About reports the current capability badges.
+
+Anexo requests host access to `https://gemini.google.com/*` and optional host access only to the AI
+provider you configure.
 
 ## Reporting a vulnerability
 
