@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { getComposerText } from '../../src/gemini/composer';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getComposerText, setComposerText } from '../../src/gemini/composer';
 
 function renderComposer(content: string, blank: boolean): void {
   document.body.innerHTML = `
@@ -32,5 +32,19 @@ describe('getComposerText', () => {
   it('keeps meaningful surrounding text while trimming only for emptiness', () => {
     renderComposer('<p>  hello  </p>', false);
     expect(getComposerText()).toContain('hello');
+  });
+});
+
+describe('setComposerText', () => {
+  it('falls back to writing the editor when execCommand returns true as a no-op', () => {
+    renderComposer('<p>//</p>', false);
+    const original = document.execCommand;
+    document.execCommand = vi.fn(() => true);
+    try {
+      expect(setComposerText('Review this diff carefully.')).toBe(true);
+      expect(getComposerText()).toBe('Review this diff carefully.');
+    } finally {
+      document.execCommand = original;
+    }
   });
 });
