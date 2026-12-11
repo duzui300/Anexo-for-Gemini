@@ -23,6 +23,7 @@ let memory: ConversationCache | null = null;
 let loading: Promise<ConversationCache> | null = null;
 let flushTimer: number | null = null;
 let cacheEpoch = 0;
+const forgottenIds = new Set<string>();
 
 function storageArea() {
   try {
@@ -104,6 +105,7 @@ async function flushCache(): Promise<void> {
         if (!existing || entry.lastSeen >= existing.lastSeen) merged[id] = entry;
       }
     }
+    for (const id of forgottenIds) delete merged[id];
     const pruned = prune(merged);
     if (epoch !== cacheEpoch) return;
     memory = pruned;
@@ -129,6 +131,7 @@ export async function rememberConversations(items: readonly ConversationSummary[
   let changed = false;
   for (const item of items) {
     if (!item.id) continue;
+    forgottenIds.delete(item.id);
     const title = item.title.trim();
     const existing = entries[item.id];
     // A collapsed sidebar can render rows without their title text. Never let
@@ -181,11 +184,42 @@ export function mergeCachedSummaries(
   return merged;
 }
 
+/** Remove conversations deleted in Gemini from both memory and persisted cache. */
+export async function forgetConversations(ids: readonly string[]): Promise<string[]> {
+  const unique = [...new Set(ids.filter((id) => id.length > 0))];
+  if (unique.length === 0) return [];
+  const entries = await loadCache();
+  const removed: string[] = [];
+  for (const id of unique) {
+    forgottenIds.add(id);
+    if (Object.hasOwn(entries, id)) {
+      delete entries[id];
+      removed.push(id);
+    }
+  }
+  memory = entries;
+  if (flushTimer !== null) {
+    window.clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  await flushCache();
+  return removed;
+}
+
+/** Prune any cached conversation missing from a verified-complete live sidebar list. */
+export async function retainConversations(liveIds: ReadonlySet<string>): Promise<string[]> {
+  const entries = await loadCache();
+  const stale = Object.keys(entries).filter((id) => !liveIds.has(id));
+  if (stale.length === 0) return [];
+  return forgetConversations(stale);
+}
+
 /** Clear the cache with the rest of Anexo's local data. */
 export async function clearConversationCache(): Promise<void> {
   cacheEpoch += 1;
-  memory = {};
+  memory = null;
   loading = null;
+  forgottenIds.clear();
   if (flushTimer !== null) {
     window.clearTimeout(flushTimer);
     flushTimer = null;

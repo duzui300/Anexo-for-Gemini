@@ -833,7 +833,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
               </div>
             ) : null}
 
-            {!loading && !error && filtered.length === 0 ? (
+            {!loading && !isFetchingNextPage && !error && filtered.length === 0 ? (
               <div className="ax-board-empty ax-empty">
                 <strong>{t('board.empty')}</strong>
                 <span>{t('board.emptyHint')}</span>

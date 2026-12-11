@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   checkBackend,
   deleteConversation,
+  detectRemovedSidebarIds,
   getConversation,
   getSidebarConversationSignature,
   listConversationPage,
@@ -420,5 +421,30 @@ describe('native mutations', () => {
     await expect(checkBackend()).resolves.toEqual({ ok: false, plan: null });
     document.body.innerHTML = '<bard-sidenav></bard-sidenav>';
     await expect(checkBackend()).resolves.toEqual({ ok: true, plan: null });
+  });
+});
+
+describe('detectRemovedSidebarIds', () => {
+  it('detects conversations removed from an expanded sidebar', () => {
+    expect(detectRemovedSidebarIds(['a', 'b', 'c'], ['a', 'c'], false)).toEqual(['b']);
+  });
+
+  it('detects deletion of the very last conversation while expanded', () => {
+    expect(detectRemovedSidebarIds(['a'], [], false)).toEqual(['a']);
+  });
+
+  it('ignores disappearances while the sidebar is collapsed', () => {
+    expect(detectRemovedSidebarIds(['a', 'b'], [], true)).toEqual([]);
+    expect(detectRemovedSidebarIds(['a'], [], true)).toEqual([]);
+  });
+
+  it('ignores bulk DOM clears and completely disjoint lists', () => {
+    expect(detectRemovedSidebarIds(['a', 'b', 'c'], [], false)).toEqual([]);
+    expect(detectRemovedSidebarIds(['a', 'b'], ['x', 'y'], false)).toEqual([]);
+  });
+
+  it('returns empty when history grows or stays unchanged', () => {
+    expect(detectRemovedSidebarIds(['a', 'b'], ['a', 'b', 'c'], false)).toEqual([]);
+    expect(detectRemovedSidebarIds([], ['a', 'b'], false)).toEqual([]);
   });
 });

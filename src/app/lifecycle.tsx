@@ -1,15 +1,24 @@
 import { StrictMode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { browser } from 'wxt/browser';
-import { getSidebarConversationSignature, isNativeHistoryGrowing } from '@/gemini/conversations';
+import { forgetConversations } from '@/gemini/conversation-cache';
+import {
+  detectRemovedSidebarIds,
+  getSidebarSnapshot,
+  isNativeHistoryGrowing,
+  setOnCompleteHistoryReconciled,
+} from '@/gemini/conversations';
 import { createDebouncedObserver } from '@/gemini/observers';
 import { getConversationId, getMessageNodes } from '@/gemini/selectors';
+import type { DbCommand } from '@/data/commands';
 import { fetchDbSnapshot, watchDb } from '@/data/repository';
+import { removeConversationsFromQueryCache } from '@/features/conversations/hooks';
 import { conversationQueryClient } from '@/features/conversations/query-client';
 import { conversationKeys } from '@/features/conversations/query-keys';
 import type { Theme } from '@/data/schema';
 import { getLocale, setLocale } from '@/i18n';
 import { log } from '@/platform/logger';
+import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
 import { OverlayApp } from './overlay/App';
@@ -155,7 +164,39 @@ export async function boot(ctx?: BootContext): Promise<void> {
     // Keep React Query caches fresh as Gemini streams turns or swaps routes/sidebar history.
     let lastTranscriptSig = '';
     let lastSidebarSig = '';
+    const initialSnapshot = getSidebarSnapshot();
+    let lastExpandedSidebarIds: string[] =
+      initialSnapshot.hasSidebar && !initialSnapshot.collapsed ? initialSnapshot.ids : [];
     let pendingIndexInvalidation = false;
+
+    const unfileRemovedConversations = (ids: readonly string[]) => {
+      const assigned = useDbStore.getState().db.conversationFolders;
+      const commands: DbCommand[] = ids
+        .filter((id) => Object.hasOwn(assigned, id))
+        .map((conversationId) => ({ kind: 'conversation/move', conversationId, folderId: null }));
+      if (commands.length === 0) return;
+      const command: DbCommand =
+        commands.length === 1 ? commands[0]! : { kind: 'batch/apply', commands };
+      void dispatchAndCommit(command).catch((error) => {
+        log.debug('Failed to unfile removed Gemini conversations', error);
+      });
+    };
+
+    const reconcileRemovedConversations = (removedIds: readonly string[]) => {
+      if (removedIds.length === 0) return;
+      void forgetConversations(removedIds);
+      removeConversationsFromQueryCache(conversationQueryClient, removedIds);
+      unfileRemovedConversations(removedIds);
+    };
+
+    setOnCompleteHistoryReconciled((liveIds) => {
+      const assigned = useDbStore.getState().db.conversationFolders;
+      const staleIds = Object.keys(assigned).filter((id) => !liveIds.has(id));
+      if (staleIds.length === 0) return;
+      removeConversationsFromQueryCache(conversationQueryClient, staleIds);
+      unfileRemovedConversations(staleIds);
+    });
+
     const unsubscribeUi = useUiStore.subscribe((state) => {
       const indexOpen = state.organizerOpen || state.boardOpen || state.paletteOpen;
       if (!indexOpen && pendingIndexInvalidation && !isNativeHistoryGrowing()) {
@@ -179,7 +220,24 @@ export async function boot(ctx?: BootContext): Promise<void> {
             });
           }
         }
-        const rowsSig = getSidebarConversationSignature();
+        const snapshot = getSidebarSnapshot();
+        const removedIds = detectRemovedSidebarIds(
+          lastExpandedSidebarIds,
+          snapshot.ids,
+          snapshot.collapsed || !snapshot.hasSidebar,
+        );
+        if (
+          !snapshot.collapsed &&
+          snapshot.hasSidebar &&
+          (snapshot.ids.length > 0 ||
+            (lastExpandedSidebarIds.length === 1 && snapshot.ids.length === 0))
+        ) {
+          lastExpandedSidebarIds = snapshot.ids;
+        }
+        if (removedIds.length > 0) {
+          reconcileRemovedConversations(removedIds);
+        }
+        const rowsSig = snapshot.signature;
         // A collapsed Gemini sidebar removes its rows from the DOM. When the
         // open transcript appears, refresh the index once so the current chat
         // is added and cached even without sidebar rows.
@@ -231,6 +289,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
       cleaned = true;
       booted = false;
       window.removeEventListener('pagehide', onPageHide);
+      setOnCompleteHistoryReconciled(null);
       domObserver.stop();
       unsubscribeUi();
       unsubscribeDb();

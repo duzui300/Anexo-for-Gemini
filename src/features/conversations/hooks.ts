@@ -4,6 +4,7 @@ import {
   useQuery,
   useQueryClient,
   type InfiniteData,
+  type QueryClient,
 } from '@tanstack/react-query';
 import {
   deleteConversation,
@@ -117,6 +118,24 @@ function removeFromPages(
   };
 }
 
+/** Remove deleted conversation ids from active React Query caches without resetting pages. */
+export function removeConversationsFromQueryCache(
+  client: QueryClient,
+  ids: readonly string[],
+): void {
+  for (const id of ids) {
+    client.setQueriesData<InfiniteData<ConversationPage>>(
+      { queryKey: conversationKeys.index },
+      (data) => removeFromPages(data, id),
+    );
+    client.setQueriesData<InfiniteData<ConversationPage>>(
+      { queryKey: ['conversations', 'search'] },
+      (data) => removeFromPages(data, id),
+    );
+    client.removeQueries({ queryKey: conversationKeys.detail(id) });
+  }
+}
+
 export function useConversationDelete() {
   const client = useQueryClient();
 
@@ -127,15 +146,7 @@ export function useConversationDelete() {
       return id;
     },
     onSuccess: (id) => {
-      client.setQueriesData<InfiniteData<ConversationPage>>(
-        { queryKey: conversationKeys.index },
-        (data) => removeFromPages(data, id),
-      );
-      client.setQueriesData<InfiniteData<ConversationPage>>(
-        { queryKey: ['conversations', 'search'] },
-        (data) => removeFromPages(data, id),
-      );
-      client.removeQueries({ queryKey: conversationKeys.detail(id) });
+      removeConversationsFromQueryCache(client, [id]);
       // Gemini's sidebar can lag behind a local delete. Refetching right away
       // makes the row reappear, so let the next natural fetch reconcile.
     },

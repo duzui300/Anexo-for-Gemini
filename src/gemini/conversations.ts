@@ -9,6 +9,7 @@ import {
   cachedConversationSummaries,
   mergeCachedSummaries,
   rememberConversations,
+  retainConversations,
 } from './conversation-cache';
 import { setParsedHistoryRows } from './history-status';
 import {
@@ -359,13 +360,16 @@ function waitForMoreHistoryRows(previous: number): Promise<boolean> {
   });
 }
 
+type OlderHistoryResult = 'grew' | 'exhausted' | 'unavailable';
+
 /**
  * Gemini renders its history in batches of about twenty rows and appends the
  * next batch when its own list reaches the bottom. Scroll that list so the next
  * Anexo page can read the older conversations. One batch per call lets the
  * organizer's sentinel page naturally instead of blocking on the whole history.
  */
-async function loadOlderHistory(): Promise<boolean> {
+async function loadOlderHistory(): Promise<OlderHistoryResult> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'unavailable';
   // A batch is in flight; postpone any pending restore of the native rail.
   if (railRestoreTimer !== null) {
     window.clearTimeout(railRestoreTimer);
@@ -373,13 +377,17 @@ async function loadOlderHistory(): Promise<boolean> {
   }
   let scroller = nativeHistoryScroller();
   if (!scroller) {
-    if (!expandRailForHistory()) return false;
+    if (!expandRailForHistory()) {
+      const expanded = document.querySelector('bard-sidenav') !== null && !collapsedSidebar();
+      return expanded && scrapeSidebarItems().length > 0 ? 'exhausted' : 'unavailable';
+    }
     await new Promise((resolve) => window.setTimeout(resolve, 250));
     scroller = nativeHistoryScroller();
     if (!scroller) {
+      const expanded = !collapsedSidebar() && scrapeSidebarItems().length > 0;
       // Nothing scrollable here; do not leave the rail expanded.
       restoreRailSoon(0);
-      return false;
+      return expanded ? 'exhausted' : 'unavailable';
     }
   }
   const previous = scrapeSidebarItems().length;
@@ -393,15 +401,66 @@ async function loadOlderHistory(): Promise<boolean> {
   } finally {
     nativeHistoryGrowingDepth = Math.max(0, nativeHistoryGrowingDepth - 1);
   }
+  const expanded = !collapsedSidebar();
   // Keep the rail open while the user pages through history, then restore the
   // collapsed state after a quiet moment.
   if (railExpandedByAnexo) restoreRailSoon(HISTORY_SCROLL_SETTLE_MS);
-  return grew;
+  if (grew) return 'grew';
+  return expanded && scrapeSidebarItems().length > 0 ? 'exhausted' : 'unavailable';
 }
 
 let revealAttempted = false;
 let nativeHistoryGrowingDepth = 0;
 let nativeHistoryGrowthUntil = 0;
+let onCompleteHistoryReconciled: ((liveIds: ReadonlySet<string>) => void) | null = null;
+
+/** Subscribe to complete-history reconciliation when native paging reaches the end. */
+export function setOnCompleteHistoryReconciled(
+  listener: ((liveIds: ReadonlySet<string>) => void) | null,
+): void {
+  onCompleteHistoryReconciled = listener;
+}
+
+export interface SidebarSnapshot {
+  ids: string[];
+  signature: string;
+  collapsed: boolean;
+  hasSidebar: boolean;
+}
+
+/** Single-pass view of rendered sidebar rows and collapse state. */
+export function getSidebarSnapshot(): SidebarSnapshot {
+  const items = scrapeSidebarItems();
+  const hasSidebar = document.querySelector('bard-sidenav') !== null;
+  return {
+    ids: items.map((item) => item.id),
+    signature: items.map((item) => `${item.id}:${item.title}`).join('|'),
+    collapsed: hasSidebar ? collapsedSidebar() !== null : false,
+    hasSidebar,
+  };
+}
+
+/**
+ * Detect conversations removed from an expanded native sidebar.
+ * Ignores collapsed sidebars, bulk DOM clears, and disjoint account switches.
+ */
+export function detectRemovedSidebarIds(
+  previousIds: readonly string[],
+  currentIds: readonly string[],
+  collapsed: boolean,
+): string[] {
+  if (collapsed || previousIds.length === 0) return [];
+  const currentSet = new Set(currentIds);
+  const removed = previousIds.filter((id) => !currentSet.has(id));
+  if (removed.length === 0) return [];
+  if (currentIds.length === 0) {
+    return previousIds.length === 1 ? removed : [];
+  }
+  if (previousIds.length >= 2 && !previousIds.some((id) => currentSet.has(id))) {
+    return [];
+  }
+  return removed;
+}
 
 /**
  * True while Anexo is scrolling Gemini's history and briefly afterward. The
@@ -420,9 +479,7 @@ export function resetHistoryReveal(): void {
 
 /** Cheap identity for the rendered history, used to invalidate the index. */
 export function getSidebarConversationSignature(): string {
-  return scrapeSidebarItems()
-    .map((item) => `${item.id}:${item.title}`)
-    .join('|');
+  return getSidebarSnapshot().signature;
 }
 
 function firstUserQueryText(maxChars: number): string | null {
@@ -477,12 +534,20 @@ export async function listConversationPage(
   const hasSidebar = document.querySelector('bard-sidenav') !== null;
   let live = await collectLiveSummaries();
   let loadedMore = false;
+  let historyExhausted = false;
   if ((startOffset > 0 || options.cursor) && hasSidebar) {
     // A page beyond the current snapshot asks Gemini's own list for older rows.
-    loadedMore = await loadOlderHistory();
-    if (loadedMore) live = collectConversationSummaries();
+    const older = await loadOlderHistory();
+    loadedMore = older === 'grew';
+    historyExhausted = older === 'exhausted';
+    if (loadedMore || historyExhausted) live = collectConversationSummaries();
   }
   await rememberConversations(live);
+  if (historyExhausted && live.length > 0) {
+    const liveIds = new Set(live.map((item) => item.id));
+    await retainConversations(liveIds);
+    onCompleteHistoryReconciled?.(liveIds);
+  }
   const all = mergeCachedSummaries(live, await cachedConversationSummaries());
   // The id cursor survives Gemini re-ordering its list between page requests.
   let start = startOffset;
