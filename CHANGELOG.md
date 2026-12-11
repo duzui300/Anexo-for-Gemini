@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.7] - 2026-12-12
+
+### Fixed
+
+- Conversations deleted in Gemini's native sidebar are now detected and pruned from both the local
+  conversation cache (`anexo:gemini-conversation-cache`) and folder assignments
+  (`db.conversationFolders`), keeping folder badge counts accurate across Session Management and
+  Session Board.
+- Prevented delayed cache flushes from resurrecting forgotten conversation IDs from
+  `chrome.storage.local`, and added complete-history reconciliation once native history paging
+  exhausts so previously deleted ghost entries are cleaned up automatically.
+- Prevented Session Board from flashing the empty-folder state while `isFetchingNextPage` is still
+  loading older conversation pages.
+
 ## [0.3.6] - 2026-12-11
 
 ### Added
