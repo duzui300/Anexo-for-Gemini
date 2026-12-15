@@ -51,4 +51,46 @@ describe('completeChat', () => {
       text: 'hello',
     });
   });
+
+  it('keeps reading trailing usage chunks after a finish_reason', async () => {
+    const payload = new TextEncoder().encode(
+      [
+        'data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}',
+        '',
+        'data: {"choices":[],"usage":{"total_tokens":9}}',
+        '',
+        'data: [DONE]',
+        '',
+        '',
+      ].join('\n'),
+    );
+    let sent = false;
+    const body = {
+      getReader() {
+        return {
+          async read() {
+            if (sent) return { done: true, value: undefined };
+            sent = true;
+            return { done: false, value: payload };
+          },
+          async cancel() {},
+          releaseLock() {},
+        };
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'text/event-stream; charset=utf-8' },
+        body,
+      })),
+    );
+
+    await expect(completeChat(config, { messages: [], stream: true })).resolves.toEqual({
+      text: 'hello',
+      usage: { total_tokens: 9 },
+    });
+  });
 });
