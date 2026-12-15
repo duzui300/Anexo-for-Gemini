@@ -107,7 +107,10 @@ export async function boot(ctx?: BootContext): Promise<void> {
       applyLocale();
     });
 
+    let tornDown = false;
     const teardownEarly = () => {
+      if (tornDown) return;
+      tornDown = true;
       booted = false;
       unsubscribeDb();
       for (const surface of surfaces) surface.destroy();

@@ -37,7 +37,11 @@ export function NotesPanel() {
   const conversationId = useCurrentConversationId();
   const detail = useConversationDetail(conversationId);
   const db = useDbStore((state) => state.db);
-  const noteTarget = useUiStore((state) => state.noteTarget);
+  const storedNoteTarget = useUiStore((state) => state.noteTarget);
+  const noteTarget =
+    storedNoteTarget && storedNoteTarget.conversationId === conversationId
+      ? storedNoteTarget
+      : null;
   const closeNoteTarget = useUiStore((state) => state.closeNoteTarget);
   const [scope, setScope] = useState<'current' | 'all'>('current');
   const [composerOpen, setComposerOpen] = useState(false);
@@ -55,7 +59,7 @@ export function NotesPanel() {
   );
 
   const target: NoteTarget | null = useMemo(() => {
-    if (noteTarget && noteTarget.conversationId === conversationId) {
+    if (noteTarget) {
       return {
         ...noteTarget,
         conversationTitle: noteTarget.conversationTitle?.slice(0, 300) ?? null,

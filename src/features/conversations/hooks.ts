@@ -21,16 +21,18 @@ import { conversationKeys } from './query-keys';
 
 const PAGE_SIZE = 40;
 
+export const conversationIndexQueryOptions = {
+  queryKey: conversationKeys.index,
+  queryFn: ({ pageParam }: { pageParam: string | null }) =>
+    listConversationPage({ cursor: pageParam, limit: PAGE_SIZE }),
+  initialPageParam: null as string | null,
+  // The adapter returns the id of the last item it handed out; the next page
+  // starts after it. Ids survive Gemini re-ordering or growing its list.
+  getNextPageParam: (lastPage: ConversationPage) => lastPage.cursor ?? undefined,
+};
+
 export function useConversationIndex(enabled: boolean) {
-  return useInfiniteQuery({
-    queryKey: conversationKeys.index,
-    queryFn: ({ pageParam }) => listConversationPage({ cursor: pageParam, limit: PAGE_SIZE }),
-    initialPageParam: null as string | null,
-    // The adapter returns the id of the last item it handed out; the next page
-    // starts after it. Ids survive Gemini re-ordering or growing its list.
-    getNextPageParam: (lastPage) => lastPage.cursor ?? undefined,
-    enabled,
-  });
+  return useInfiniteQuery({ ...conversationIndexQueryOptions, enabled });
 }
 
 export function useConversationDetail(id: string | null, enabled = true) {

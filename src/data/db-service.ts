@@ -1,4 +1,5 @@
 import { browser } from 'wxt/browser';
+import { clearConversationCache } from '@/gemini/conversation-cache';
 import { log } from '@/platform/logger';
 import { clearApiKey } from '@/platform/secrets';
 import { applyCommand, type DbCommand } from './commands';
@@ -95,6 +96,7 @@ export async function dispatchCommand(command: DbCommand): Promise<AnexoDb> {
       await clearApiKey().catch((error) => {
         log.error('Failed to clear API key during db/reset', error);
       });
+      await clearConversationCache();
     }
     return validated;
   });

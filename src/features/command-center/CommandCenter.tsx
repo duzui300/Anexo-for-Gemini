@@ -16,7 +16,7 @@ import { getConversationId, probeCapabilities, type Capabilities } from '@/gemin
 import { downloadText, exportFileName, parseDbFile, serializeDb } from '@/data/import-export';
 import { dispatchDbCommand } from '@/data/repository';
 import type { DeepPartial, Settings } from '@/data/schema';
-import { conversationKeys } from '@/features/conversations/query-keys';
+import { conversationIndexQueryOptions } from '@/features/conversations/hooks';
 import { setLocale, t, type MessageKey } from '@/i18n';
 import { request } from '@/platform/messaging';
 import { getLocalBytesInUse } from '@/platform/storage';
@@ -101,8 +101,10 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
 
   const refreshHistory = () => {
     resetHistoryReveal();
+    // refetchQueries skips disabled observers, such as the closed organizer's index query.
     void queryClient
-      .refetchQueries({ queryKey: conversationKeys.index })
+      .fetchInfiniteQuery({ ...conversationIndexQueryOptions, staleTime: 0 })
+      .catch(() => {})
       .finally(() => setCapabilities(probeCapabilities()));
   };
 

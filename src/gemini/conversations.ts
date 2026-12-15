@@ -401,12 +401,13 @@ async function loadOlderHistory(): Promise<OlderHistoryResult> {
   } finally {
     nativeHistoryGrowingDepth = Math.max(0, nativeHistoryGrowingDepth - 1);
   }
-  const expanded = !collapsedSidebar();
   // Keep the rail open while the user pages through history, then restore the
   // collapsed state after a quiet moment.
   if (railExpandedByAnexo) restoreRailSoon(HISTORY_SCROLL_SETTLE_MS);
   if (grew) return 'grew';
-  return expanded && scrapeSidebarItems().length > 0 ? 'exhausted' : 'unavailable';
+  // A scroll timeout cannot prove Gemini has no more rows; a slow batch must
+  // not trigger complete-history pruning of cached conversations or folders.
+  return 'unavailable';
 }
 
 let revealAttempted = false;

@@ -77,6 +77,8 @@ async function consumeStream(
         done = true;
         return;
       }
+      // A finish_reason only closes one choice; OpenAI-compatible streams can
+      // still send a trailing usage chunk before [DONE].
       const parsed = parseSseJson(data);
       if (parsed === null) continue;
 
@@ -90,10 +92,6 @@ async function consumeStream(
       if (chunk.text) {
         text += chunk.text;
         onDelta?.(chunk.text);
-      }
-      if (chunk.done) {
-        done = true;
-        return;
       }
     }
   };
