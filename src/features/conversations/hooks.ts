@@ -15,24 +15,28 @@ import {
   type ConversationPage,
   type ConversationPatch,
 } from '@/gemini/conversations';
+import { useCurrentAccountKey } from '@/gemini/use-current-conversation';
 import { dispatchAndCommit } from '@/stores/actions';
 import type { ConversationDetail, ConversationSummary } from '@/types/conversation';
 import { conversationKeys } from './query-keys';
 
 const PAGE_SIZE = 40;
 
-export const conversationIndexQueryOptions = {
-  queryKey: conversationKeys.index,
-  queryFn: ({ pageParam }: { pageParam: string | null }) =>
-    listConversationPage({ cursor: pageParam, limit: PAGE_SIZE }),
-  initialPageParam: null as string | null,
-  // The adapter returns the id of the last item it handed out; the next page
-  // starts after it. Ids survive Gemini re-ordering or growing its list.
-  getNextPageParam: (lastPage: ConversationPage) => lastPage.cursor ?? undefined,
-};
+export function conversationIndexQueryOptions(account: string) {
+  return {
+    queryKey: conversationKeys.indexFor(account),
+    queryFn: ({ pageParam }: { pageParam: string | null }) =>
+      listConversationPage({ cursor: pageParam, limit: PAGE_SIZE }),
+    initialPageParam: null as string | null,
+    // The adapter returns the id of the last item it handed out; the next page
+    // starts after it. Ids survive Gemini re-ordering or growing its list.
+    getNextPageParam: (lastPage: ConversationPage) => lastPage.cursor ?? undefined,
+  };
+}
 
 export function useConversationIndex(enabled: boolean) {
-  return useInfiniteQuery({ ...conversationIndexQueryOptions, enabled });
+  const account = useCurrentAccountKey();
+  return useInfiniteQuery({ ...conversationIndexQueryOptions(account), enabled });
 }
 
 export function useConversationDetail(id: string | null, enabled = true) {
@@ -44,9 +48,10 @@ export function useConversationDetail(id: string | null, enabled = true) {
 }
 
 export function useConversationSearch(query: string) {
+  const account = useCurrentAccountKey();
   const trimmed = query.trim();
   return useInfiniteQuery({
-    queryKey: conversationKeys.search(trimmed),
+    queryKey: conversationKeys.searchFor(account, trimmed),
     queryFn: ({ pageParam }) => searchConversationPage(trimmed, pageParam),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.cursor ?? undefined,
@@ -131,7 +136,7 @@ export function removeConversationsFromQueryCache(
       (data) => removeFromPages(data, id),
     );
     client.setQueriesData<InfiniteData<ConversationPage>>(
-      { queryKey: ['conversations', 'search'] },
+      { queryKey: conversationKeys.searchPrefix },
       (data) => removeFromPages(data, id),
     );
     client.removeQueries({ queryKey: conversationKeys.detail(id) });
@@ -167,7 +172,7 @@ export function useConversationPatch() {
         queryKey: conversationKeys.index,
       });
       const previousSearch = client.getQueriesData<InfiniteData<ConversationPage>>({
-        queryKey: ['conversations', 'search'],
+        queryKey: conversationKeys.searchPrefix,
       });
       const detailKey = conversationKeys.detail(id);
       const previousDetail = client.getQueryData<ConversationDetail | null>(detailKey);
@@ -177,7 +182,7 @@ export function useConversationPatch() {
         (data) => patchPages(data, id, patch),
       );
       client.setQueriesData<InfiniteData<ConversationPage>>(
-        { queryKey: ['conversations', 'search'] },
+        { queryKey: conversationKeys.searchPrefix },
         (data) => patchPages(data, id, patch),
       );
       const nextTitle = patch.title;

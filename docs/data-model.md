@@ -69,8 +69,18 @@ There are no tier, plan, quota, or usage-counter fields anywhere.
 ## Caches
 
 Conversation details and minimap rows load through React Query, which keeps an in-memory cache
-with a five-minute garbage-collection window. There are no separate chrome.storage cache keys.
-Snapshot and outline caches described in earlier drafts were never implemented.
+with a five-minute garbage-collection window. Index and search query keys include the Gemini
+account (`default`, `u/<n>`, or `b/<n>`), so one account never renders another account's cached
+pages while a fetch is in flight.
+
+The adapter also keeps seen conversation titles in `browser.storage.local` under
+`anexo:gemini-conversation-cache`. Entries are keyed by conversation id, tagged with the owning
+account, and capped at 500 per account so an active account cannot evict another account's
+history. Rows written before account tracking are untagged; they are shown with the merged history
+and survive account-scoped pruning. Folder assignments remain global records keyed by conversation
+id: when Gemini proves a complete history, only that account's stale ids are unfiled, so switching
+accounts preserves assignments from the other account. Snapshot and outline caches described in
+earlier drafts were never implemented.
 
 When storage is full: prune caches, warn with a specific message, offer export/cleanup. The
 extension does not request `unlimitedStorage`.

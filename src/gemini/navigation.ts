@@ -1,9 +1,24 @@
 export type LocationChangeHandler = (next: URL, previous: URL) => void;
 
+/** Account key for the active Gemini path: `default`, `u/<n>`, or `b/<n>`. */
+export function accountKeyFromPath(pathname: string = location.pathname): string {
+  const match = pathname.match(/^\/([ub]\/\d+)(?:\/|$)/);
+  return match?.[1] ?? 'default';
+}
+
+/** URL prefix for a known account key; unknown or default accounts stay at the root. */
+export function accountPrefixFor(account?: string | null): string {
+  return account && /^[ub]\/\d+$/.test(account) ? `/${account}` : '';
+}
+
+/** Account key of the page that is open right now. */
+export function currentAccountKey(): string {
+  return accountKeyFromPath(location.pathname);
+}
+
 /** Preserve the active `/u/<n>` or `/b/<n>` account prefix when building Gemini URLs. */
 export function accountPrefix(pathname: string = location.pathname): string {
-  const match = pathname.match(/^(\/[ub]\/\d+)(?:\/|$)/);
-  return match?.[1] ?? '';
+  return accountPrefixFor(accountKeyFromPath(pathname));
 }
 
 export function buildConversationUrl(
@@ -11,6 +26,22 @@ export function buildConversationUrl(
   pathname: string = location.pathname,
 ): string {
   const prefix = accountPrefix(pathname);
+  if (!id) return `${prefix}/app`;
+  return `${prefix}/app/${encodeURIComponent(id)}`;
+}
+
+/**
+ * Link to a conversation in the account that owns it. Legacy summaries without an
+ * account keep the prefix of the page that is open.
+ */
+export function buildConversationUrlForAccount(
+  id?: string | null,
+  account?: string | null,
+): string {
+  const prefix =
+    account === undefined || account === null
+      ? accountPrefix(location.pathname)
+      : accountPrefixFor(account);
   if (!id) return `${prefix}/app`;
   return `${prefix}/app/${encodeURIComponent(id)}`;
 }

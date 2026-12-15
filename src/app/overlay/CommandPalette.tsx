@@ -20,7 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { setComposerText } from '@/gemini/composer';
-import { buildConversationUrl } from '@/gemini/navigation';
+import { buildConversationUrl, buildConversationUrlForAccount } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { UiSettings } from '@/data/schema';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
@@ -247,7 +247,9 @@ export function CommandPalette() {
       icon: MessageSquare,
       run: () => {
         if (conversation.id === currentConversationId) return;
-        window.location.assign(buildConversationUrl(conversation.id));
+        window.location.assign(
+          buildConversationUrlForAccount(conversation.id, conversation.account),
+        );
       },
     }));
   }, [currentConversationId, debouncedQuery, indexItems, query, serverItems]);

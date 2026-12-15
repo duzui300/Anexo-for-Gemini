@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { GeminiApiError } from '@/gemini/conversations';
-import { buildConversationUrl } from '@/gemini/navigation';
+import { buildConversationUrlForAccount } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { Folder as FolderRecord } from '@/data/schema';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
@@ -198,7 +198,7 @@ function BoardCard({
 
       <a
         className="ax-board-card__title"
-        href={buildConversationUrl(conversation.id)}
+        href={buildConversationUrlForAccount(conversation.id, conversation.account)}
         title={conversation.title}
         onClick={(event) => {
           event.preventDefault();
@@ -552,10 +552,10 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     setBulkMoveTarget('');
   };
 
-  const openConversation = (id: string) => {
+  const openConversation = (conversation: ConversationSummary) => {
     onClose();
-    if (id === currentConversationId) return;
-    window.location.assign(buildConversationUrl(id));
+    if (conversation.id === currentConversationId) return;
+    window.location.assign(buildConversationUrlForAccount(conversation.id, conversation.account));
   };
 
   const startDrag = (event: DragEvent<HTMLElement>, id: string) => {
@@ -867,7 +867,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
                         menuOpen={moveMenu?.conversationId === conversation.id}
                         dragging={draggingIds.has(conversation.id)}
                         onToggleSelected={(checked) => toggleSelected(conversation.id, checked)}
-                        onOpen={() => openConversation(conversation.id)}
+                        onOpen={() => openConversation(conversation)}
                         onOpenMoveMenu={(anchor) => openMoveMenu(conversation.id, anchor)}
                         onDragStart={(event) => startDrag(event, conversation.id)}
                         onDragEnd={endDrag}

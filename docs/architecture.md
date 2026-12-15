@@ -98,7 +98,9 @@ receives the API key.
   `dark-theme` on `<body>`; a `prefers-color-scheme` listener covers the system theme. There is no
   turn-decoration observer.
 - On navigation, conversation-scoped services reset and in-flight requests abort. Side Chat clears
-  its thread when the conversation id changes.
+  its thread when the conversation id changes. When the `/u/<n>` or `/b/<n>` account changes, the
+  lifecycle resets its sidebar diff baselines and invalidates account-scoped index queries before
+  reconciling anything, so one account's history is never treated as deletions in the other.
 - Surfaces follow their feature settings; disabling the organizer or right rail hides its host.
 - On extension invalidation or `pagehide`, listeners and observers are released and the hosts are
   removed.

@@ -9,6 +9,7 @@ import {
   setOnCompleteHistoryReconciled,
 } from '@/gemini/conversations';
 import { createDebouncedObserver } from '@/gemini/observers';
+import { currentAccountKey } from '@/gemini/navigation';
 import { getConversationId, getMessageNodes } from '@/gemini/selectors';
 import type { DbCommand } from '@/data/commands';
 import { fetchDbSnapshot, watchDb } from '@/data/repository';
@@ -171,6 +172,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
     let lastExpandedSidebarIds: string[] =
       initialSnapshot.hasSidebar && !initialSnapshot.collapsed ? initialSnapshot.ids : [];
     let pendingIndexInvalidation = false;
+    let currentAccount = currentAccountKey();
 
     const unfileRemovedConversations = (ids: readonly string[]) => {
       const assigned = useDbStore.getState().db.conversationFolders;
@@ -187,15 +189,15 @@ export async function boot(ctx?: BootContext): Promise<void> {
 
     const reconcileRemovedConversations = (removedIds: readonly string[]) => {
       if (removedIds.length === 0) return;
-      void forgetConversations(removedIds);
+      void forgetConversations(removedIds, currentAccount);
       removeConversationsFromQueryCache(conversationQueryClient, removedIds);
       unfileRemovedConversations(removedIds);
     };
 
-    setOnCompleteHistoryReconciled((liveIds) => {
-      const assigned = useDbStore.getState().db.conversationFolders;
-      const staleIds = Object.keys(assigned).filter((id) => !liveIds.has(id));
+    setOnCompleteHistoryReconciled((_account, staleIds) => {
       if (staleIds.length === 0) return;
+      // The adapter already scoped staleIds to the reconciled account, so
+      // assignments owned by another account are never touched here.
       removeConversationsFromQueryCache(conversationQueryClient, staleIds);
       unfileRemovedConversations(staleIds);
     });
@@ -210,6 +212,18 @@ export async function boot(ctx?: BootContext): Promise<void> {
     const domObserver = createDebouncedObserver(
       document.body,
       () => {
+        const account = currentAccountKey();
+        if (account !== currentAccount) {
+          // Sidebar rows and assignments from the previous account say nothing
+          // about this one. Reset the diff baselines instead of reconciling them.
+          currentAccount = account;
+          lastExpandedSidebarIds = [];
+          lastSidebarSig = '';
+          lastTranscriptSig = '';
+          pendingIndexInvalidation = false;
+          void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
+          return;
+        }
         const id = getConversationId();
         const nodes = getMessageNodes();
         let totalLen = 0;

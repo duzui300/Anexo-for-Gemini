@@ -6,20 +6,21 @@ changes.
 
 ## DOM selectors
 
-| Purpose           | Selector / rule                                                                                                                                                           |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Visible root      | the page itself; the adapter scopes history to `bard-sidenav`                                                                                                             |
-| Conversation ID   | pathname `/app/<id>`, `/u/<n>/app/<id>`, `/b/<n>/app/<id>`, `/gem/<gemId>/<id>`, or `/share/<id>`; `/app` and `/app/` are new chats                                       |
-| Composer          | `rich-textarea .ql-editor[contenteditable="true"][role="textbox"]`                                                                                                        |
-| Send / stop       | `button[aria-label="Send message"]`, `button[aria-label="Stop response"]`                                                                                                 |
-| Message nodes     | classic `<user-query>` / `<model-response>` and Island UI `[data-test-id="user-query"]` / `[data-test-id="model-response"]` (plus `data-testid` variants)                 |
-| Turn container    | `.conversation-container[id]` (classic) or individual `<section>` turn nodes inside `<declared-route-island-page>` (Island UI)                                            |
-| User text         | `.query-text-line` (classic) or `[data-testid="user-prompt-content"]` (Island UI); `.screen-reader-user-query-label` ("You said …") is always stripped                    |
+| Purpose           | Selector / rule                                                                                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Visible root      | the page itself; the adapter scopes history to `bard-sidenav`                                                                                                                 |
+| Conversation ID   | pathname `/app/<id>`, `/u/<n>/app/<id>`, `/b/<n>/app/<id>`, `/gem/<gemId>/<id>`, or `/share/<id>`; `/app` and `/app/` are new chats                                           |
+| Account key       | pathname `/u/<n>` or `/b/<n>`; every other path belongs to the `default` account                                                                                              |
+| Composer          | `rich-textarea .ql-editor[contenteditable="true"][role="textbox"]`                                                                                                            |
+| Send / stop       | `button[aria-label="Send message"]`, `button[aria-label="Stop response"]`                                                                                                     |
+| Message nodes     | classic `<user-query>` / `<model-response>` and Island UI `[data-test-id="user-query"]` / `[data-test-id="model-response"]` (plus `data-testid` variants)                     |
+| Turn container    | `.conversation-container[id]` (classic) or individual `<section>` turn nodes inside `<declared-route-island-page>` (Island UI)                                                |
+| User text         | `.query-text-line` (classic) or `[data-testid="user-prompt-content"]` (Island UI); `.screen-reader-user-query-label` ("You said …") is always stripped                        |
 | Assistant content | `message-content .markdown` (classic) or Island `model-response` with `[data-testid="spark-thinking-steps"]`, `[data-testid="chat-response-action-bar"]`, and chrome stripped |
-| Message ID        | `<containerId>:user` / `<containerId>:assistant`, `data-message-id` / `data-turn-id` / `data-ve-uid`, or deterministic positional `turn-<index>:user|assistant` fallback |
-| Code turns        | structural `hasCode` check (`pre, code, code-block`) on each message node so minimap code filtering works on rendered DOM text                                            |
-| History list      | `.conversation` or `[data-test-id="conversation"]` rows inside `bard-sidenav`; id from `jslog` (`c_<id>`) or `data-conversation-id`, anchors as fallback                  |
-| Native actions    | none exposed by this adapter                                                                                                                                              |
+| Message ID        | `<containerId>:user` / `<containerId>:assistant`, `data-message-id` / `data-turn-id` / `data-ve-uid`, or deterministic positional `turn-<index>:user \| assistant` fallback   |
+| Code turns        | structural `hasCode` check (`pre, code, code-block`) on each message node so minimap code filtering works on rendered DOM text                                                |
+| History list      | `.conversation` or `[data-test-id="conversation"]` rows inside `bard-sidenav`; id from `jslog` (`c_<id>`) or `data-conversation-id`, anchors as fallback                      |
+| Native actions    | none exposed by this adapter                                                                                                                                                  |
 
 `probeCapabilities()` reports `sidebar`, `composer`, `messageIds`, `streaming`, and
 `assistantContent`, plus diagnostic counters `historyRows`, `historyItems`, `messageNodes`, and
@@ -41,16 +42,22 @@ render star, rename, archive, or delete controls.
   header toggle, waits up to five seconds for the rows, reads them, and clicks the close control so
   the user's collapsed state is restored. Rows stay mounted after the collapse.
 - Titles the adapter has seen are kept in `browser.storage.local` under
-  `anexo:gemini-conversation-cache` (500 entries, titles only, debounced writes). The organizer
-  merges live rows with that cache, so known history survives reloads and browser restarts even
-  while the rail is collapsed. Blank titles from a collapsed re-render never replace cached titles.
+  `anexo:gemini-conversation-cache` (500 entries per account, titles only, debounced writes). Each
+  entry records the account that owns it (`default`, `u/<n>`, or `b/<n>`). The organizer merges live
+  rows with the cache from every account, so conversations from all signed-in accounts appear
+  together and links open in the owning account. Blank titles from a collapsed re-render never
+  replace cached titles. Rows written before account tracking stay untagged and are never pruned by
+  an account-scoped pass.
 - Gemini renders roughly twenty older conversations each time its native history list reaches the
   bottom. When the organizer requests a page past the current snapshot, the adapter scrolls that
   list, waits for the batch, and restores the collapsed rail after a quiet moment. Pages continue
-  until Gemini has no more rows; the cache makes the full list instant on later visits. Index
-  invalidations are suppressed while an index surface is open so paging is not reset.
-- `searchConversationPage` filters those scraped and cached titles; it cannot search message
-  content or chats never rendered while Anexo was loaded. Search copy says "loaded".
+  until Gemini has no more rows; the cache makes the full list instant on later visits. When a
+  complete list proves rows were deleted, the adapter prunes only that account's cached rows and
+  reports those ids to the lifecycle; folder assignments and cached conversations from other
+  accounts are not reconciled. Index invalidations are suppressed while an index surface is open so
+  paging is not reset.
+- `searchConversationPage` filters scraped and cached titles from every account; it cannot search
+  message content or chats never rendered while Anexo was loaded. Search copy says "loaded".
 - `getConversation` returns a detail only when the requested id is the conversation currently in
   the URL. It reads every rendered `user-query` and `model-response`; off-screen ids return `null`.
 - `patchConversation` and `deleteConversation` are no-ops. Gemini exposes no supported mutation
@@ -78,7 +85,8 @@ selected chat.
 ## Navigation and theme
 
 - The page is an Angular SPA (with Island UI routes mounted under `<declared-route-island-page>`).
-  `popstate` plus a bounded URL poll cover navigation.
+  `popstate` plus a bounded URL poll cover navigation. Conversation links keep the owning account's
+  `/u/<n>` or `/b/<n>` prefix; new-chat links keep the account that is open.
 - Gemini toggles `dark-theme` on `<body>`, not `<html>`. The theme resolver checks both and observes
   body class changes.
 

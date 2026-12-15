@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckSquare, Download, MoreHorizontal, Plus, Square } from 'lucide-react';
 import { GeminiApiError, getConversation } from '@/gemini/conversations';
-import { buildConversationUrl } from '@/gemini/navigation';
+import { buildConversationUrl, buildConversationUrlForAccount } from '@/gemini/navigation';
 import { getConversationId } from '@/gemini/selectors';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { Folder } from '@/data/schema';
@@ -246,10 +246,15 @@ export function ConversationSection({
     await dispatchAndCommit({ kind: 'conversation/move', conversationId: id, folderId });
   };
 
-  const copyLink = async (id: string) => {
+  const copyLink = async (conversation: ConversationSummary) => {
     try {
-      await navigator.clipboard.writeText(new URL(buildConversationUrl(id), location.origin).href);
-      setCopiedId(id);
+      await navigator.clipboard.writeText(
+        new URL(
+          buildConversationUrlForAccount(conversation.id, conversation.account),
+          location.origin,
+        ).href,
+      );
+      setCopiedId(conversation.id);
     } catch {
       setCopiedId(null);
     }
@@ -395,7 +400,10 @@ export function ConversationSection({
                       />
                     </label>
                   ) : null}
-                  <a className="ax-conv-row__link" href={buildConversationUrl(conversation.id)}>
+                  <a
+                    className="ax-conv-row__link"
+                    href={buildConversationUrlForAccount(conversation.id, conversation.account)}
+                  >
                     {assigned ? (
                       <span
                         className="ax-folder-dot ax-folder-dot--small"
@@ -462,7 +470,7 @@ export function ConversationSection({
 
               <div className="ax-divider" />
 
-              <button type="button" onClick={() => void copyLink(menuConversation.id)}>
+              <button type="button" onClick={() => void copyLink(menuConversation)}>
                 {copiedId === menuConversation.id ? t('sidebar.copied') : t('sidebar.copyLink')}
               </button>
               {exportEnabled && menuConversation.id === currentConversationId ? (

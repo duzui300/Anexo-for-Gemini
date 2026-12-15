@@ -11,6 +11,7 @@ import {
   rememberConversations,
   retainConversations,
 } from './conversation-cache';
+import { currentAccountKey } from './navigation';
 import { setParsedHistoryRows } from './history-status';
 import {
   getConversationId,
@@ -89,6 +90,14 @@ function summaryFor(id: string, title: string): ConversationSummary {
     isStarred: false,
     gizmoId: null,
   };
+}
+
+/** Live rows belong to the account open when the read started. */
+function withAccount(
+  items: readonly ConversationSummary[],
+  account: string,
+): ConversationSummary[] {
+  return items.map((item) => ({ ...item, account }));
 }
 
 function titleFromElement(element: Element | null): string {
@@ -413,11 +422,16 @@ async function loadOlderHistory(): Promise<OlderHistoryResult> {
 let revealAttempted = false;
 let nativeHistoryGrowingDepth = 0;
 let nativeHistoryGrowthUntil = 0;
-let onCompleteHistoryReconciled: ((liveIds: ReadonlySet<string>) => void) | null = null;
+let onCompleteHistoryReconciled: ((account: string, staleIds: readonly string[]) => void) | null =
+  null;
 
-/** Subscribe to complete-history reconciliation when native paging reaches the end. */
+/**
+ * Subscribe to complete-history reconciliation when native paging reaches the
+ * end. The adapter reports the account it reconciled plus the cached ids it
+ * pruned; other accounts are never part of this list.
+ */
 export function setOnCompleteHistoryReconciled(
-  listener: ((liveIds: ReadonlySet<string>) => void) | null,
+  listener: ((account: string, staleIds: readonly string[]) => void) | null,
 ): void {
   onCompleteHistoryReconciled = listener;
 }
@@ -532,8 +546,9 @@ export async function listConversationPage(
 ): Promise<ConversationPage> {
   const limit = options.limit ?? 20;
   const startOffset = options.offset ?? 0;
+  const account = currentAccountKey();
   const hasSidebar = document.querySelector('bard-sidenav') !== null;
-  let live = await collectLiveSummaries();
+  let live = withAccount(await collectLiveSummaries(), account);
   let loadedMore = false;
   let historyExhausted = false;
   if ((startOffset > 0 || options.cursor) && hasSidebar) {
@@ -541,13 +556,15 @@ export async function listConversationPage(
     const older = await loadOlderHistory();
     loadedMore = older === 'grew';
     historyExhausted = older === 'exhausted';
-    if (loadedMore || historyExhausted) live = collectConversationSummaries();
+    if (loadedMore || historyExhausted) {
+      live = withAccount(collectConversationSummaries(), account);
+    }
   }
-  await rememberConversations(live);
+  await rememberConversations(live, account);
   if (historyExhausted && live.length > 0) {
     const liveIds = new Set(live.map((item) => item.id));
-    await retainConversations(liveIds);
-    onCompleteHistoryReconciled?.(liveIds);
+    const staleIds = await retainConversations(liveIds, account);
+    onCompleteHistoryReconciled?.(account, staleIds);
   }
   const all = mergeCachedSummaries(live, await cachedConversationSummaries());
   // The id cursor survives Gemini re-ordering its list between page requests.
@@ -581,8 +598,9 @@ export async function searchConversationPage(
   _cursor?: string | null,
 ): Promise<ConversationPage> {
   const needle = query.trim().toLowerCase();
-  const live = await collectLiveSummaries();
-  await rememberConversations(live);
+  const account = currentAccountKey();
+  const live = withAccount(await collectLiveSummaries(), account);
+  await rememberConversations(live, account);
   const all = mergeCachedSummaries(live, await cachedConversationSummaries());
   const items = all.filter((item) => item.title.toLowerCase().includes(needle));
   return {

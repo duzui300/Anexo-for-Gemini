@@ -13,6 +13,7 @@ import {
 import { browser } from 'wxt/browser';
 import { GeminiApiError, checkBackend, resetHistoryReveal } from '@/gemini/conversations';
 import { getConversationId, probeCapabilities, type Capabilities } from '@/gemini/selectors';
+import { useCurrentAccountKey } from '@/gemini/use-current-conversation';
 import { downloadText, exportFileName, parseDbFile, serializeDb } from '@/data/import-export';
 import { dispatchDbCommand } from '@/data/repository';
 import type { DeepPartial, Settings } from '@/data/schema';
@@ -77,6 +78,7 @@ function ToggleRow({
 export function CommandCenter({ onClose }: { onClose: () => void }) {
   const settings = useSettings();
   const db = useDbStore((state) => state.db);
+  const account = useCurrentAccountKey();
   const initialSection = useUiStore((state) => state.commandCenterSection);
   const [section, setSection] = useState<Section>(initialSection);
   const [error, setError] = useState<string | null>(null);
@@ -103,7 +105,7 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
     resetHistoryReveal();
     // refetchQueries skips disabled observers, such as the closed organizer's index query.
     void queryClient
-      .fetchInfiniteQuery({ ...conversationIndexQueryOptions, staleTime: 0 })
+      .fetchInfiniteQuery({ ...conversationIndexQueryOptions(account), staleTime: 0 })
       .catch(() => {})
       .finally(() => setCapabilities(probeCapabilities()));
   };

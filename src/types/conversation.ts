@@ -8,6 +8,8 @@ export interface ConversationSummary {
   isArchived: boolean;
   isStarred: boolean;
   gizmoId: string | null;
+  /** Gemini account key (`default`, `u/<n>`, or `b/<n>`); absent on legacy cache rows. */
+  account?: string;
 }
 
 export interface ConversationMessage {

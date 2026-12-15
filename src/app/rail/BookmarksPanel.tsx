@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Map as MapIcon, Trash2 } from 'lucide-react';
-import { buildConversationUrl } from '@/gemini/navigation';
+import { cachedConversationAccount } from '@/gemini/conversation-cache';
+import { buildConversationUrlForAccount } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { useConversationDetail } from '@/features/conversations/hooks';
 import { getLocale, t } from '@/i18n';
@@ -77,7 +78,12 @@ export function BookmarksPanel() {
         role: bookmark.role,
       } satisfies PendingJump),
     );
-    window.location.assign(buildConversationUrl(bookmark.conversationId));
+    window.location.assign(
+      buildConversationUrlForAccount(
+        bookmark.conversationId,
+        await cachedConversationAccount(bookmark.conversationId),
+      ),
+    );
   };
 
   const remove = async (id: string) => {

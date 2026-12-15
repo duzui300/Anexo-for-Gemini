@@ -1,5 +1,6 @@
 import { browser } from 'wxt/browser';
 import type { ConversationSummary } from '@/types/conversation';
+import { currentAccountKey } from './navigation';
 
 /**
  * Gemini removes its conversation rows from the DOM when the native sidebar is
@@ -7,14 +8,17 @@ import type { ConversationSummary } from '@/types/conversation';
  * list history while Gemini's sidebar is a 52px rail.
  */
 const CACHE_KEY = 'anexo:gemini-conversation-cache';
-const MAX_CACHED = 500;
+const MAX_CACHED_PER_ACCOUNT = 500;
 const FLUSH_DELAY_MS = 800;
 const TOUCH_INTERVAL_MS = 60_000;
+const ACCOUNT_KEY = /^(?:default|[ub]\/\d+)$/;
 
 interface CachedConversation {
   id: string;
   title: string;
   lastSeen: number;
+  /** Absent on entries written before account scoping was introduced. */
+  account?: string;
 }
 
 type ConversationCache = Record<string, CachedConversation>;
@@ -41,23 +45,42 @@ function isCachedConversation(value: unknown): value is CachedConversation {
     entry.id.length > 0 &&
     typeof entry.title === 'string' &&
     typeof entry.lastSeen === 'number' &&
-    Number.isFinite(entry.lastSeen)
+    Number.isFinite(entry.lastSeen) &&
+    (entry.account === undefined || typeof entry.account === 'string')
   );
+}
+
+function normalizeAccount(account: unknown): string | undefined {
+  return typeof account === 'string' && ACCOUNT_KEY.test(account) ? account : undefined;
 }
 
 function readRecord(raw: unknown): ConversationCache {
   const entries: ConversationCache = {};
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return entries;
   for (const [id, value] of Object.entries(raw)) {
-    if (isCachedConversation(value) && value.id === id) entries[id] = value;
+    if (!isCachedConversation(value) || value.id !== id) continue;
+    const account = normalizeAccount(value.account);
+    entries[id] = account
+      ? { id: value.id, title: value.title, lastSeen: value.lastSeen, account }
+      : { id: value.id, title: value.title, lastSeen: value.lastSeen };
   }
   return entries;
 }
 
+/** Cap each account independently so an active account cannot evict another's history. */
 function prune(entries: ConversationCache): ConversationCache {
-  const kept = Object.values(entries)
-    .sort((a, b) => b.lastSeen - a.lastSeen)
-    .slice(0, MAX_CACHED);
+  const groups = new Map<string, CachedConversation[]>();
+  for (const entry of Object.values(entries)) {
+    const key = entry.account ?? '';
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
+  }
+  const kept: CachedConversation[] = [];
+  for (const group of groups.values()) {
+    group.sort((a, b) => b.lastSeen - a.lastSeen);
+    kept.push(...group.slice(0, MAX_CACHED_PER_ACCOUNT));
+  }
   return Object.fromEntries(kept.map((entry) => [entry.id, entry]));
 }
 
@@ -124,7 +147,10 @@ function scheduleFlush(): void {
 }
 
 /** Remember the summaries the adapter just saw. Titles update; no message text is stored. */
-export async function rememberConversations(items: readonly ConversationSummary[]): Promise<void> {
+export async function rememberConversations(
+  items: readonly ConversationSummary[],
+  account: string = currentAccountKey(),
+): Promise<void> {
   if (items.length === 0 || !storageArea()) return;
   const entries = await loadCache();
   const now = Date.now();
@@ -138,8 +164,15 @@ export async function rememberConversations(items: readonly ConversationSummary[
     // that blank title replace the one seen while the sidebar was expanded.
     const nextTitle = title || existing?.title || '';
     if (!nextTitle) continue;
-    if (!existing || existing.title !== nextTitle || now - existing.lastSeen >= TOUCH_INTERVAL_MS) {
-      entries[item.id] = { id: item.id, title: nextTitle, lastSeen: now };
+    // Seeing an entry live proves which account owns it, including legacy rows
+    // written before accounts were tracked.
+    if (
+      !existing ||
+      existing.title !== nextTitle ||
+      existing.account !== account ||
+      now - existing.lastSeen >= TOUCH_INTERVAL_MS
+    ) {
+      entries[item.id] = { id: item.id, title: nextTitle, lastSeen: now, account };
       changed = true;
     }
   }
@@ -148,10 +181,13 @@ export async function rememberConversations(items: readonly ConversationSummary[
   scheduleFlush();
 }
 
-/** Cached conversations, most recently seen first. */
-export async function cachedConversationSummaries(): Promise<ConversationSummary[]> {
+/** Cached conversations, most recently seen first. Optionally scoped to one account. */
+export async function cachedConversationSummaries(
+  account?: string,
+): Promise<ConversationSummary[]> {
   const entries = await loadCache();
   return Object.values(entries)
+    .filter((entry) => account === undefined || entry.account === account)
     .sort((a, b) => b.lastSeen - a.lastSeen)
     .map((entry) => ({
       id: entry.id,
@@ -161,7 +197,15 @@ export async function cachedConversationSummaries(): Promise<ConversationSummary
       isArchived: false,
       isStarred: false,
       gizmoId: null,
+      ...(entry.account ? { account: entry.account } : {}),
     }));
+}
+
+/** Account that owns a cached conversation; undefined for legacy or unknown rows. */
+export async function cachedConversationAccount(id: string): Promise<string | undefined> {
+  if (!id) return undefined;
+  const entries = await loadCache();
+  return entries[id]?.account;
 }
 
 export function mergeCachedSummaries(
@@ -184,19 +228,31 @@ export function mergeCachedSummaries(
   return merged;
 }
 
-/** Remove conversations deleted in Gemini from both memory and persisted cache. */
-export async function forgetConversations(ids: readonly string[]): Promise<string[]> {
+/**
+ * Remove conversations deleted in Gemini from both memory and persisted cache.
+ * When an account is given, only that account's entries are deleted; legacy and
+ * other-account rows are left untouched.
+ */
+export async function forgetConversations(
+  ids: readonly string[],
+  account?: string,
+): Promise<string[]> {
   const unique = [...new Set(ids.filter((id) => id.length > 0))];
   if (unique.length === 0) return [];
   const entries = await loadCache();
   const removed: string[] = [];
+  let touched = false;
   for (const id of unique) {
+    const existing = entries[id];
+    if (account !== undefined && existing?.account !== account) continue;
+    touched = true;
     forgottenIds.add(id);
-    if (Object.hasOwn(entries, id)) {
+    if (existing) {
       delete entries[id];
       removed.push(id);
     }
   }
+  if (!touched) return [];
   memory = entries;
   if (flushTimer !== null) {
     window.clearTimeout(flushTimer);
@@ -206,12 +262,21 @@ export async function forgetConversations(ids: readonly string[]): Promise<strin
   return removed;
 }
 
-/** Prune any cached conversation missing from a verified-complete live sidebar list. */
-export async function retainConversations(liveIds: ReadonlySet<string>): Promise<string[]> {
+/**
+ * Prune cached conversations missing from a verified-complete live sidebar list.
+ * Only entries tagged with the same account are candidates; legacy entries and
+ * other accounts survive because their sidebar is not the one being reconciled.
+ */
+export async function retainConversations(
+  liveIds: ReadonlySet<string>,
+  account: string = currentAccountKey(),
+): Promise<string[]> {
   const entries = await loadCache();
-  const stale = Object.keys(entries).filter((id) => !liveIds.has(id));
+  const stale = Object.values(entries)
+    .filter((entry) => entry.account === account && !liveIds.has(entry.id))
+    .map((entry) => entry.id);
   if (stale.length === 0) return [];
-  return forgetConversations(stale);
+  return forgetConversations(stale, account);
 }
 
 /** Clear the cache with the rest of Anexo's local data. */
