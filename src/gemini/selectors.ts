@@ -250,9 +250,66 @@ function roleTag(role: string | null): string | null {
   return null;
 }
 
+const MESSAGE_ID_ATTRIBUTES = ['data-message-id', 'data-turn-id', 'data-ve-uid'] as const;
+
+function attributeMessageId(element: Element): string | null {
+  const scope = element.closest<HTMLElement>(MESSAGE_SELECTOR) ?? element;
+  const candidates = [
+    scope,
+    ...scope.querySelectorAll<HTMLElement>('[data-message-id], [data-turn-id], [data-ve-uid]'),
+  ];
+  for (const node of candidates) {
+    for (const attribute of MESSAGE_ID_ATTRIBUTES) {
+      const value = node.getAttribute(attribute)?.trim();
+      if (value) return value;
+    }
+  }
+  return null;
+}
+
+function messageByAttribute(messageId: string): HTMLElement | null {
+  const candidates = document.querySelectorAll<HTMLElement>(
+    '[data-message-id], [data-turn-id], [data-ve-uid]',
+  );
+  for (const node of candidates) {
+    if (
+      !MESSAGE_ID_ATTRIBUTES.some(
+        (attribute) => node.getAttribute(attribute)?.trim() === messageId,
+      )
+    ) {
+      continue;
+    }
+    if (node.matches(MESSAGE_SELECTOR)) return node;
+    const host = node.closest<HTMLElement>(MESSAGE_SELECTOR);
+    if (host) return host;
+    const inner = node.querySelector<HTMLElement>(MESSAGE_SELECTOR);
+    if (inner) return inner;
+    return node;
+  }
+  return null;
+}
+
+function messageByPosition(index: number, role: 'user' | 'assistant'): HTMLElement | null {
+  const tag = roleTag(role);
+  const containers = Array.from(
+    document.querySelectorAll<HTMLElement>('.conversation-container'),
+  );
+  const container = containers[index];
+  if (container && tag) {
+    if (container.matches(tag)) return container;
+    const node = container.querySelector<HTMLElement>(tag);
+    if (node) return node;
+  }
+  const node = getMessageNodes()[index];
+  if (node && getMessageRole(node) === role) return node;
+  return null;
+}
+
 /**
  * `<containerId>:user` or `<containerId>:assistant`. Assistant messages fall
- * back to the `message-content` element id when the turn container has no id.
+ * back to the `message-content` element id when the turn container has no id;
+ * DOM message attributes and deterministic positional `turn-<index>:<role>`
+ * ids cover Island UI turns without container ids.
  */
 export function getMessageId(element: Element): string | null {
   const role = getMessageRole(element);
@@ -261,6 +318,9 @@ export function getMessageId(element: Element): string | null {
   const container = containerOf(element);
   const containerId = container?.id?.trim();
   if (containerId) return `${containerId}:${role}`;
+
+  const attributeId = attributeMessageId(element);
+  if (attributeId) return attributeId;
 
   if (role === 'assistant') {
     const content =
@@ -272,7 +332,8 @@ export function getMessageId(element: Element): string | null {
     if (id) return id;
   }
 
-  return null;
+  const index = getTurnIndex(element);
+  return index !== null ? `turn-${index}:${role}` : null;
 }
 
 /** Resolve a message id produced by `getMessageId` back to its DOM node. */
@@ -290,6 +351,14 @@ export function getMessageElement(messageId: string): HTMLElement | null {
 
   const byId = document.getElementById(messageId);
   if (byId) return byId;
+
+  const byAttribute = messageByAttribute(messageId);
+  if (byAttribute) return byAttribute;
+
+  const positional = messageId.match(/^turn-(\d+):(user|assistant)$/);
+  if (positional?.[1] && (positional[2] === 'user' || positional[2] === 'assistant')) {
+    return messageByPosition(Number(positional[1]), positional[2]);
+  }
   return null;
 }
 

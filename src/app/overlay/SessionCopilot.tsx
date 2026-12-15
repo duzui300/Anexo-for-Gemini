@@ -13,7 +13,7 @@ import { t } from '@/i18n';
 import { request } from '@/platform/messaging';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
-import { showToast, showUndoToast } from '@/stores/toast-store';
+import { showToast, showUndoToast, useToastStore } from '@/stores/toast-store';
 import type { ConversationSummary } from '@/types/conversation';
 import { Markdown } from '@/ui/Markdown';
 
@@ -26,6 +26,7 @@ interface CopilotReceipt {
   summary: string;
   undoSnapshot?: CopilotUndoSnapshot;
   undone?: boolean;
+  undoToastId?: number;
 }
 
 interface CopilotMessage {
@@ -135,16 +136,7 @@ export function SessionCopilot({
       setApplying(true);
       void dispatchAndCommit({ kind: 'batch/apply', commands: plan.commands })
         .then(() => {
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: messageId,
-              role: 'assistant',
-              content: extracted.cleanAnswer || summary,
-              receipt: { summary, undoSnapshot },
-            },
-          ]);
-          showUndoToast(summary, async () => {
+          const toastId = showUndoToast(summary, async () => {
             await dispatchAndCommit({
               kind: 'organization/restore',
               folders: undoSnapshot.folders,
@@ -158,6 +150,15 @@ export function SessionCopilot({
               ),
             );
           });
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: messageId,
+              role: 'assistant',
+              content: extracted.cleanAnswer || summary,
+              receipt: { summary, undoSnapshot, undoToastId: toastId },
+            },
+          ]);
         })
         .catch(() => {
           showToast({ message: t('copilot.applyFailed'), tone: 'error' });
@@ -226,13 +227,20 @@ export function SessionCopilot({
     start({ instruction: text, snapshot, history });
   };
 
-  const handleUndo = async (messageId: number, undoSnapshot: CopilotUndoSnapshot) => {
+  const handleUndo = async (
+    messageId: number,
+    undoSnapshot: CopilotUndoSnapshot,
+    undoToastId?: number,
+  ) => {
     try {
       await dispatchAndCommit({
         kind: 'organization/restore',
         folders: undoSnapshot.folders,
         conversationFolders: undoSnapshot.conversationFolders,
       });
+      if (undoToastId !== undefined) {
+        useToastStore.getState().takeUndo(undoToastId);
+      }
       setMessages((prev) =>
         prev.map((msg) =>
           msg.id === messageId && msg.receipt
@@ -359,7 +367,11 @@ export function SessionCopilot({
                             type="button"
                             className="ax-copilot__undo"
                             onClick={() =>
-                              void handleUndo(message.id, message.receipt!.undoSnapshot!)
+                              void handleUndo(
+                                message.id,
+                                message.receipt!.undoSnapshot!,
+                                message.receipt!.undoToastId,
+                              )
                             }
                           >
                             <Undo2 size={12} />

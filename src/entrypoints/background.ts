@@ -1,9 +1,25 @@
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { registerAiPort, testAiConnection } from '@/ai/background';
+import type { DbCommand } from '@/data/commands';
 import { dispatchCommand, getDb, initDb } from '@/data/db-service';
 import { log } from '@/platform/logger';
 import { registerRequestHandler } from '@/platform/messaging';
+
+function changesAiSettings(command: DbCommand | null | undefined): boolean {
+  if (!command || typeof command !== 'object') return false;
+  if (command.kind === 'settings/patch') {
+    const patch = command.patch as Record<string, unknown> | undefined;
+    return Boolean(patch && typeof patch === 'object' && 'ai' in patch);
+  }
+  if (command.kind === 'batch/apply') {
+    return (
+      Array.isArray(command.commands) &&
+      command.commands.some((subcommand) => changesAiSettings(subcommand))
+    );
+  }
+  return false;
+}
 
 export default defineBackground(() => {
   void initDb().catch((error) => log.error('Failed to initialize Anexo data', error));
@@ -27,12 +43,7 @@ export default defineBackground(() => {
       case 'db:snapshot':
         return getDb();
       case 'db:command':
-        if (
-          message.command.kind === 'settings/patch' &&
-          message.command.patch &&
-          'ai' in message.command.patch &&
-          !isExtensionPage
-        ) {
+        if (changesAiSettings(message.command) && !isExtensionPage) {
           throw new Error('AI settings can only be changed from extension pages.');
         }
         return dispatchCommand(message.command);

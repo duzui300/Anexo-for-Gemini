@@ -40,21 +40,30 @@ export function useAiStream(): AiStreamState {
       setError(null);
       setStatus('streaming');
 
-      handleRef.current = startAiRequest(request, {
-        onDelta: (delta) => {
-          setText((current) => current + delta);
-        },
-        onDone: (full) => {
-          setText(full);
-          setStatus('done');
-          handleRef.current = null;
-        },
-        onError: (code, message) => {
-          setError({ code, message });
-          setStatus('error');
-          handleRef.current = null;
-        },
-      });
+      try {
+        handleRef.current = startAiRequest(request, {
+          onDelta: (delta) => {
+            setText((current) => current + delta);
+          },
+          onDone: (full) => {
+            setText(full);
+            setStatus('done');
+            handleRef.current = null;
+          },
+          onError: (code, message) => {
+            setError({ code, message });
+            setStatus('error');
+            handleRef.current = null;
+          },
+        });
+      } catch (error) {
+        handleRef.current = null;
+        setError({
+          code: 'network',
+          message: error instanceof Error ? error.message : 'Could not reach the Anexo background.',
+        });
+        setStatus('error');
+      }
     },
     [cancel],
   );

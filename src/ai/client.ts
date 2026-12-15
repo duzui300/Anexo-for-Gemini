@@ -153,7 +153,7 @@ export async function completeChat(
       throw mapHttpStatus(response.status, detail);
     }
 
-    const contentType = response.headers.get('content-type') ?? '';
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     if (!wantsStream || !contentType.includes('text/event-stream') || !response.body) {
       const json = (await response.json().catch(() => null)) as unknown;
       if (json === null) {

@@ -22,11 +22,29 @@ export function buildOptimizerMessages(
   const contextLines: string[] = [];
   let used = 0;
 
-  for (const message of context.slice(-6)) {
-    const line = `[${message.role === 'assistant' ? 'Assistant' : 'User'}]: ${message.content}`;
-    if (used + line.length > MAX_CONTEXT) break;
-    contextLines.push(line);
-    used += line.length;
+  const recent = context.slice(-6);
+  for (let index = recent.length - 1; index >= 0; index -= 1) {
+    const message = recent[index]!;
+    const prefix = `[${message.role === 'assistant' ? 'Assistant' : 'User'}]: `;
+    const line = `${prefix}${message.content}`;
+    const remaining = MAX_CONTEXT - used;
+    if (remaining <= 0) break;
+    if (line.length <= remaining) {
+      contextLines.unshift(line);
+      used += line.length;
+    } else {
+      if (contextLines.length === 0) {
+        const available = remaining - prefix.length;
+        if (available > 0) {
+          const clippedContent = message.content.slice(-available);
+          if (clippedContent.length > 0) {
+            const clippedLine = `${prefix}${clippedContent}`;
+            contextLines.unshift(clippedLine);
+          }
+        }
+      }
+      break;
+    }
   }
 
   return [

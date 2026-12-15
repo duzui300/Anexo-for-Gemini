@@ -113,6 +113,7 @@ function PromptPaletteInner({ onClose }: { onClose: () => void }) {
             placeholder={t('prompts.palettePlaceholder')}
             aria-label={t('prompts.palettePlaceholder')}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === 'ArrowDown') {
                 event.preventDefault();
                 setActive((current) => Math.min(Math.max(0, items.length - 1), current + 1));

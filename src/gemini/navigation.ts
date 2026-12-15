@@ -1,8 +1,8 @@
 export type LocationChangeHandler = (next: URL, previous: URL) => void;
 
-/** Preserve the active multi-account `/u/<n>` prefix when building Gemini URLs. */
+/** Preserve the active `/u/<n>` or `/b/<n>` account prefix when building Gemini URLs. */
 export function accountPrefix(pathname: string = location.pathname): string {
-  const match = pathname.match(/^(\/u\/\d+)(?:\/|$)/);
+  const match = pathname.match(/^(\/[ub]\/\d+)(?:\/|$)/);
   return match?.[1] ?? '';
 }
 

@@ -101,7 +101,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
     };
 
     const unsubscribeDb = watchDb((db) => {
-      if (db.revision < useDbStore.getState().db.revision && db.revision !== 0) return;
+      if (db.revision < useDbStore.getState().db.revision) return;
       setLocale(db.settings.locale);
       useDbStore.getState().setDb(db);
       applyLocale();
@@ -121,7 +121,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
         teardownEarly();
         return;
       }
-      if (db.revision >= useDbStore.getState().db.revision || db.revision === 0) {
+      if (db.revision >= useDbStore.getState().db.revision) {
         setLocale(db.settings.locale);
         useDbStore.getState().setDb(db);
         applyLocale();

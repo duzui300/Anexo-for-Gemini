@@ -7,7 +7,7 @@ function isLocalHost(hostname: string): boolean {
 }
 
 function isDisallowedHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
+  const lower = hostname.toLowerCase().replace(/\.+$/, '');
   return lower === 'gemini.google.com' || lower.endsWith('.gemini.google.com');
 }
 

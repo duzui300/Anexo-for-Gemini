@@ -69,10 +69,23 @@ export function buildSessionAgentMessages(input: SessionAgentPromptInput): ChatM
   const history: ChatMessage[] = [];
   let historySize = 0;
 
-  for (const message of input.history.slice(-6)) {
-    if (historySize + message.content.length > MAX_HISTORY) break;
-    history.push({ role: message.role, content: message.content });
-    historySize += message.content.length;
+  const recent = input.history.slice(-6);
+  for (let index = recent.length - 1; index >= 0 && history.length < 6; index -= 1) {
+    const message = recent[index]!;
+    const remaining = MAX_HISTORY - historySize;
+    if (remaining <= 0) break;
+    if (message.content.length <= remaining) {
+      history.unshift({ role: message.role, content: message.content });
+      historySize += message.content.length;
+    } else {
+      if (history.length === 0) {
+        const content = message.content.slice(-remaining);
+        if (content.length > 0) {
+          history.unshift({ role: message.role, content });
+        }
+      }
+      break;
+    }
   }
 
   return [

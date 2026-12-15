@@ -456,7 +456,7 @@ export function detectRemovedSidebarIds(
   if (currentIds.length === 0) {
     return previousIds.length === 1 ? removed : [];
   }
-  if (previousIds.length >= 2 && !previousIds.some((id) => currentSet.has(id))) {
+  if (!previousIds.some((id) => currentSet.has(id))) {
     return [];
   }
   return removed;
