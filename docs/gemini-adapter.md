@@ -45,9 +45,10 @@ render star, rename, archive, or delete controls.
   `anexo:gemini-conversation-cache` (500 entries per account, titles only, debounced writes). Each
   entry records the account that owns it (`default`, `u/<n>`, or `b/<n>`). The organizer merges live
   rows with the cache from every account, so conversations from all signed-in accounts appear
-  together and links open in the owning account. Blank titles from a collapsed re-render never
-  replace cached titles. Rows written before account tracking stay untagged and are never pruned by
-  an account-scoped pass.
+  together and links use the owning account prefix when it is known. Blank titles from a collapsed
+  re-render never replace cached titles. Rows written before account tracking stay untagged and are
+  never pruned by an account-scoped pass. Until such a row is seen live in its account's sidebar, a
+  link to it falls back to the account that is currently open.
 - Gemini renders roughly twenty older conversations each time its native history list reaches the
   bottom. When the organizer requests a page past the current snapshot, the adapter scrolls that
   list, waits for the batch, and restores the collapsed rail after a quiet moment. Pages continue

@@ -77,10 +77,11 @@ The adapter also keeps seen conversation titles in `browser.storage.local` under
 `anexo:gemini-conversation-cache`. Entries are keyed by conversation id, tagged with the owning
 account, and capped at 500 per account so an active account cannot evict another account's
 history. Rows written before account tracking are untagged; they are shown with the merged history
-and survive account-scoped pruning. Folder assignments remain global records keyed by conversation
-id: when Gemini proves a complete history, only that account's stale ids are unfiled, so switching
-accounts preserves assignments from the other account. Snapshot and outline caches described in
-earlier drafts were never implemented.
+and survive account-scoped pruning. Until an untagged row is seen live in its account's sidebar, a
+link to it falls back to the currently open account. Folder assignments remain global records keyed
+by conversation id: when Gemini proves a complete history, only that account's stale ids are
+unfiled, so switching accounts preserves assignments from the other account. Snapshot and outline
+caches described in earlier drafts were never implemented.
 
 When storage is full: prune caches, warn with a specific message, offer export/cleanup. The
 extension does not request `unlimitedStorage`.
