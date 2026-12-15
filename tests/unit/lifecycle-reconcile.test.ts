@@ -1,0 +1,222 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AnexoDb } from '../../src/data/schema';
+import { createDefaultDb } from '../../src/data/defaults';
+import type { ConversationPage } from '../../src/gemini/conversations';
+import type { ConversationSummary } from '../../src/types/conversation';
+
+const mocks = vi.hoisted(() => ({
+  fetchSnapshot: vi.fn(),
+  watchDb: vi.fn(),
+  dispatchAndCommit: vi.fn(async () => ({})),
+  getSidebarSnapshot: vi.fn(() => ({
+    ids: [] as string[],
+    signature: '',
+    collapsed: false,
+    hasSidebar: false,
+  })),
+  detectRemovedSidebarIds: vi.fn(() => [] as string[]),
+  isNativeHistoryGrowing: vi.fn(() => false),
+  listener: null as null | ((account: string, staleIds: readonly string[]) => void),
+}));
+
+vi.mock('wxt/browser', () => ({
+  browser: { runtime: { onMessage: { addListener: vi.fn(), removeListener: vi.fn() } } },
+}));
+
+vi.mock('../../src/data/repository', () => ({
+  fetchDbSnapshot: mocks.fetchSnapshot,
+  watchDb: mocks.watchDb,
+}));
+
+vi.mock('../../src/stores/actions', () => ({
+  dispatchAndCommit: mocks.dispatchAndCommit,
+}));
+
+vi.mock('@/gemini/conversations', () => ({
+  GeminiApiError: class GeminiApiError extends Error {},
+  deleteConversation: vi.fn(async () => {}),
+  getConversation: vi.fn(async () => null),
+  listConversationPage: vi.fn(async () => ({
+    items: [],
+    total: 0,
+    offset: 0,
+    limit: 40,
+    cursor: null,
+  })),
+  patchConversation: vi.fn(async () => {}),
+  searchConversationPage: vi.fn(async () => ({
+    items: [],
+    total: 0,
+    offset: 0,
+    limit: 0,
+    cursor: null,
+  })),
+  detectRemovedSidebarIds: mocks.detectRemovedSidebarIds,
+  getSidebarSnapshot: mocks.getSidebarSnapshot,
+  isNativeHistoryGrowing: mocks.isNativeHistoryGrowing,
+  setOnCompleteHistoryReconciled: (
+    listener: ((account: string, staleIds: readonly string[]) => void) | null,
+  ) => {
+    mocks.listener = listener;
+  },
+}));
+
+vi.mock('../../src/app/surface-host', () => ({
+  createSurface: () => ({
+    host: document.createElement('div'),
+    shadow: {},
+    root: document.createElement('div'),
+    reactRoot: { render: vi.fn() },
+    destroy: vi.fn(),
+  }),
+  applyTheme: vi.fn(),
+}));
+
+vi.mock('../../src/app/overlay/App', () => ({ OverlayApp: () => null }));
+vi.mock('../../src/app/rail/App', () => ({ RailApp: () => null }));
+vi.mock('../../src/app/sidebar/App', () => ({ SidebarApp: () => null }));
+vi.mock('../../src/app/theme', () => ({
+  resolveTheme: () => 'light',
+  observeTheme: vi.fn(() => vi.fn()),
+}));
+
+import { boot } from '../../src/app/lifecycle';
+import { conversationQueryClient } from '../../src/features/conversations/query-client';
+import { conversationKeys } from '../../src/features/conversations/query-keys';
+
+function summary(id: string): ConversationSummary {
+  return {
+    id,
+    title: id,
+    createTime: null,
+    updateTime: null,
+    isArchived: false,
+    isStarred: false,
+    gizmoId: null,
+  };
+}
+
+function page(ids: string[]): ConversationPage {
+  return { items: ids.map(summary), total: ids.length, offset: 0, limit: 40, cursor: null };
+}
+
+function cachedIds(account: string): string[] {
+  const data = conversationQueryClient.getQueryData<{
+    pages: ConversationPage[];
+    pageParams: unknown[];
+  }>(conversationKeys.indexFor(account));
+  return data?.pages.flatMap((item) => item.items.map((conversation) => conversation.id)) ?? [];
+}
+
+describe('lifecycle complete-history reconciliation', () => {
+  beforeEach(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    document.body.innerHTML = '';
+    history.replaceState({}, '', '/');
+    mocks.listener = null;
+    mocks.fetchSnapshot.mockReset();
+    mocks.watchDb.mockReset();
+    mocks.watchDb.mockReturnValue(vi.fn());
+    mocks.dispatchAndCommit.mockClear();
+    mocks.detectRemovedSidebarIds.mockClear();
+    mocks.detectRemovedSidebarIds.mockReturnValue([]);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: [],
+      signature: '',
+      collapsed: false,
+      hasSidebar: false,
+    });
+  });
+
+  afterEach(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    document.body.innerHTML = '';
+    history.replaceState({}, '', '/');
+  });
+
+  it('unfiles and uncaches only the stale ids reported for that account', async () => {
+    const db: AnexoDb = createDefaultDb(1000);
+    db.revision = 10;
+    db.conversationFolders = { assignedA: 'folder-1', assignedB: 'folder-1' };
+    mocks.fetchSnapshot.mockResolvedValue(db);
+    conversationQueryClient.setQueryData(conversationKeys.indexFor('u/0'), {
+      pages: [page(['assignedA', 'assignedB'])],
+      pageParams: [null],
+    });
+    conversationQueryClient.setQueryData(conversationKeys.detail('assignedA'), {
+      id: 'assignedA',
+      title: 'assignedA',
+      messages: [],
+      createTime: null,
+      updateTime: null,
+    });
+
+    await boot();
+    await vi.waitFor(() => expect(mocks.listener).toBeTypeOf('function'));
+
+    mocks.listener!('u/0', ['assignedA']);
+    await vi.waitFor(() => expect(mocks.dispatchAndCommit).toHaveBeenCalledTimes(1));
+
+    expect(mocks.dispatchAndCommit).toHaveBeenCalledWith({
+      kind: 'conversation/move',
+      conversationId: 'assignedA',
+      folderId: null,
+    });
+    expect(cachedIds('u/0')).toEqual(['assignedB']);
+    expect(
+      conversationQueryClient.getQueryData(conversationKeys.detail('assignedA')),
+    ).toBeUndefined();
+    expect(db.conversationFolders).toHaveProperty('assignedB');
+
+    // A later complete history for the other account unfiles only that account's stale ids.
+    mocks.listener!('u/1', ['assignedB']);
+    await vi.waitFor(() => expect(mocks.dispatchAndCommit).toHaveBeenCalledTimes(2));
+    expect(mocks.dispatchAndCommit).toHaveBeenLastCalledWith({
+      kind: 'conversation/move',
+      conversationId: 'assignedB',
+      folderId: null,
+    });
+  });
+
+  it('does not diff sidebar removals across an account switch', async () => {
+    history.replaceState({}, '', '/u/0/app/current');
+    const db: AnexoDb = createDefaultDb(1000);
+    db.revision = 10;
+    mocks.fetchSnapshot.mockResolvedValue(db);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['account-a'],
+      signature: 'account-a:a',
+      collapsed: false,
+      hasSidebar: true,
+    });
+
+    await boot();
+    await vi.waitFor(() => expect(mocks.listener).toBeTypeOf('function'));
+    // Let the observer establish the account A baseline.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    mocks.detectRemovedSidebarIds.mockClear();
+    const invalidate = vi.spyOn(conversationQueryClient, 'invalidateQueries');
+
+    // Switch accounts; the DOM still holds the previous baseline for one tick.
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['account-b'],
+      signature: 'account-b:b',
+      collapsed: false,
+      hasSidebar: true,
+    });
+    history.replaceState({}, '', '/u/1/app/other');
+    document.body.appendChild(document.createElement('div'));
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(mocks.detectRemovedSidebarIds).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: conversationKeys.index });
+
+    // The next tick starts a fresh baseline from the new account's sidebar.
+    document.body.appendChild(document.createElement('div'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(mocks.detectRemovedSidebarIds).toHaveBeenCalledWith([], ['account-b'], false);
+    invalidate.mockRestore();
+  });
+});

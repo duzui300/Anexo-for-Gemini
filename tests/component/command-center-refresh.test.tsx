@@ -88,6 +88,7 @@ function ClosedOrganizerIndex() {
 
 afterEach(() => {
   cleanup();
+  history.replaceState({}, '', '/');
 });
 
 describe('CommandCenter refreshHistory', () => {
@@ -110,7 +111,30 @@ describe('CommandCenter refreshHistory', () => {
 
     await waitFor(() => expect(mocks.listConversationPage).toHaveBeenCalledTimes(1));
     expect(mocks.resetHistoryReveal).toHaveBeenCalledTimes(1);
-    expect(client.getQueryData(conversationKeys.index)).toEqual({
+    expect(client.getQueryData(conversationKeys.indexFor('default'))).toEqual({
+      pages: [{ items: [], total: 0, offset: 0, limit: 40, cursor: null }],
+      pageParams: [null],
+    });
+  });
+
+  it('refreshes the account that is open now', async () => {
+    history.replaceState({}, '', '/u/2/app/current');
+    const client = new QueryClient({
+      defaultOptions: { queries: { staleTime: 0, retry: false } },
+    });
+    useUiStore.setState({ commandCenterSection: 'about' });
+
+    render(
+      <QueryClientProvider client={client}>
+        <ClosedOrganizerIndex />
+        <CommandCenter onClose={() => {}} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screenButton(t('settings.refreshHistory')));
+
+    await waitFor(() => expect(mocks.listConversationPage).toHaveBeenCalledTimes(1));
+    expect(client.getQueryData(conversationKeys.indexFor('u/2'))).toEqual({
       pages: [{ items: [], total: 0, offset: 0, limit: 40, cursor: null }],
       pageParams: [null],
     });

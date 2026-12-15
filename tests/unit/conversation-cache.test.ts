@@ -30,6 +30,7 @@ vi.mock('wxt/browser', () => ({
 }));
 
 import {
+  cachedConversationAccount,
   cachedConversationSummaries,
   clearConversationCache,
   forgetConversations,
@@ -122,8 +123,8 @@ describe('forgetConversations and retainConversations', () => {
   it('retains only live conversations when complete history is reconciled', async () => {
     seedStorage({
       'anexo:gemini-conversation-cache': {
-        a: { id: 'a', title: 'Chat A', lastSeen: 1000 },
-        ghost: { id: 'ghost', title: 'Old Deleted Chat', lastSeen: 2000 },
+        a: { id: 'a', title: 'Chat A', lastSeen: 1000, account: 'default' },
+        ghost: { id: 'ghost', title: 'Old Deleted Chat', lastSeen: 2000, account: 'default' },
       },
     });
 
@@ -137,5 +138,139 @@ describe('forgetConversations and retainConversations', () => {
       'a',
       'ghost',
     ]);
+  });
+});
+
+describe('account-scoped conversation cache', () => {
+  function seedStorage(initial: Record<string, unknown> = {}) {
+    for (const key of Object.keys(mockState.store)) delete mockState.store[key];
+    for (const [k, v] of Object.entries(initial)) mockState.store[k] = structuredClone(v);
+  }
+
+  function storedCache(): Record<string, Record<string, unknown>> {
+    return mockState.store['anexo:gemini-conversation-cache'] as Record<
+      string,
+      Record<string, unknown>
+    >;
+  }
+
+  afterEach(async () => {
+    await clearConversationCache();
+    seedStorage();
+    history.replaceState({}, '', '/');
+    vi.useRealTimers();
+  });
+
+  it('keeps conversations from two accounts side by side', async () => {
+    await rememberConversations([summary('a', 'Chat A')], 'u/0');
+    await rememberConversations([summary('b', 'Chat B')], 'u/1');
+
+    const all = await cachedConversationSummaries();
+    expect(all.map((item) => [item.id, item.account]).sort()).toEqual([
+      ['a', 'u/0'],
+      ['b', 'u/1'],
+    ]);
+    expect((await cachedConversationSummaries('u/1')).map((item) => item.id)).toEqual(['b']);
+    expect((await cachedConversationSummaries('b/0')).map((item) => item.id)).toEqual([]);
+  });
+
+  it('prunes only the current account and preserves other accounts and legacy entries', async () => {
+    seedStorage({
+      'anexo:gemini-conversation-cache': {
+        legacy: { id: 'legacy', title: 'Legacy', lastSeen: 4000 },
+        stale: { id: 'stale', title: 'Stale A', lastSeen: 3000, account: 'u/0' },
+        live: { id: 'live', title: 'Live A', lastSeen: 2000, account: 'u/0' },
+        other: { id: 'other', title: 'Other B', lastSeen: 1000, account: 'u/1' },
+      },
+    });
+
+    const pruned = await retainConversations(new Set(['live']), 'u/0');
+    expect(pruned).toEqual(['stale']);
+    expect((await cachedConversationSummaries()).map((item) => item.id).sort()).toEqual([
+      'legacy',
+      'live',
+      'other',
+    ]);
+  });
+
+  it('scopes explicit deletion to the given account', async () => {
+    seedStorage({
+      'anexo:gemini-conversation-cache': {
+        legacy: { id: 'legacy', title: 'Legacy', lastSeen: 3000 },
+        a: { id: 'a', title: 'Chat A', lastSeen: 2000, account: 'u/0' },
+        b: { id: 'b', title: 'Chat B', lastSeen: 1000, account: 'u/1' },
+      },
+    });
+
+    const removed = await forgetConversations(['a', 'b', 'legacy'], 'u/0');
+    expect(removed).toEqual(['a']);
+    expect((await cachedConversationSummaries()).map((item) => item.id).sort()).toEqual([
+      'b',
+      'legacy',
+    ]);
+  });
+
+  it('does not attribute legacy entries to an account and upgrades them when seen live', async () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    seedStorage({
+      'anexo:gemini-conversation-cache': {
+        legacy: { id: 'legacy', title: 'Same title', lastSeen: now },
+      },
+    });
+
+    expect((await cachedConversationSummaries())[0]?.account).toBeUndefined();
+    expect(await cachedConversationAccount('legacy')).toBeUndefined();
+    expect(await cachedConversationAccount('missing')).toBeUndefined();
+
+    // Seeing the same conversation live proves which account owns the legacy entry.
+    await rememberConversations([summary('legacy', 'Same title')], 'u/0');
+    expect(await cachedConversationAccount('legacy')).toBe('u/0');
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(storedCache().legacy).toMatchObject({ account: 'u/0' });
+  });
+
+  it('preserves legacy entries across reads and flushes', async () => {
+    vi.useFakeTimers();
+    seedStorage({
+      'anexo:gemini-conversation-cache': {
+        legacy: { id: 'legacy', title: 'Legacy', lastSeen: 1000 },
+      },
+    });
+
+    await rememberConversations([summary('fresh', 'Fresh A')], 'u/0');
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const stored = storedCache();
+    expect(stored.legacy).toEqual({ id: 'legacy', title: 'Legacy', lastSeen: 1000 });
+    expect(stored.fresh).toMatchObject({ account: 'u/0' });
+  });
+
+  it('caps each account separately instead of evicting one account with another', async () => {
+    vi.useFakeTimers();
+    const seeded: Record<string, unknown> = {};
+    for (let index = 0; index < 501; index += 1) {
+      seeded[`a${index}`] = {
+        id: `a${index}`,
+        title: `Chat A${index}`,
+        lastSeen: 1000 + index,
+        account: 'u/0',
+      };
+    }
+    seeded.b0 = { id: 'b0', title: 'Chat B0', lastSeen: 1, account: 'u/1' };
+    seedStorage({ 'anexo:gemini-conversation-cache': seeded });
+
+    await rememberConversations([summary('a500', 'Chat A500')], 'u/0');
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const stored = storedCache();
+    const accountCounts: Record<string, number> = {};
+    for (const entry of Object.values(stored)) {
+      const account = String(entry.account);
+      accountCounts[account] = (accountCounts[account] ?? 0) + 1;
+    }
+    expect(accountCounts).toEqual({ 'u/0': 500, 'u/1': 1 });
+    expect(stored.b0).toMatchObject({ id: 'b0', account: 'u/1' });
   });
 });
