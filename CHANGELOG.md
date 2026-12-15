@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-15
+
+### Added
+
+- Multi-account support: conversation titles, sidebar reconciliation, and index/search query caches are scoped to the active Gemini account (`/u/<n>` or `/b/<n>`). Conversations from every signed-in account stay listed together, keep their folder assignments, and open in the account that owns them.
+
+### Fixed
+
+- Prompt and context budgets keep the newest conversation, optimizer, side-chat, and Session Copilot turns when input is clipped instead of dropping the newest messages.
+- The Gemini adapter recognizes Island UI message ids and positional turns, metadata attributes on wrappers, `/b/<n>` account prefixes, and disjoint one-item account switches; SSE handling treats content types case-insensitively and keeps reading trailing usage chunks after `finish_reason`.
+- Sidebar history paging no longer treats a slow scroll batch as complete history, so a timeout cannot prune cached conversations or folder assignments for the active account.
+- Resetting data clears the persisted conversation cache; the background guard rejects AI settings patches nested in `batch/apply`; Command Center refreshes the index while the organizer is closed; Notes no longer reopens a composer target from another conversation; lifecycle teardown is idempotent.
+- Session Copilot receipt Undo removes its toast undo entry, command and prompt palettes ignore Enter used to commit IME text, and the AI stream reports a synchronous port failure instead of sticking in `streaming`.
+
 ## [0.3.7] - 2026-12-12
 
 ### Fixed
