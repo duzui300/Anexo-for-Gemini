@@ -207,6 +207,48 @@ describe('message helpers', () => {
     expect(getTurnIndex(first!)).toBe(0);
     expect(getTurnIndex(second!)).toBe(1);
   });
+
+  it('produces and resolves deterministic positional ids on Island UI', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-test-id="user-query">
+          <div data-testid="user-prompt-content"><p>Hello</p></div>
+        </section>
+        <section data-test-id="model-response">
+          <div><p>Island answer</p></div>
+        </section>
+      </declared-route-island-page>
+    `;
+    const nodes = getMessageNodes();
+    expect(getMessageId(nodes[0]!)).toBe('turn-0:user');
+    expect(getMessageId(nodes[1]!)).toBe('turn-1:assistant');
+    expect(getMessageElement('turn-0:user')).toBe(nodes[0]);
+    expect(getMessageElement('turn-1:assistant')).toBe(nodes[1]);
+    expect(probeCapabilities().messageIds).toBe(true);
+  });
+
+  it('uses DOM message attributes and resolves them back to message nodes', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-test-id="user-query" data-message-id="msg-user-1">
+          <div data-testid="user-prompt-content"><p>Hello</p></div>
+        </section>
+        <section data-test-id="model-response">
+          <div data-ve-uid="ve-assistant-1"><p>Answer</p></div>
+        </section>
+        <section data-test-id="user-query" data-turn-id="turn-id-2">
+          <div data-testid="user-prompt-content"><p>Follow up</p></div>
+        </section>
+      </declared-route-island-page>
+    `;
+    const nodes = getMessageNodes();
+    expect(getMessageId(nodes[0]!)).toBe('msg-user-1');
+    expect(getMessageId(nodes[1]!)).toBe('ve-assistant-1');
+    expect(getMessageId(nodes[2]!)).toBe('turn-id-2');
+    expect(getMessageElement('msg-user-1')).toBe(nodes[0]);
+    expect(getMessageElement('ve-assistant-1')).toBe(nodes[1]);
+    expect(getMessageElement('turn-id-2')).toBe(nodes[2]);
+  });
 });
 
 describe('sidebar helpers', () => {

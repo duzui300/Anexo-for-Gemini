@@ -28,6 +28,15 @@ describe('normalizeBaseUrl', () => {
     );
     expect(() => normalizeBaseUrl('http://[::1]:11434/v1')).toThrow(/HTTPS/);
   });
+
+  it('rejects trailing-dot aliases of gemini.google.com', () => {
+    expect(() => normalizeBaseUrl('https://gemini.google.com./v1')).toThrow(
+      /gemini\.google\.com/i,
+    );
+    expect(() => normalizeBaseUrl('https://API.GEMINI.GOOGLE.COM../v1')).toThrow(
+      /gemini\.google\.com/i,
+    );
+  });
 });
 
 describe('provider URLs', () => {

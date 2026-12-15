@@ -441,6 +441,7 @@ describe('detectRemovedSidebarIds', () => {
   it('ignores bulk DOM clears and completely disjoint lists', () => {
     expect(detectRemovedSidebarIds(['a', 'b', 'c'], [], false)).toEqual([]);
     expect(detectRemovedSidebarIds(['a', 'b'], ['x', 'y'], false)).toEqual([]);
+    expect(detectRemovedSidebarIds(['a'], ['x'], false)).toEqual([]);
   });
 
   it('returns empty when history grows or stays unchanged', () => {
