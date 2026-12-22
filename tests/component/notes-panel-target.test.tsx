@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { createDefaultDb } from '../../src/data/defaults';
 import type { ConversationDetail } from '../../src/types/conversation';
 
@@ -79,10 +79,6 @@ beforeEach(() => {
       anchorText: 'Another conversation target',
     },
   });
-});
-
-afterEach(() => {
-  cleanup();
 });
 
 describe('NotesPanel note target', () => {

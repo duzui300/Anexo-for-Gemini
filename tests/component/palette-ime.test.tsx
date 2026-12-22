@@ -1,5 +1,5 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { PromptPalette } from '../../src/app/overlay/PromptPalette';
 import { CommandPalette } from '../../src/app/overlay/CommandPalette';
 import { createDefaultDb } from '../../src/data/defaults';
@@ -62,32 +62,12 @@ function seedStores(): void {
     updatedAt: 1,
   };
   useDbStore.setState({ db, hydrated: true, error: null });
-  useUiStore.setState({
-    promptPaletteOpen: false,
-    paletteOpen: false,
-    commandCenterOpen: false,
-    boardOpen: false,
-    optimizerOpen: false,
-  });
 }
-
-beforeAll(() => {
-  Object.defineProperty(Element.prototype, 'scrollIntoView', {
-    value: vi.fn(),
-    writable: true,
-    configurable: true,
-  });
-});
 
 beforeEach(() => {
   history.replaceState({}, '', '/app');
   seedStores();
   mocks.setComposerText.mockClear();
-});
-
-afterEach(() => {
-  cleanup();
-  document.body.innerHTML = '';
 });
 
 describe('palette IME composition', () => {
