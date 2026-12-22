@@ -40,12 +40,16 @@ function formatSnapshot(snapshot: SessionAgentSnapshot): string {
   const folderById = new Map(snapshot.folders.map((folder) => [folder.id, folder]));
 
   const folderLines = snapshot.folders.slice(0, MAX_FOLDERS).map((folder) => {
-    const parent = folder.parentId ? (folderById.get(folder.parentId)?.name ?? folder.parentId) : 'root';
+    const parent = folder.parentId
+      ? (folderById.get(folder.parentId)?.name ?? folder.parentId)
+      : 'root';
     return `${folder.id} | ${folder.name} | parent:${parent} | color:${folder.color ?? 'default'}`;
   });
 
   const sessionLines = snapshot.conversations.slice(0, MAX_CONVERSATIONS).map((conv) => {
-    const folderName = conv.folderId ? (folderById.get(conv.folderId)?.name ?? conv.folderId) : 'unfiled';
+    const folderName = conv.folderId
+      ? (folderById.get(conv.folderId)?.name ?? conv.folderId)
+      : 'unfiled';
     const meta: string[] = [`folder:${folderName}`];
     if (conv.noteCount > 0) meta.push(`notes:${conv.noteCount}`);
     if (conv.bookmarkCount > 0) meta.push(`bookmarks:${conv.bookmarkCount}`);
