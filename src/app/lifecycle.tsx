@@ -6,10 +6,12 @@ import {
   detectRemovedSidebarIds,
   getSidebarSnapshot,
   isNativeHistoryGrowing,
+  resetHistoryReveal,
   setOnCompleteHistoryReconciled,
+  syncAccountEpoch,
 } from '@/gemini/conversations';
 import { createDebouncedObserver } from '@/gemini/observers';
-import { currentAccountKey } from '@/gemini/navigation';
+import { accountKeyFromPath, currentAccountKey, onLocationChange } from '@/gemini/navigation';
 import { getConversationId, getMessageNodes } from '@/gemini/selectors';
 import type { DbCommand } from '@/data/commands';
 import { fetchDbSnapshot, watchDb } from '@/data/repository';
@@ -173,6 +175,46 @@ export async function boot(ctx?: BootContext): Promise<void> {
       initialSnapshot.hasSidebar && !initialSnapshot.collapsed ? initialSnapshot.ids : [];
     let pendingIndexInvalidation = false;
     let currentAccount = currentAccountKey();
+    let deferredSwitchBaselineIds: string[] | null = null;
+    let skipNextSidebarDiff = false;
+    syncAccountEpoch(currentAccount);
+
+    const sameSidebarIds = (a: readonly string[], b: readonly string[]): boolean => {
+      if (a.length === 0 || a.length !== b.length) return false;
+      const set = new Set(a);
+      return b.every((id) => set.has(id));
+    };
+
+    const handleAccountChange = (nextAccount: string) => {
+      if (nextAccount === currentAccount) return;
+      // Sidebar rows and assignments from the previous account say nothing
+      // about this one. Reset the diff baselines instead of reconciling them.
+      const previousBaselineIds = lastExpandedSidebarIds;
+      currentAccount = nextAccount;
+      lastExpandedSidebarIds = [];
+      lastSidebarSig = '';
+      lastTranscriptSig = '';
+      pendingIndexInvalidation = false;
+      skipNextSidebarDiff = true;
+      resetHistoryReveal();
+      syncAccountEpoch(nextAccount, previousBaselineIds);
+      void conversationQueryClient.cancelQueries({ queryKey: conversationKeys.index });
+      void conversationQueryClient.cancelQueries({ queryKey: conversationKeys.searchPrefix });
+
+      const snapshot = getSidebarSnapshot();
+      if (sameSidebarIds(previousBaselineIds, snapshot.ids)) {
+        // Gemini updated the URL before swapping bard-sidenav rows. Defer the
+        // first post-switch live scrape until outgoing rows clear or swap.
+        deferredSwitchBaselineIds = previousBaselineIds;
+        return;
+      }
+      deferredSwitchBaselineIds = null;
+      void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
+    };
+
+    const unsubscribeLocation = onLocationChange((next) => {
+      handleAccountChange(accountKeyFromPath(next.pathname));
+    });
 
     const unfileRemovedConversations = (ids: readonly string[]) => {
       const assigned = useDbStore.getState().db.conversationFolders;
@@ -213,14 +255,21 @@ export async function boot(ctx?: BootContext): Promise<void> {
       () => {
         const account = currentAccountKey();
         if (account !== currentAccount) {
-          // Sidebar rows and assignments from the previous account say nothing
-          // about this one. Reset the diff baselines instead of reconciling them.
-          currentAccount = account;
-          lastExpandedSidebarIds = [];
-          lastSidebarSig = '';
-          lastTranscriptSig = '';
-          pendingIndexInvalidation = false;
+          handleAccountChange(account);
+          return;
+        }
+        const snapshot = getSidebarSnapshot();
+        if (deferredSwitchBaselineIds !== null) {
+          if (sameSidebarIds(deferredSwitchBaselineIds, snapshot.ids)) {
+            return;
+          }
+          deferredSwitchBaselineIds = null;
+          skipNextSidebarDiff = false;
           void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
+          return;
+        }
+        if (skipNextSidebarDiff) {
+          skipNextSidebarDiff = false;
           return;
         }
         const id = getConversationId();
@@ -236,7 +285,6 @@ export async function boot(ctx?: BootContext): Promise<void> {
             });
           }
         }
-        const snapshot = getSidebarSnapshot();
         const historyGrowing = isNativeHistoryGrowing();
         if (!historyGrowing) {
           const removedIds = detectRemovedSidebarIds(
@@ -319,6 +367,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
       booted = false;
       window.removeEventListener('pagehide', onPageHide);
       setOnCompleteHistoryReconciled(null);
+      unsubscribeLocation();
       domObserver.stop();
       unsubscribeUi();
       unsubscribeDb();

@@ -25,8 +25,8 @@ const PAGE_SIZE = 40;
 export function conversationIndexQueryOptions(account: string) {
   return {
     queryKey: conversationKeys.indexFor(account),
-    queryFn: ({ pageParam }: { pageParam: string | null }) =>
-      listConversationPage({ cursor: pageParam, limit: PAGE_SIZE }),
+    queryFn: ({ pageParam, signal }: { pageParam: string | null; signal?: AbortSignal }) =>
+      listConversationPage({ cursor: pageParam, limit: PAGE_SIZE, account, signal }),
     initialPageParam: null as string | null,
     // The adapter returns the id of the last item it handed out; the next page
     // starts after it. Ids survive Gemini re-ordering or growing its list.
@@ -52,7 +52,8 @@ export function useConversationSearch(query: string) {
   const trimmed = query.trim();
   return useInfiniteQuery({
     queryKey: conversationKeys.searchFor(account, trimmed),
-    queryFn: ({ pageParam }) => searchConversationPage(trimmed, pageParam),
+    queryFn: ({ pageParam, signal }) =>
+      searchConversationPage(trimmed, pageParam, { account, signal }),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.cursor ?? undefined,
     enabled: trimmed.length > 0,

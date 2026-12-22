@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   })),
   detectRemovedSidebarIds: vi.fn(() => [] as string[]),
   isNativeHistoryGrowing: vi.fn(() => false),
+  resetHistoryReveal: vi.fn(),
+  syncAccountEpoch: vi.fn(() => 0),
   listener: null as null | ((account: string, staleIds: readonly string[]) => void),
 }));
 
@@ -59,6 +61,8 @@ vi.mock('@/gemini/conversations', () => ({
   detectRemovedSidebarIds: mocks.detectRemovedSidebarIds,
   getSidebarSnapshot: mocks.getSidebarSnapshot,
   isNativeHistoryGrowing: mocks.isNativeHistoryGrowing,
+  resetHistoryReveal: mocks.resetHistoryReveal,
+  syncAccountEpoch: mocks.syncAccountEpoch,
   setOnCompleteHistoryReconciled: (
     listener: ((account: string, staleIds: readonly string[]) => void) | null,
   ) => {
@@ -128,6 +132,8 @@ describe('lifecycle complete-history reconciliation', () => {
     mocks.detectRemovedSidebarIds.mockReturnValue([]);
     mocks.isNativeHistoryGrowing.mockReset();
     mocks.isNativeHistoryGrowing.mockReturnValue(false);
+    mocks.resetHistoryReveal.mockClear();
+    mocks.syncAccountEpoch.mockClear();
     mocks.getSidebarSnapshot.mockReturnValue({
       ids: [],
       signature: '',
@@ -348,5 +354,115 @@ describe('lifecycle complete-history reconciliation', () => {
     sidenav.classList.add('collapsed');
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(mocks.detectRemovedSidebarIds).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets baselines, calls resetHistoryReveal, and cancels active index/search queries immediately on onLocationChange', async () => {
+    history.replaceState({}, '', '/u/0/app/current');
+    const db: AnexoDb = createDefaultDb(1000);
+    db.revision = 10;
+    mocks.fetchSnapshot.mockResolvedValue(db);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['account-a'],
+      signature: 'account-a:a',
+      collapsed: false,
+      hasSidebar: true,
+    });
+
+    await boot();
+    await vi.waitFor(() => expect(mocks.listener).toBeTypeOf('function'));
+    mocks.resetHistoryReveal.mockClear();
+    mocks.syncAccountEpoch.mockClear();
+
+    const cancelSpy = vi.spyOn(conversationQueryClient, 'cancelQueries');
+    let indexAborted = false;
+    let searchAborted = false;
+
+    const indexFetch = conversationQueryClient
+      .fetchInfiniteQuery({
+        queryKey: conversationKeys.indexFor('u/0'),
+        initialPageParam: null as string | null,
+        queryFn: ({ signal }) =>
+          new Promise<ConversationPage>((resolve) => {
+            signal.addEventListener('abort', () => {
+              indexAborted = true;
+              resolve(page([]));
+            });
+          }),
+      })
+      .catch(() => {});
+    const searchFetch = conversationQueryClient
+      .fetchInfiniteQuery({
+        queryKey: conversationKeys.searchFor('u/0', 'hello'),
+        initialPageParam: null as string | null,
+        queryFn: ({ signal }) =>
+          new Promise<ConversationPage>((resolve) => {
+            signal.addEventListener('abort', () => {
+              searchAborted = true;
+              resolve(page([]));
+            });
+          }),
+      })
+      .catch(() => {});
+
+    // Swap snapshot to account-b and fire location change synchronously (no 400ms wait).
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['account-b'],
+      signature: 'account-b:b',
+      collapsed: false,
+      hasSidebar: true,
+    });
+    history.replaceState({}, '', '/u/1/app/other');
+    window.dispatchEvent(new Event('wxt:locationchange'));
+
+    expect(mocks.resetHistoryReveal).toHaveBeenCalledTimes(1);
+    expect(mocks.syncAccountEpoch).toHaveBeenCalledWith('u/1', ['account-a']);
+    expect(cancelSpy).toHaveBeenCalledWith({ queryKey: conversationKeys.index });
+    expect(cancelSpy).toHaveBeenCalledWith({ queryKey: conversationKeys.searchPrefix });
+    expect(indexAborted).toBe(true);
+    expect(searchAborted).toBe(true);
+
+    await Promise.all([indexFetch, searchFetch]);
+    cancelSpy.mockRestore();
+  });
+
+  it('defers post-switch index invalidation while sidebar rows still match the previous account baseline', async () => {
+    history.replaceState({}, '', '/u/0/app/current');
+    const db: AnexoDb = createDefaultDb(1000);
+    db.revision = 10;
+    mocks.fetchSnapshot.mockResolvedValue(db);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['a1', 'a2'],
+      signature: 'a1:A1|a2:A2',
+      collapsed: false,
+      hasSidebar: true,
+    });
+
+    await boot();
+    await vi.waitFor(() => expect(mocks.listener).toBeTypeOf('function'));
+    const invalidate = vi.spyOn(conversationQueryClient, 'invalidateQueries');
+
+    // URL changes to u/1 while bard-sidenav still renders u/0's rows.
+    history.replaceState({}, '', '/u/1/app/next');
+    window.dispatchEvent(new Event('wxt:locationchange'));
+
+    expect(mocks.resetHistoryReveal).toHaveBeenCalledTimes(1);
+    expect(invalidate).not.toHaveBeenCalled();
+
+    // DOM mutation while rows STILL match previous account baseline keeps invalidation deferred.
+    document.body.appendChild(document.createElement('div'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(invalidate).not.toHaveBeenCalled();
+
+    // Once Gemini swaps sidebar rows to u/1's chats, invalidation fires.
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['b1'],
+      signature: 'b1:B1',
+      collapsed: false,
+      hasSidebar: true,
+    });
+    document.body.appendChild(document.createElement('div'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: conversationKeys.index });
+    invalidate.mockRestore();
   });
 });

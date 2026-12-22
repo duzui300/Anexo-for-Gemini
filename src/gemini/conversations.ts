@@ -51,6 +51,17 @@ export interface ConversationListOptions {
   /** Id of the last item already returned; the next page starts after it. */
   cursor?: string | null;
   archived?: boolean;
+  /** Target account key for this read; defaults to currentAccountKey(). */
+  account?: string;
+  /** Abort signal forwarded from React Query to cancel stale reads. */
+  signal?: AbortSignal;
+}
+
+export interface ConversationSearchOptions {
+  /** Target account key for this read; defaults to currentAccountKey(). */
+  account?: string;
+  /** Abort signal forwarded from React Query to cancel stale reads. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -257,19 +268,43 @@ function sidebarCollapseButton(): HTMLElement | null {
   );
 }
 
-function waitForHistoryRows(): Promise<boolean> {
+function waitForHistoryRows(guard?: ReadGuard): Promise<boolean> {
   return new Promise((resolve) => {
     const deadline = Date.now() + HISTORY_REVEAL_TIMEOUT_MS;
+    let timer: number | null = null;
+    let done = false;
+    const finish = (value: boolean) => {
+      if (done) return;
+      done = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      guard?.signal?.removeEventListener('abort', onAbort);
+      resolve(value);
+    };
+    const onAbort = () => finish(false);
+    if (guard?.signal) {
+      if (guard.signal.aborted) {
+        finish(false);
+        return;
+      }
+      guard.signal.addEventListener('abort', onAbort, { once: true });
+    }
     const check = () => {
+      if (guard && !isReadValid(guard)) {
+        finish(false);
+        return;
+      }
       if (scrapeSidebarItems().length > 0) {
-        resolve(true);
+        finish(true);
         return;
       }
       if (Date.now() >= deadline) {
-        resolve(false);
+        finish(false);
         return;
       }
-      window.setTimeout(check, HISTORY_REVEAL_POLL_MS);
+      timer = window.setTimeout(check, HISTORY_REVEAL_POLL_MS);
     };
     check();
   });
@@ -317,12 +352,17 @@ function restoreRailSoon(delayMs: number): void {
  * mounted after the collapse, so one successful attempt per page load is enough.
  * Returns false only when the shell is not ready, letting a later query retry.
  */
-async function revealSidebarHistory(): Promise<boolean> {
+async function revealSidebarHistory(guard?: ReadGuard): Promise<boolean> {
+  if (guard && !isReadValid(guard)) return false;
   const sidebars = Array.from(document.querySelectorAll<HTMLElement>('bard-sidenav'));
   if (sidebars.length === 0) return false;
   if (!collapsedSidebar()) return true;
   if (!expandRailForHistory()) return false;
-  const found = await waitForHistoryRows();
+  const found = await waitForHistoryRows(guard);
+  if (guard && !isReadValid(guard)) {
+    restoreRailNow();
+    return false;
+  }
   const expanded = !collapsedSidebar();
   // The click did not expand anything; do not touch whatever else it opened.
   if (!found && !expanded) {
@@ -334,7 +374,7 @@ async function revealSidebarHistory(): Promise<boolean> {
     await new Promise((resolve) => window.setTimeout(resolve, 120));
   }
   restoreRailNow();
-  return true;
+  return !guard || isReadValid(guard);
 }
 
 /** The native history list Gemini scrolls to render older rows. */
@@ -351,19 +391,43 @@ function nativeHistoryScroller(): HTMLElement | null {
   return null;
 }
 
-function waitForMoreHistoryRows(previous: number): Promise<boolean> {
+function waitForMoreHistoryRows(previous: number, guard?: ReadGuard): Promise<boolean> {
   return new Promise((resolve) => {
     const deadline = Date.now() + HISTORY_SCROLL_TIMEOUT_MS;
+    let timer: number | null = null;
+    let done = false;
+    const finish = (value: boolean) => {
+      if (done) return;
+      done = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      guard?.signal?.removeEventListener('abort', onAbort);
+      resolve(value);
+    };
+    const onAbort = () => finish(false);
+    if (guard?.signal) {
+      if (guard.signal.aborted) {
+        finish(false);
+        return;
+      }
+      guard.signal.addEventListener('abort', onAbort, { once: true });
+    }
     const check = () => {
+      if (guard && !isReadValid(guard)) {
+        finish(false);
+        return;
+      }
       if (scrapeSidebarItems().length > previous) {
-        resolve(true);
+        finish(true);
         return;
       }
       if (Date.now() >= deadline) {
-        resolve(false);
+        finish(false);
         return;
       }
-      window.setTimeout(check, HISTORY_REVEAL_POLL_MS);
+      timer = window.setTimeout(check, HISTORY_REVEAL_POLL_MS);
     };
     check();
   });
@@ -377,7 +441,8 @@ type OlderHistoryResult = 'grew' | 'exhausted' | 'unavailable';
  * Anexo page can read the older conversations. One batch per call lets the
  * organizer's sentinel page naturally instead of blocking on the whole history.
  */
-async function loadOlderHistory(): Promise<OlderHistoryResult> {
+async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> {
+  if (guard && !isReadValid(guard)) return 'unavailable';
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'unavailable';
   // A batch is in flight; postpone any pending restore of the native rail.
   if (railRestoreTimer !== null) {
@@ -391,6 +456,10 @@ async function loadOlderHistory(): Promise<OlderHistoryResult> {
       return expanded && scrapeSidebarItems().length > 0 ? 'exhausted' : 'unavailable';
     }
     await new Promise((resolve) => window.setTimeout(resolve, 250));
+    if (guard && !isReadValid(guard)) {
+      restoreRailSoon(0);
+      return 'unavailable';
+    }
     scroller = nativeHistoryScroller();
     if (!scroller) {
       const expanded = !collapsedSidebar() && scrapeSidebarItems().length > 0;
@@ -405,10 +474,14 @@ async function loadOlderHistory(): Promise<OlderHistoryResult> {
   try {
     scroller.scrollTop = scroller.scrollHeight;
     scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
-    grew = await waitForMoreHistoryRows(previous);
-    if (grew) nativeHistoryGrowthUntil = Date.now() + 2_000;
+    grew = await waitForMoreHistoryRows(previous, guard);
+    if (grew && (!guard || isReadValid(guard))) nativeHistoryGrowthUntil = Date.now() + 2_000;
   } finally {
     nativeHistoryGrowingDepth = Math.max(0, nativeHistoryGrowingDepth - 1);
+  }
+  if (guard && !isReadValid(guard)) {
+    restoreRailSoon(0);
+    return 'unavailable';
   }
   // Keep the rail open while the user pages through history, then restore the
   // collapsed state after a quiet moment.
@@ -419,11 +492,77 @@ async function loadOlderHistory(): Promise<OlderHistoryResult> {
   return 'unavailable';
 }
 
+let accountEpoch = 0;
+let trackedAccount: string | null = null;
+let deferredBaseline: { account: string; ids: ReadonlySet<string> } | null = null;
 let revealAttempted = false;
 let nativeHistoryGrowingDepth = 0;
 let nativeHistoryGrowthUntil = 0;
 let onCompleteHistoryReconciled: ((account: string, staleIds: readonly string[]) => void) | null =
   null;
+
+interface ReadGuard {
+  account: string;
+  epoch: number;
+  signal?: AbortSignal;
+}
+
+/**
+ * Sync the monotonic account epoch with the active account key, incrementing
+ * whenever the account changes. Optionally records the outgoing account's
+ * sidebar row ids so a pre-swap live scrape does not tag them under the new
+ * account.
+ */
+export function syncAccountEpoch(
+  account: string = currentAccountKey(),
+  previousBaselineIds?: readonly string[],
+): number {
+  if (trackedAccount === null) {
+    trackedAccount = account;
+  } else if (trackedAccount !== account) {
+    trackedAccount = account;
+    accountEpoch += 1;
+    deferredBaseline =
+      previousBaselineIds && previousBaselineIds.length > 0
+        ? { account, ids: new Set(previousBaselineIds) }
+        : null;
+  }
+  return accountEpoch;
+}
+
+/** Current monotonic account epoch after syncing with the active location. */
+export function getAccountEpoch(): number {
+  return syncAccountEpoch();
+}
+
+function isReadValid(guard: ReadGuard): boolean {
+  if (guard.signal?.aborted) return false;
+  const activeAccount = currentAccountKey();
+  const activeEpoch = syncAccountEpoch(activeAccount);
+  return activeAccount === guard.account && activeEpoch === guard.epoch;
+}
+
+function sameIdSet(expected: ReadonlySet<string>, actual: readonly string[]): boolean {
+  return (
+    expected.size > 0 && actual.length === expected.size && actual.every((id) => expected.has(id))
+  );
+}
+
+function isDeferredPostSwitchScrape(account: string): boolean {
+  if (!deferredBaseline) return false;
+  if (deferredBaseline.account !== account) {
+    deferredBaseline = null;
+    return false;
+  }
+  const sidebarIds = scrapeSidebarItems().map((item) => item.id);
+  if (sameIdSet(deferredBaseline.ids, sidebarIds)) return true;
+  deferredBaseline = null;
+  return false;
+}
+
+function emptyPage(offset: number, limit: number): ConversationPage {
+  return { items: [], total: 0, offset, limit, cursor: null };
+}
 
 /**
  * Subscribe to complete-history reconciliation when native paging reaches the
@@ -532,12 +671,16 @@ function collectConversationSummaries(): ConversationSummary[] {
  * The sync view of history, plus one attempt to expand Gemini's collapsed
  * native sidebar so its rows can be read. Cached titles cover later loads.
  */
-async function collectLiveSummaries(): Promise<ConversationSummary[]> {
+async function collectLiveSummaries(guard?: ReadGuard): Promise<ConversationSummary[]> {
   const initial = collectConversationSummaries();
   // The active transcript adds one summary even when the sidebar shows none,
   // so decide on the rendered sidebar rows alone.
   if (scrapeSidebarItems().length > 0 || revealAttempted) return initial;
-  if (await revealSidebarHistory()) revealAttempted = true;
+  if (guard && !isReadValid(guard)) return [];
+  if ((await revealSidebarHistory(guard)) && (!guard || isReadValid(guard))) {
+    revealAttempted = true;
+  }
+  if (guard && !isReadValid(guard)) return [];
   return collectConversationSummaries();
 }
 
@@ -546,27 +689,46 @@ export async function listConversationPage(
 ): Promise<ConversationPage> {
   const limit = options.limit ?? 20;
   const startOffset = options.offset ?? 0;
-  const account = currentAccountKey();
+  const activeAccount = currentAccountKey();
+  const startEpoch = syncAccountEpoch(activeAccount);
+  const account = options.account ?? activeAccount;
+  const guard: ReadGuard = { account, epoch: startEpoch, signal: options.signal };
+  if (!isReadValid(guard)) return emptyPage(startOffset, limit);
+
   const hasSidebar = document.querySelector('bard-sidenav') !== null;
-  let live = withAccount(await collectLiveSummaries(), account);
+  const liveRaw = await collectLiveSummaries(guard);
+  if (!isReadValid(guard)) return emptyPage(startOffset, limit);
+
+  let live = withAccount(liveRaw, account);
   let loadedMore = false;
   let historyExhausted = false;
   if ((startOffset > 0 || options.cursor) && hasSidebar) {
     // A page beyond the current snapshot asks Gemini's own list for older rows.
-    const older = await loadOlderHistory();
+    const older = await loadOlderHistory(guard);
+    if (!isReadValid(guard)) return emptyPage(startOffset, limit);
     loadedMore = older === 'grew';
     historyExhausted = older === 'exhausted';
     if (loadedMore || historyExhausted) {
       live = withAccount(collectConversationSummaries(), account);
     }
   }
-  await rememberConversations(live, account);
-  if (historyExhausted && live.length > 0) {
-    const liveIds = new Set(live.map((item) => item.id));
-    const staleIds = await retainConversations(liveIds, account);
-    onCompleteHistoryReconciled?.(account, staleIds);
+  if (!isReadValid(guard)) return emptyPage(startOffset, limit);
+
+  const deferred = isDeferredPostSwitchScrape(account);
+  if (!deferred) {
+    await rememberConversations(live, account);
+    if (!isReadValid(guard)) return emptyPage(startOffset, limit);
+    if (historyExhausted && live.length > 0) {
+      const liveIds = new Set(live.map((item) => item.id));
+      const staleIds = await retainConversations(liveIds, account);
+      if (!isReadValid(guard)) return emptyPage(startOffset, limit);
+      onCompleteHistoryReconciled?.(account, staleIds);
+    }
   }
-  const all = mergeCachedSummaries(live, await cachedConversationSummaries());
+
+  const cached = await cachedConversationSummaries();
+  if (!isReadValid(guard)) return emptyPage(startOffset, limit);
+  const all = mergeCachedSummaries(deferred ? [] : live, cached);
   // The id cursor survives Gemini re-ordering its list between page requests.
   let start = startOffset;
   if (options.cursor) {
@@ -596,12 +758,27 @@ export async function listConversations(
 export async function searchConversationPage(
   query: string,
   _cursor?: string | null,
+  options: ConversationSearchOptions = {},
 ): Promise<ConversationPage> {
   const needle = query.trim().toLowerCase();
-  const account = currentAccountKey();
-  const live = withAccount(await collectLiveSummaries(), account);
-  await rememberConversations(live, account);
-  const all = mergeCachedSummaries(live, await cachedConversationSummaries());
+  const activeAccount = currentAccountKey();
+  const startEpoch = syncAccountEpoch(activeAccount);
+  const account = options.account ?? activeAccount;
+  const guard: ReadGuard = { account, epoch: startEpoch, signal: options.signal };
+  if (!isReadValid(guard)) return emptyPage(0, 0);
+
+  const liveRaw = await collectLiveSummaries(guard);
+  if (!isReadValid(guard)) return emptyPage(0, 0);
+
+  const live = withAccount(liveRaw, account);
+  const deferred = isDeferredPostSwitchScrape(account);
+  if (!deferred) {
+    await rememberConversations(live, account);
+    if (!isReadValid(guard)) return emptyPage(0, 0);
+  }
+  const cached = await cachedConversationSummaries();
+  if (!isReadValid(guard)) return emptyPage(0, 0);
+  const all = mergeCachedSummaries(deferred ? [] : live, cached);
   const items = all.filter((item) => item.title.toLowerCase().includes(needle));
   return {
     items,
@@ -615,8 +792,9 @@ export async function searchConversationPage(
 export async function searchConversations(
   query: string,
   cursor?: string | null,
+  options?: ConversationSearchOptions,
 ): Promise<ConversationSummary[]> {
-  return (await searchConversationPage(query, cursor)).items;
+  return (await searchConversationPage(query, cursor, options)).items;
 }
 
 /**
