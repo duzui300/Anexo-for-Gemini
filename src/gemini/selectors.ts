@@ -244,15 +244,15 @@ function containerOf(element: Element): HTMLElement | null {
   return element.closest<HTMLElement>('.conversation-container');
 }
 
-function roleTag(role: string | null): string | null {
-  if (role === 'user') return 'user-query';
-  if (role === 'assistant') return 'model-response';
+function roleSelector(role: string | null): string | null {
+  if (role === 'user') return USER_MESSAGE_SELECTOR;
+  if (role === 'assistant') return MODEL_MESSAGE_SELECTOR;
   return null;
 }
 
 const MESSAGE_ID_ATTRIBUTES = ['data-message-id', 'data-turn-id', 'data-ve-uid'] as const;
 
-function attributeMessageId(element: Element): string | null {
+function attributeMessageId(element: Element, role: string): string | null {
   const scope = element.closest<HTMLElement>(MESSAGE_SELECTOR) ?? element;
   const candidates = [
     scope,
@@ -261,20 +261,31 @@ function attributeMessageId(element: Element): string | null {
   for (const node of candidates) {
     for (const attribute of MESSAGE_ID_ATTRIBUTES) {
       const value = node.getAttribute(attribute)?.trim();
-      if (value) return value;
+      if (value) return `${value}:${role}`;
     }
   }
   return null;
 }
 
 function messageByAttribute(messageId: string): HTMLElement | null {
+  const scopedMatch = messageId.match(/^(.+):(user|assistant)$/);
+  const targetId = scopedMatch?.[1] ?? messageId;
+  const targetSelector = roleSelector(scopedMatch?.[2] ?? null);
   const candidates = document.querySelectorAll<HTMLElement>(
     '[data-message-id], [data-turn-id], [data-ve-uid]',
   );
   for (const node of candidates) {
     if (
-      !MESSAGE_ID_ATTRIBUTES.some((attribute) => node.getAttribute(attribute)?.trim() === messageId)
+      !MESSAGE_ID_ATTRIBUTES.some((attribute) => node.getAttribute(attribute)?.trim() === targetId)
     ) {
+      continue;
+    }
+    if (targetSelector) {
+      if (node.matches(targetSelector)) return node;
+      const host = node.closest<HTMLElement>(targetSelector);
+      if (host) return host;
+      const inner = node.querySelector<HTMLElement>(targetSelector);
+      if (inner) return inner;
       continue;
     }
     if (node.matches(MESSAGE_SELECTOR)) return node;
@@ -288,13 +299,13 @@ function messageByAttribute(messageId: string): HTMLElement | null {
 }
 
 function messageByPosition(index: number, role: 'user' | 'assistant'): HTMLElement | null {
-  const tag = roleTag(role);
+  const selector = roleSelector(role);
   const containers = Array.from(document.querySelectorAll<HTMLElement>('.conversation-container'));
-  const container = containers[index];
-  if (container && tag) {
-    if (container.matches(tag)) return container;
-    const node = container.querySelector<HTMLElement>(tag);
-    if (node) return node;
+  if (containers.length > 0) {
+    const container = containers[index];
+    if (!container || !selector) return null;
+    if (container.matches(selector)) return container;
+    return container.querySelector<HTMLElement>(selector);
   }
   const node = getMessageNodes()[index];
   if (node && getMessageRole(node) === role) return node;
@@ -315,7 +326,7 @@ export function getMessageId(element: Element): string | null {
   const containerId = container?.id?.trim();
   if (containerId) return `${containerId}:${role}`;
 
-  const attributeId = attributeMessageId(element);
+  const attributeId = attributeMessageId(element, role);
   if (attributeId) return attributeId;
 
   if (role === 'assistant') {
@@ -337,10 +348,10 @@ export function getMessageElement(messageId: string): HTMLElement | null {
   const match = messageId.match(/^(.+):(user|assistant)$/);
   if (match?.[1] && match[2]) {
     const container = document.getElementById(match[1]);
-    const tag = roleTag(match[2]);
-    if (container && tag) {
-      if (container.matches(tag)) return container;
-      const node = container.querySelector<HTMLElement>(tag);
+    const selector = roleSelector(match[2]);
+    if (container && selector) {
+      if (container.matches(selector)) return container;
+      const node = container.querySelector<HTMLElement>(selector);
       if (node) return node;
     }
   }
