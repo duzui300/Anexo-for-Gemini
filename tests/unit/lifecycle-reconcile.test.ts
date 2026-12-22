@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   fetchSnapshot: vi.fn(),
   watchDb: vi.fn(),
   dispatchAndCommit: vi.fn(async () => ({})),
+  forgetConversations: vi.fn(async () => [] as string[]),
   getSidebarSnapshot: vi.fn(() => ({
     ids: [] as string[],
     signature: '',
@@ -30,6 +31,10 @@ vi.mock('../../src/data/repository', () => ({
 
 vi.mock('../../src/stores/actions', () => ({
   dispatchAndCommit: mocks.dispatchAndCommit,
+}));
+
+vi.mock('@/gemini/conversation-cache', () => ({
+  forgetConversations: mocks.forgetConversations,
 }));
 
 vi.mock('@/gemini/conversations', () => ({
@@ -118,8 +123,11 @@ describe('lifecycle complete-history reconciliation', () => {
     mocks.watchDb.mockReset();
     mocks.watchDb.mockReturnValue(vi.fn());
     mocks.dispatchAndCommit.mockClear();
+    mocks.forgetConversations.mockClear();
     mocks.detectRemovedSidebarIds.mockClear();
     mocks.detectRemovedSidebarIds.mockReturnValue([]);
+    mocks.isNativeHistoryGrowing.mockReset();
+    mocks.isNativeHistoryGrowing.mockReturnValue(false);
     mocks.getSidebarSnapshot.mockReturnValue({
       ids: [],
       signature: '',
@@ -218,5 +226,127 @@ describe('lifecycle complete-history reconciliation', () => {
 
     expect(mocks.detectRemovedSidebarIds).toHaveBeenCalledWith([], ['account-b'], false);
     invalidate.mockRestore();
+  });
+
+  it('skips removal diffs and preserves the baseline while native history is growing', async () => {
+    history.replaceState({}, '', '/u/0/app/current');
+    const db: AnexoDb = createDefaultDb(1000);
+    db.revision = 10;
+    mocks.fetchSnapshot.mockResolvedValue(db);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['a', 'b', 'c'],
+      signature: 'a:a|b:b|c:c',
+      collapsed: false,
+      hasSidebar: true,
+    });
+
+    await boot();
+    await vi.waitFor(() => expect(mocks.listener).toBeTypeOf('function'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    mocks.detectRemovedSidebarIds.mockClear();
+
+    // Simulate active history paging where the sidebar momentarily shows fewer rows.
+    mocks.isNativeHistoryGrowing.mockReturnValue(true);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['a'],
+      signature: 'a:a',
+      collapsed: false,
+      hasSidebar: true,
+    });
+    document.body.appendChild(document.createElement('div'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(mocks.detectRemovedSidebarIds).not.toHaveBeenCalled();
+
+    // Once paging finishes, the diff runs against the preserved pre-paging baseline.
+    mocks.isNativeHistoryGrowing.mockReturnValue(false);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['a', 'c'],
+      signature: 'a:a|c:c',
+      collapsed: false,
+      hasSidebar: true,
+    });
+    document.body.appendChild(document.createElement('div'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(mocks.detectRemovedSidebarIds).toHaveBeenCalledWith(['a', 'b', 'c'], ['a', 'c'], false);
+  });
+
+  it('evicts cached rows on single-pass DOM removal diffs without unfiling folders', async () => {
+    history.replaceState({}, '', '/u/0/app/current');
+    const db: AnexoDb = createDefaultDb(1000);
+    db.revision = 10;
+    db.conversationFolders = { assignedA: 'folder-1', assignedB: 'folder-1' };
+    mocks.fetchSnapshot.mockResolvedValue(db);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['assignedA', 'assignedB'],
+      signature: 'assignedA:a|assignedB:b',
+      collapsed: false,
+      hasSidebar: true,
+    });
+    conversationQueryClient.setQueryData(conversationKeys.indexFor('u/0'), {
+      pages: [page(['assignedA', 'assignedB'])],
+      pageParams: [null],
+    });
+    conversationQueryClient.setQueryData(conversationKeys.detail('assignedA'), {
+      id: 'assignedA',
+      title: 'assignedA',
+      messages: [],
+      createTime: null,
+      updateTime: null,
+    });
+
+    await boot();
+    await vi.waitFor(() => expect(mocks.listener).toBeTypeOf('function'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    mocks.detectRemovedSidebarIds.mockClear();
+
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['assignedB'],
+      signature: 'assignedB:b',
+      collapsed: false,
+      hasSidebar: true,
+    });
+    mocks.detectRemovedSidebarIds.mockReturnValueOnce(['assignedA']);
+    document.body.appendChild(document.createElement('div'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(mocks.forgetConversations).toHaveBeenCalledWith(['assignedA'], 'u/0');
+    expect(cachedIds('u/0')).toEqual(['assignedB']);
+    expect(
+      conversationQueryClient.getQueryData(conversationKeys.detail('assignedA')),
+    ).toBeUndefined();
+    expect(mocks.dispatchAndCommit).not.toHaveBeenCalled();
+    expect(db.conversationFolders).toEqual({ assignedA: 'folder-1', assignedB: 'folder-1' });
+  });
+
+  it('observes data-conversation-id and class attribute mutations', async () => {
+    document.body.innerHTML =
+      '<bard-sidenav><div class="conversation" data-conversation-id="c_initial"></div></bard-sidenav>';
+    const db: AnexoDb = createDefaultDb(1000);
+    db.revision = 10;
+    mocks.fetchSnapshot.mockResolvedValue(db);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['initial'],
+      signature: 'initial:Initial',
+      collapsed: false,
+      hasSidebar: true,
+    });
+
+    await boot();
+    await vi.waitFor(() => expect(mocks.listener).toBeTypeOf('function'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    mocks.detectRemovedSidebarIds.mockClear();
+
+    const row = document.querySelector('.conversation')!;
+    row.setAttribute('data-conversation-id', 'c_latebound');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(mocks.detectRemovedSidebarIds).toHaveBeenCalledTimes(1);
+
+    mocks.detectRemovedSidebarIds.mockClear();
+    const sidenav = document.querySelector('bard-sidenav')!;
+    sidenav.classList.add('collapsed');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(mocks.detectRemovedSidebarIds).toHaveBeenCalledTimes(1);
   });
 });

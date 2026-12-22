@@ -191,7 +191,6 @@ export async function boot(ctx?: BootContext): Promise<void> {
       if (removedIds.length === 0) return;
       void forgetConversations(removedIds, currentAccount);
       removeConversationsFromQueryCache(conversationQueryClient, removedIds);
-      unfileRemovedConversations(removedIds);
     };
 
     setOnCompleteHistoryReconciled((_account, staleIds) => {
@@ -238,21 +237,24 @@ export async function boot(ctx?: BootContext): Promise<void> {
           }
         }
         const snapshot = getSidebarSnapshot();
-        const removedIds = detectRemovedSidebarIds(
-          lastExpandedSidebarIds,
-          snapshot.ids,
-          snapshot.collapsed || !snapshot.hasSidebar,
-        );
-        if (
-          !snapshot.collapsed &&
-          snapshot.hasSidebar &&
-          (snapshot.ids.length > 0 ||
-            (lastExpandedSidebarIds.length === 1 && snapshot.ids.length === 0))
-        ) {
-          lastExpandedSidebarIds = snapshot.ids;
-        }
-        if (removedIds.length > 0) {
-          reconcileRemovedConversations(removedIds);
+        const historyGrowing = isNativeHistoryGrowing();
+        if (!historyGrowing) {
+          const removedIds = detectRemovedSidebarIds(
+            lastExpandedSidebarIds,
+            snapshot.ids,
+            snapshot.collapsed || !snapshot.hasSidebar,
+          );
+          if (
+            !snapshot.collapsed &&
+            snapshot.hasSidebar &&
+            (snapshot.ids.length > 0 ||
+              (lastExpandedSidebarIds.length === 1 && snapshot.ids.length === 0))
+          ) {
+            lastExpandedSidebarIds = snapshot.ids;
+          }
+          if (removedIds.length > 0) {
+            reconcileRemovedConversations(removedIds);
+          }
         }
         const rowsSig = snapshot.signature;
         // A collapsed Gemini sidebar removes its rows from the DOM. When the
@@ -267,7 +269,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
           // invalidation while a surface is showing the index.
           const ui = useUiStore.getState();
           const indexOpen = ui.organizerOpen || ui.boardOpen || ui.paletteOpen;
-          if (!isNativeHistoryGrowing()) {
+          if (!historyGrowing) {
             if (indexOpen) {
               pendingIndexInvalidation = true;
             } else {
@@ -280,10 +282,20 @@ export async function boot(ctx?: BootContext): Promise<void> {
       {
         debounceMs: 400,
         characterData: true,
-        // Gemini can bind conversation ids (jslog/href) a tick after inserting
-        // a history row, so child-list mutations alone miss the update.
+        // Gemini can bind conversation ids (data-conversation-id/jslog/href) a
+        // tick after inserting a history row, and collapsedSidebar() checks the
+        // `collapsed` class on bard-sidenav, so child-list mutations alone miss
+        // late-bound ids and CSS-only collapse transitions.
         attributes: true,
-        attributeFilter: ['jslog', 'href', 'aria-current', 'data-test-id', 'data-testid'],
+        attributeFilter: [
+          'data-conversation-id',
+          'jslog',
+          'href',
+          'aria-current',
+          'data-test-id',
+          'data-testid',
+          'class',
+        ],
       },
     );
     domObserver.start();

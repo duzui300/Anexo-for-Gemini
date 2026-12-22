@@ -438,6 +438,11 @@ describe('detectRemovedSidebarIds', () => {
     expect(detectRemovedSidebarIds(['a'], [], true)).toEqual([]);
   });
 
+  it('ignores multi-row sidebar shrinks even when some ids still overlap', () => {
+    expect(detectRemovedSidebarIds(['a', 'b', 'c'], ['a'], false)).toEqual([]);
+    expect(detectRemovedSidebarIds(['a', 'b', 'c', 'd'], ['a', 'd'], false)).toEqual([]);
+  });
+
   it('ignores bulk DOM clears and completely disjoint lists', () => {
     expect(detectRemovedSidebarIds(['a', 'b', 'c'], [], false)).toEqual([]);
     expect(detectRemovedSidebarIds(['a', 'b'], ['x', 'y'], false)).toEqual([]);
