@@ -227,7 +227,7 @@ describe('message helpers', () => {
     expect(probeCapabilities().messageIds).toBe(true);
   });
 
-  it('uses DOM message attributes and resolves them back to message nodes', () => {
+  it('uses role-scoped DOM message attributes and resolves both scoped and legacy ids', () => {
     document.body.innerHTML = `
       <declared-route-island-page>
         <section data-test-id="user-query" data-message-id="msg-user-1">
@@ -242,12 +242,109 @@ describe('message helpers', () => {
       </declared-route-island-page>
     `;
     const nodes = getMessageNodes();
-    expect(getMessageId(nodes[0]!)).toBe('msg-user-1');
-    expect(getMessageId(nodes[1]!)).toBe('ve-assistant-1');
-    expect(getMessageId(nodes[2]!)).toBe('turn-id-2');
+    expect(getMessageId(nodes[0]!)).toBe('msg-user-1:user');
+    expect(getMessageId(nodes[1]!)).toBe('ve-assistant-1:assistant');
+    expect(getMessageId(nodes[2]!)).toBe('turn-id-2:user');
+    expect(getMessageElement('msg-user-1:user')).toBe(nodes[0]);
+    expect(getMessageElement('ve-assistant-1:assistant')).toBe(nodes[1]);
+    expect(getMessageElement('turn-id-2:user')).toBe(nodes[2]);
+    // Legacy unscoped attribute IDs still resolve.
     expect(getMessageElement('msg-user-1')).toBe(nodes[0]);
     expect(getMessageElement('ve-assistant-1')).toBe(nodes[1]);
     expect(getMessageElement('turn-id-2')).toBe(nodes[2]);
+  });
+
+  it('resolves Island UI nodes inside identified conversation containers', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <div class="conversation-container" id="island-turn-1">
+          <section data-test-id="user-query">
+            <div data-testid="user-prompt-content"><p>Question 1</p></div>
+          </section>
+          <section data-test-id="model-response">
+            <div><p>Answer 1</p></div>
+          </section>
+        </div>
+        <div class="conversation-container" id="island-turn-2">
+          <section data-testid="user-query">
+            <div data-testid="user-prompt-content"><p>Question 2</p></div>
+          </section>
+          <section data-testid="model-response">
+            <div><p>Answer 2</p></div>
+          </section>
+        </div>
+      </declared-route-island-page>
+    `;
+    const [u1, a1, u2, a2] = getMessageNodes();
+    expect(getMessageId(u1!)).toBe('island-turn-1:user');
+    expect(getMessageId(a1!)).toBe('island-turn-1:assistant');
+    expect(getMessageId(u2!)).toBe('island-turn-2:user');
+    expect(getMessageId(a2!)).toBe('island-turn-2:assistant');
+    expect(getMessageElement('island-turn-1:user')).toBe(u1);
+    expect(getMessageElement('island-turn-1:assistant')).toBe(a1);
+    expect(getMessageElement('island-turn-2:user')).toBe(u2);
+    expect(getMessageElement('island-turn-2:assistant')).toBe(a2);
+  });
+
+  it('disambiguates paired Island UI turns sharing data-turn-id or data-ve-uid', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-test-id="user-query" data-turn-id="shared-turn-1">
+          <div data-testid="user-prompt-content"><p>User turn</p></div>
+        </section>
+        <section data-test-id="model-response" data-turn-id="shared-turn-1">
+          <div><p>Assistant turn</p></div>
+        </section>
+        <section data-test-id="user-query">
+          <div data-ve-uid="shared-ve-2"><p>User ve</p></div>
+        </section>
+        <section data-test-id="model-response">
+          <div data-ve-uid="shared-ve-2"><p>Assistant ve</p></div>
+        </section>
+        <div data-turn-id="shared-wrapper-3">
+          <section data-testid="user-query"><p>Wrapped user</p></section>
+          <section data-testid="model-response"><p>Wrapped assistant</p></section>
+        </div>
+      </declared-route-island-page>
+    `;
+    const [u1, a1, u2, a2, u3, a3] = getMessageNodes();
+    expect(getMessageId(u1!)).toBe('shared-turn-1:user');
+    expect(getMessageId(a1!)).toBe('shared-turn-1:assistant');
+    expect(getMessageElement('shared-turn-1:user')).toBe(u1);
+    expect(getMessageElement('shared-turn-1:assistant')).toBe(a1);
+
+    expect(getMessageId(u2!)).toBe('shared-ve-2:user');
+    expect(getMessageId(a2!)).toBe('shared-ve-2:assistant');
+    expect(getMessageElement('shared-ve-2:user')).toBe(u2);
+    expect(getMessageElement('shared-ve-2:assistant')).toBe(a2);
+
+    // Shared wrapper holding the attribute resolves each role to its child node.
+    expect(getMessageElement('shared-wrapper-3:user')).toBe(u3);
+    expect(getMessageElement('shared-wrapper-3:assistant')).toBe(a3);
+  });
+
+  it('resolves un-identified multi-turn containers without mixing flat indices', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <div class="conversation-container">
+          <section data-test-id="user-query"><p>Turn 0 user</p></section>
+          <section data-test-id="model-response"><p>Turn 0 assistant</p></section>
+        </div>
+        <div class="conversation-container">
+          <section data-test-id="user-query"><p>Turn 1 user</p></section>
+        </div>
+      </declared-route-island-page>
+    `;
+    const [u0, a0, u1] = getMessageNodes();
+    expect(getMessageId(u0!)).toBe('turn-0:user');
+    expect(getMessageId(a0!)).toBe('turn-0:assistant');
+    expect(getMessageId(u1!)).toBe('turn-1:user');
+    expect(getMessageElement('turn-0:user')).toBe(u0);
+    expect(getMessageElement('turn-0:assistant')).toBe(a0);
+    expect(getMessageElement('turn-1:user')).toBe(u1);
+    // Streaming turn 1 has no assistant node yet; must not fall back to flat node index 1 (a0).
+    expect(getMessageElement('turn-1:assistant')).toBeNull();
+    expect(getMessageElement('turn-2:user')).toBeNull();
   });
 });
 
