@@ -1,4 +1,6 @@
+import { useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 import {
+  QueryClientContext,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -13,6 +15,7 @@ import {
   patchConversation,
   searchConversationPage,
   type ConversationPage,
+  type ConversationPageStatus,
   type ConversationPatch,
 } from '@/gemini/conversations';
 import { useCurrentAccountKey } from '@/gemini/use-current-conversation';
@@ -21,6 +24,18 @@ import type { ConversationDetail, ConversationSummary } from '@/types/conversati
 import { conversationKeys } from './query-keys';
 
 const PAGE_SIZE = 40;
+
+export function lastConversationPageStatus(
+  data: InfiniteData<ConversationPage> | undefined,
+): ConversationPageStatus | null {
+  return data?.pages.at(-1)?.status ?? null;
+}
+
+export function isPaginationPausedStatus(
+  status: ConversationPageStatus | null | undefined,
+): boolean {
+  return status === 'timeout' || status === 'offline';
+}
 
 export function conversationIndexQueryOptions(account: string) {
   return {
@@ -36,7 +51,38 @@ export function conversationIndexQueryOptions(account: string) {
 
 export function useConversationIndex(enabled: boolean) {
   const account = useCurrentAccountKey();
-  return useInfiniteQuery({ ...conversationIndexQueryOptions(account), enabled });
+  const query = useInfiniteQuery({ ...conversationIndexQueryOptions(account), enabled });
+  const pageStatus = lastConversationPageStatus(query.data);
+  const paginationPaused = isPaginationPausedStatus(pageStatus);
+  return {
+    ...query,
+    pageStatus,
+    paginationPaused,
+  };
+}
+
+export function useConversationIndexPageStatus(): ConversationPageStatus | null {
+  const client = useContext(QueryClientContext);
+  const account = useCurrentAccountKey();
+  const queryKey = useMemo(() => conversationKeys.indexFor(account), [account]);
+
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!client) return () => {};
+      return client.getQueryCache().subscribe(() => {
+        onStoreChange();
+      });
+    },
+    [client],
+  );
+
+  const getSnapshot = useCallback((): ConversationPageStatus | null => {
+    if (!client) return null;
+    const data = client.getQueryData<InfiniteData<ConversationPage>>(queryKey);
+    return lastConversationPageStatus(data);
+  }, [client, queryKey]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, () => null);
 }
 
 export function useConversationDetail(id: string | null, enabled = true) {

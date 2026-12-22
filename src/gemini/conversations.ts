@@ -10,6 +10,7 @@ import {
   mergeCachedSummaries,
   rememberConversations,
   retainConversations,
+  splitLiveAndCachedSummaries,
 } from './conversation-cache';
 import { currentAccountKey } from './navigation';
 import { setParsedHistoryRows } from './history-status';
@@ -37,12 +38,15 @@ export class GeminiApiError extends Error {
   }
 }
 
+export type ConversationPageStatus = 'ok' | 'timeout' | 'offline' | 'exhausted';
+
 export interface ConversationPage {
   items: ConversationSummary[];
   total: number | null;
   offset: number;
   limit: number;
   cursor: string | null;
+  status?: ConversationPageStatus;
 }
 
 export interface ConversationListOptions {
@@ -79,7 +83,20 @@ const HISTORY_REVEAL_TIMEOUT_MS = 5_000;
 const HISTORY_REVEAL_POLL_MS = 50;
 const HISTORY_SCROLL_TIMEOUT_MS = 2_500;
 const HISTORY_SCROLL_SETTLE_MS = 2_500;
+const HISTORY_EXHAUSTION_SETTLE_MS = 350;
+const HISTORY_EXHAUSTION_CONFIRM_MS = 500;
+const SCROLLER_BOTTOM_TOLERANCE_PX = 4;
 const SIDEBAR_EXPANDED_MIN_WIDTH = 100;
+const CACHE_CURSOR_PREFIX = 'cache:';
+const NATIVE_LOADING_SELECTOR = [
+  '[aria-busy="true"]',
+  '[role="progressbar"]',
+  'mat-spinner',
+  'mat-progress-spinner',
+  'mat-progress-bar',
+  '.loading-indicator',
+  '.spinner',
+].join(', ');
 const ROW_TITLE_SELECTORS = [
   '.conversation-title',
   '.title-text',
@@ -391,9 +408,66 @@ function nativeHistoryScroller(): HTMLElement | null {
   return null;
 }
 
-function waitForMoreHistoryRows(previous: number, guard?: ReadGuard): Promise<boolean> {
+function isBrowserOnline(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
+function isSidebarExpanded(): boolean {
+  return document.querySelector('bard-sidenav') !== null && collapsedSidebar() === null;
+}
+
+function isScrollerAtBottom(scroller: HTMLElement): boolean {
+  return (
+    scroller.scrollTop + scroller.clientHeight >=
+    scroller.scrollHeight - SCROLLER_BOTTOM_TOLERANCE_PX
+  );
+}
+
+function hasActiveNativeLoadingIndicator(): boolean {
+  const sidebar = document.querySelector<HTMLElement>('bard-sidenav');
+  if (!sidebar) return false;
+  for (const indicator of sidebar.querySelectorAll<HTMLElement>(NATIVE_LOADING_SELECTOR)) {
+    if (indicator.getAttribute('aria-hidden') === 'true') continue;
+    const style = window.getComputedStyle(indicator);
+    if (style.display === 'none' || style.visibility === 'hidden') continue;
+    return true;
+  }
+  return false;
+}
+
+function waitWithGuard(delayMs: number, guard?: ReadGuard): Promise<boolean> {
   return new Promise((resolve) => {
-    const deadline = Date.now() + HISTORY_SCROLL_TIMEOUT_MS;
+    if (guard && !isReadValid(guard)) {
+      resolve(false);
+      return;
+    }
+    let done = false;
+    let timer: number | null = null;
+    const finish = (valid: boolean) => {
+      if (done) return;
+      done = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      guard?.signal?.removeEventListener('abort', onAbort);
+      resolve(valid);
+    };
+    const onAbort = () => finish(false);
+    guard?.signal?.addEventListener('abort', onAbort, { once: true });
+    timer = window.setTimeout(() => {
+      finish(!guard || isReadValid(guard));
+    }, delayMs);
+  });
+}
+
+function waitForMoreHistoryRows(
+  previous: number,
+  guard?: ReadGuard,
+  timeoutMs: number = HISTORY_SCROLL_TIMEOUT_MS,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    const deadline = Date.now() + timeoutMs;
     let timer: number | null = null;
     let done = false;
     const finish = (value: boolean) => {
@@ -433,7 +507,17 @@ function waitForMoreHistoryRows(previous: number, guard?: ReadGuard): Promise<bo
   });
 }
 
-type OlderHistoryResult = 'grew' | 'exhausted' | 'unavailable';
+type OlderHistoryResult = 'grew' | 'exhausted' | 'timeout' | 'offline' | 'unavailable';
+
+function canConfirmScrollerExhaustion(scroller: HTMLElement): boolean {
+  return (
+    isBrowserOnline() &&
+    isSidebarExpanded() &&
+    isScrollerAtBottom(scroller) &&
+    !hasActiveNativeLoadingIndicator() &&
+    scrapeSidebarItems().length > 0
+  );
+}
 
 /**
  * Gemini renders its history in batches of about twenty rows and appends the
@@ -443,7 +527,7 @@ type OlderHistoryResult = 'grew' | 'exhausted' | 'unavailable';
  */
 async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> {
   if (guard && !isReadValid(guard)) return 'unavailable';
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'unavailable';
+  if (!isBrowserOnline()) return 'offline';
   // A batch is in flight; postpone any pending restore of the native rail.
   if (railRestoreTimer !== null) {
     window.clearTimeout(railRestoreTimer);
@@ -452,17 +536,19 @@ async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> 
   let scroller = nativeHistoryScroller();
   if (!scroller) {
     if (!expandRailForHistory()) {
-      const expanded = document.querySelector('bard-sidenav') !== null && !collapsedSidebar();
-      return expanded && scrapeSidebarItems().length > 0 ? 'exhausted' : 'unavailable';
+      return isSidebarExpanded() && scrapeSidebarItems().length > 0 ? 'exhausted' : 'unavailable';
     }
-    await new Promise((resolve) => window.setTimeout(resolve, 250));
-    if (guard && !isReadValid(guard)) {
+    if (!(await waitWithGuard(250, guard))) {
       restoreRailSoon(0);
       return 'unavailable';
     }
+    if (!isBrowserOnline()) {
+      restoreRailSoon(0);
+      return 'offline';
+    }
     scroller = nativeHistoryScroller();
     if (!scroller) {
-      const expanded = !collapsedSidebar() && scrapeSidebarItems().length > 0;
+      const expanded = isSidebarExpanded() && scrapeSidebarItems().length > 0;
       // Nothing scrollable here; do not leave the rail expanded.
       restoreRailSoon(0);
       return expanded ? 'exhausted' : 'unavailable';
@@ -470,26 +556,66 @@ async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> 
   }
   const previous = scrapeSidebarItems().length;
   nativeHistoryGrowingDepth += 1;
-  let grew: boolean;
+  let result: OlderHistoryResult;
   try {
     scroller.scrollTop = scroller.scrollHeight;
     scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
-    grew = await waitForMoreHistoryRows(previous, guard);
-    if (grew && (!guard || isReadValid(guard))) nativeHistoryGrowthUntil = Date.now() + 2_000;
+    const grew = await waitForMoreHistoryRows(previous, guard, HISTORY_SCROLL_TIMEOUT_MS);
+    if (guard && !isReadValid(guard)) {
+      result = 'unavailable';
+    } else if (grew) {
+      nativeHistoryGrowthUntil = Date.now() + 2_000;
+      result = 'grew';
+    } else if (!isBrowserOnline()) {
+      result = 'offline';
+    } else if (canConfirmScrollerExhaustion(scroller)) {
+      // Confirmed double-check: wait a short settle delay, scroll to the bottom
+      // a second time, and confirm zero new rows with no active loading indicator.
+      const stillValid = await waitWithGuard(HISTORY_EXHAUSTION_SETTLE_MS, guard);
+      if (!stillValid) {
+        result = 'unavailable';
+      } else if (!isBrowserOnline()) {
+        result = 'offline';
+      } else if (scrapeSidebarItems().length > previous) {
+        nativeHistoryGrowthUntil = Date.now() + 2_000;
+        result = 'grew';
+      } else if (canConfirmScrollerExhaustion(scroller)) {
+        scroller.scrollTop = scroller.scrollHeight;
+        scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+        const grewOnConfirm = await waitForMoreHistoryRows(
+          previous,
+          guard,
+          HISTORY_EXHAUSTION_CONFIRM_MS,
+        );
+        if (guard && !isReadValid(guard)) {
+          result = 'unavailable';
+        } else if (grewOnConfirm) {
+          nativeHistoryGrowthUntil = Date.now() + 2_000;
+          result = 'grew';
+        } else if (!isBrowserOnline()) {
+          result = 'offline';
+        } else if (canConfirmScrollerExhaustion(scroller)) {
+          result = 'exhausted';
+        } else {
+          result = 'timeout';
+        }
+      } else {
+        result = 'timeout';
+      }
+    } else {
+      result = 'timeout';
+    }
   } finally {
     nativeHistoryGrowingDepth = Math.max(0, nativeHistoryGrowingDepth - 1);
   }
-  if (guard && !isReadValid(guard)) {
+  if (result === 'unavailable' || (guard && !isReadValid(guard))) {
     restoreRailSoon(0);
     return 'unavailable';
   }
   // Keep the rail open while the user pages through history, then restore the
   // collapsed state after a quiet moment.
   if (railExpandedByAnexo) restoreRailSoon(HISTORY_SCROLL_SETTLE_MS);
-  if (grew) return 'grew';
-  // A scroll timeout cannot prove Gemini has no more rows; a slow batch must
-  // not trigger complete-history pruning of cached conversations or folders.
-  return 'unavailable';
+  return result;
 }
 
 let accountEpoch = 0;
@@ -560,8 +686,30 @@ function isDeferredPostSwitchScrape(account: string): boolean {
   return false;
 }
 
-function emptyPage(offset: number, limit: number): ConversationPage {
-  return { items: [], total: 0, offset, limit, cursor: null };
+function emptyPage(
+  offset: number,
+  limit: number,
+  status: ConversationPageStatus = 'ok',
+): ConversationPage {
+  return { items: [], total: 0, offset, limit, cursor: null, status };
+}
+
+interface ParsedPageCursor {
+  phase: 'live' | 'cache';
+  afterId: string | null;
+}
+
+function parsePageCursor(cursor: string | null | undefined): ParsedPageCursor {
+  if (!cursor) return { phase: 'live', afterId: null };
+  if (cursor.startsWith(CACHE_CURSOR_PREFIX)) {
+    const id = cursor.slice(CACHE_CURSOR_PREFIX.length);
+    return { phase: 'cache', afterId: id.length > 0 ? id : null };
+  }
+  return { phase: 'live', afterId: cursor };
+}
+
+function encodeCacheCursor(id: string | null): string {
+  return id ? `${CACHE_CURSOR_PREFIX}${id}` : CACHE_CURSOR_PREFIX;
 }
 
 /**
@@ -695,25 +843,24 @@ export async function listConversationPage(
   const guard: ReadGuard = { account, epoch: startEpoch, signal: options.signal };
   if (!isReadValid(guard)) return emptyPage(startOffset, limit);
 
+  const parsedCursor = parsePageCursor(options.cursor);
   const hasSidebar = document.querySelector('bard-sidenav') !== null;
   const liveRaw = await collectLiveSummaries(guard);
   if (!isReadValid(guard)) return emptyPage(startOffset, limit);
 
   let live = withAccount(liveRaw, account);
-  let loadedMore = false;
-  let historyExhausted = false;
-  if ((startOffset > 0 || options.cursor) && hasSidebar) {
+  let olderResult: OlderHistoryResult | null = null;
+  if (parsedCursor.phase === 'live' && (startOffset > 0 || options.cursor) && hasSidebar) {
     // A page beyond the current snapshot asks Gemini's own list for older rows.
-    const older = await loadOlderHistory(guard);
+    olderResult = await loadOlderHistory(guard);
     if (!isReadValid(guard)) return emptyPage(startOffset, limit);
-    loadedMore = older === 'grew';
-    historyExhausted = older === 'exhausted';
-    if (loadedMore || historyExhausted) {
+    if (olderResult === 'grew' || olderResult === 'exhausted') {
       live = withAccount(collectConversationSummaries(), account);
     }
   }
   if (!isReadValid(guard)) return emptyPage(startOffset, limit);
 
+  const historyExhausted = olderResult === 'exhausted';
   const deferred = isDeferredPostSwitchScrape(account);
   if (!deferred) {
     await rememberConversations(live, account);
@@ -726,26 +873,131 @@ export async function listConversationPage(
     }
   }
 
-  const cached = await cachedConversationSummaries();
+  const cached = await cachedConversationSummaries(account);
   if (!isReadValid(guard)) return emptyPage(startOffset, limit);
-  const all = mergeCachedSummaries(deferred ? [] : live, cached);
-  // The id cursor survives Gemini re-ordering its list between page requests.
-  let start = startOffset;
-  if (options.cursor) {
-    const index = all.findIndex((item) => item.id === options.cursor);
-    // A vanished cursor means the list is gone or reset; treat it as the end.
-    start = index >= 0 ? index + 1 : all.length;
+  const { live: hydratedLive, cachedOnly } = splitLiveAndCachedSummaries(
+    deferred ? [] : live,
+    cached,
+  );
+  const total = hydratedLive.length + cachedOnly.length;
+
+  // Phase 2: cached-only tail (only entered after live rows are exhausted or unavailable).
+  if (parsedCursor.phase === 'cache') {
+    let cacheStart = 0;
+    if (parsedCursor.afterId) {
+      const index = cachedOnly.findIndex((item) => item.id === parsedCursor.afterId);
+      cacheStart = index >= 0 ? index + 1 : cachedOnly.length;
+    }
+    const items = cachedOnly.slice(cacheStart, cacheStart + limit);
+    const hasMoreCache = cacheStart + items.length < cachedOnly.length;
+    const cursor =
+      hasMoreCache && items.length > 0 ? encodeCacheCursor(items[items.length - 1]!.id) : null;
+    return {
+      items,
+      total,
+      offset: hydratedLive.length + cacheStart,
+      limit,
+      cursor,
+      status: cursor ? 'ok' : 'exhausted',
+    };
   }
-  const items = all.slice(start, start + limit);
-  const hasMoreItems = start + items.length < all.length;
-  const hasMore = items.length > 0 && (hasMoreItems || loadedMore || (start === 0 && hasSidebar));
-  const cursor = hasMore ? (items[items.length - 1]?.id ?? null) : null;
+
+  // Phase 1: live sidebar rows first so PAGE_SIZE never lands a cursor inside
+  // cached-only rows ahead of future live batches.
+  let start = startOffset;
+  if (parsedCursor.afterId) {
+    const index = hydratedLive.findIndex((item) => item.id === parsedCursor.afterId);
+    // A vanished cursor means the list is gone or reset; treat it as the end of live rows.
+    start = index >= 0 ? index + 1 : hydratedLive.length;
+  }
+
+  // Transient timeout or offline failure: preserve the live cursor so the user
+  // can retry from the exact same position without skipping rows or ending scroll.
+  if (olderResult === 'timeout' || olderResult === 'offline') {
+    const unreadLive = hydratedLive.slice(start, start + limit);
+    const preservedCursor =
+      unreadLive.length > 0
+        ? (unreadLive[unreadLive.length - 1]?.id ?? options.cursor ?? null)
+        : (options.cursor ?? hydratedLive[hydratedLive.length - 1]?.id ?? null);
+    return {
+      items: unreadLive,
+      total,
+      offset: start,
+      limit,
+      cursor: preservedCursor,
+      status: olderResult,
+    };
+  }
+
+  // If no live rows are rendered on the first page (e.g. collapsed sidebar or offline
+  // cold load), serve the active account's cached rows as fallback.
+  if (hydratedLive.length === 0 && start === 0) {
+    const items = cachedOnly.slice(0, limit);
+    const hasMoreCache = items.length < cachedOnly.length;
+    const cursor =
+      hasMoreCache && items.length > 0 ? encodeCacheCursor(items[items.length - 1]!.id) : null;
+    return {
+      items,
+      total,
+      offset: 0,
+      limit,
+      cursor,
+      status: cursor ? 'ok' : hasSidebar ? 'ok' : 'exhausted',
+    };
+  }
+
+  const liveItems = hydratedLive.slice(start, start + limit);
+  const hasMoreLiveInMemory = start + liveItems.length < hydratedLive.length;
+
+  // Still paging through live rows (more live rows in memory, just grew, or first page with sidebar).
+  if (
+    hasMoreLiveInMemory ||
+    olderResult === 'grew' ||
+    (start === 0 && hasSidebar && liveItems.length > 0)
+  ) {
+    const cursor =
+      liveItems.length > 0
+        ? (liveItems[liveItems.length - 1]?.id ?? null)
+        : olderResult === 'grew'
+          ? (options.cursor ?? hydratedLive[hydratedLive.length - 1]?.id ?? null)
+          : null;
+    return {
+      items: liveItems,
+      total,
+      offset: start,
+      limit,
+      cursor,
+      status: 'ok',
+    };
+  }
+
+  // Live rows are either confirmed exhausted or the native sidebar cannot scroll further.
+  // Emit any remaining active-account cached-only rows only now that live rows are done.
+  if (cachedOnly.length > 0) {
+    const remainingCapacity = Math.max(0, limit - liveItems.length);
+    const tailItems = remainingCapacity > 0 ? cachedOnly.slice(0, remainingCapacity) : [];
+    const items = [...liveItems, ...tailItems];
+    const hasMoreCache = tailItems.length < cachedOnly.length;
+    const cursor = hasMoreCache
+      ? encodeCacheCursor(tailItems.length > 0 ? tailItems[tailItems.length - 1]!.id : null)
+      : null;
+    return {
+      items,
+      total,
+      offset: start,
+      limit,
+      cursor,
+      status: cursor ? 'ok' : historyExhausted ? 'exhausted' : 'ok',
+    };
+  }
+
   return {
-    items,
-    total: all.length,
+    items: liveItems,
+    total,
     offset: start,
     limit,
-    cursor,
+    cursor: null,
+    status: historyExhausted || !hasSidebar ? 'exhausted' : 'ok',
   };
 }
 
@@ -786,6 +1038,7 @@ export async function searchConversationPage(
     offset: 0,
     limit: items.length,
     cursor: null,
+    status: 'ok',
   };
 }
 

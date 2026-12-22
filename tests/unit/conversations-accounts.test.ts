@@ -111,7 +111,7 @@ describe('account identity on conversation summaries', () => {
     expect(await cachedConversationAccount('aaaaaaaaaaaaaaaa')).toBe('u/1');
   });
 
-  it('merges cached conversations from every account with its own account key', async () => {
+  it('scopes listConversationPage cached fallback rows to the active account', async () => {
     await rememberConversations([summary('other', 'Other account chat')], 'u/1');
     setPath('/u/0/app/cccccccccccccccc');
     renderExpandedSidebar([{ id: 'live', title: 'Live chat' }]);
@@ -120,8 +120,9 @@ describe('account identity on conversation summaries', () => {
     const byId = new Map(page.items.map((item) => [item.id, item]));
 
     expect(byId.get('live')?.account).toBe('u/0');
-    expect(byId.get('other')?.account).toBe('u/1');
-    expect(page.items.map((item) => item.id)).toEqual(['live', 'other']);
+    expect(byId.has('other')).toBe(false);
+    expect(page.items.map((item) => item.id)).toEqual(['live']);
+    expect(await cachedConversationAccount('other')).toBe('u/1');
   });
 
   it('searches cached conversations from every account', async () => {
@@ -157,18 +158,16 @@ describe('complete-history reconciliation per account', () => {
     expect(account).toBe('u/0');
     expect([...staleIds].sort()).toEqual(['stale']);
 
-    const byId = new Map(page.items.map((item) => [item.id, item]));
-    expect(byId.get('other')?.account).toBe('u/1');
-    expect(byId.get('legacy')?.account).toBeUndefined();
-    expect(byId.has('stale')).toBe(false);
+    expect(page.status).toBe('exhausted');
+    expect(page.cursor).toBeNull();
+    expect(page.items).toEqual([]);
 
-    // The next read merges the remaining cache again, including the live row.
+    // The next read returns only the active account's live row while other accounts and legacy entries survive in cache.
     const merged = await listConversations();
-    const mergedById = new Map(merged.map((item) => [item.id, item]));
-    expect(mergedById.get('live')?.account).toBe('u/0');
-    expect(mergedById.get('other')?.account).toBe('u/1');
-    expect(mergedById.get('legacy')?.account).toBeUndefined();
+    expect(merged.map((item) => item.id)).toEqual(['live']);
+    expect(merged[0]?.account).toBe('u/0');
     expect(await cachedConversationAccount('other')).toBe('u/1');
     expect(await cachedConversationAccount('legacy')).toBeUndefined();
+    expect(await cachedConversationAccount('stale')).toBeUndefined();
   });
 });

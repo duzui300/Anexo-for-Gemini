@@ -31,56 +31,321 @@ import {
 } from '../../src/gemini/conversation-cache';
 import {
   listConversationPage,
+  resetHistoryReveal,
   setOnCompleteHistoryReconciled,
+  syncAccountEpoch,
 } from '../../src/gemini/conversations';
 
-function renderExpandedHistoryWithScroller(): void {
+const CACHE_KEY = 'anexo:gemini-conversation-cache';
+
+function setOnline(online: boolean): void {
+  Object.defineProperty(navigator, 'onLine', {
+    value: online,
+    configurable: true,
+  });
+}
+
+function rowHtml(id: string, title: string): string {
+  return `
+    <div class="conversation" jslog='["c_${id}"]'>
+      <span class="conversation-title">${title}</span>
+    </div>
+  `;
+}
+
+function renderExpandedHistoryWithScroller(
+  rows: Array<{ id: string; title: string }> = [{ id: 'liveaaaaaaaaaaaa', title: 'Live chat' }],
+  options: { loadingIndicator?: boolean } = {},
+): { sidebar: HTMLElement; list: HTMLElement; scroller: HTMLElement } {
   document.body.innerHTML = `
     <bard-sidenav>
-      <div class="conversation" jslog='["c_liveaaaaaaaaaaaa"]'>
-        <span class="conversation-title">Live chat</span>
+      <div class="chat-history">
+        ${rows.map((row) => rowHtml(row.id, row.title)).join('')}
       </div>
+      ${options.loadingIndicator ? '<div role="progressbar" class="loading-indicator"></div>' : ''}
       <infinite-scroller></infinite-scroller>
     </bard-sidenav>
   `;
   const sidebar = document.querySelector<HTMLElement>('bard-sidenav')!;
+  const list = document.querySelector<HTMLElement>('.chat-history')!;
   sidebar.getBoundingClientRect = () =>
     ({ width: 280, height: 600, top: 0, left: 0, right: 280, bottom: 600 }) as DOMRect;
   const scroller = document.querySelector<HTMLElement>('infinite-scroller')!;
   Object.defineProperty(scroller, 'clientHeight', { value: 200, configurable: true });
   Object.defineProperty(scroller, 'scrollHeight', { value: 400, configurable: true });
+  return { sidebar, list, scroller };
 }
 
 beforeEach(async () => {
   for (const key of Object.keys(mockState.store)) delete mockState.store[key];
   await clearConversationCache();
-  mockState.store['anexo:gemini-conversation-cache'] = {
-    older: { id: 'older', title: 'Older chat', lastSeen: 1000 },
-  };
+  history.replaceState({}, '', '/u/0/app');
+  syncAccountEpoch('u/0');
+  resetHistoryReveal();
+  setOnline(true);
   setOnCompleteHistoryReconciled(null);
 });
 
 afterEach(async () => {
   setOnCompleteHistoryReconciled(null);
+  setOnline(true);
+  resetHistoryReveal();
   document.body.innerHTML = '';
+  history.replaceState({}, '', '/');
   await clearConversationCache();
   vi.useRealTimers();
 });
 
-describe('listConversationPage history paging timeout', () => {
-  it('does not treat a slow scroll batch as complete history', async () => {
+describe('listConversationPage live paging, timeouts, and confirmed exhaustion', () => {
+  it('preserves cursor and returns timeout without pruning on a slow batch that resolves on retry', async () => {
     vi.useFakeTimers();
-    renderExpandedHistoryWithScroller();
+    mockState.store[CACHE_KEY] = {
+      liveaaaaaaaaaaaa: {
+        id: 'liveaaaaaaaaaaaa',
+        title: 'Live chat',
+        lastSeen: 2000,
+        account: 'u/0',
+      },
+      older_u0: { id: 'older_u0', title: 'Older chat', lastSeen: 1000, account: 'u/0' },
+    };
+    const { list, sidebar } = renderExpandedHistoryWithScroller(
+      [{ id: 'liveaaaaaaaaaaaa', title: 'Live chat' }],
+      { loadingIndicator: true },
+    );
     const onComplete = vi.fn();
     setOnCompleteHistoryReconciled(onComplete);
 
-    const pending = listConversationPage({ cursor: 'liveaaaaaaaaaaaa' });
-    await vi.advanceTimersByTimeAsync(0);
+    // Attempt 1: Gemini is still loading after 2.5s timeout -> returns timeout with preserved cursor.
+    const pending = listConversationPage({ cursor: 'liveaaaaaaaaaaaa', limit: 40, account: 'u/0' });
     await vi.advanceTimersByTimeAsync(2_600);
+    const timedOut = await pending;
+
+    expect(timedOut.status).toBe('timeout');
+    expect(timedOut.cursor).toBe('liveaaaaaaaaaaaa');
+    expect(timedOut.items).toEqual([]);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toContain('older_u0');
+
+    // Attempt 2 (retry): slow batch resolves and appends the older live row.
+    sidebar.querySelector('[role="progressbar"]')?.remove();
+    const scroller = sidebar.querySelector<HTMLElement>('infinite-scroller')!;
+    scroller.addEventListener(
+      'scroll',
+      () => {
+        list.insertAdjacentHTML('beforeend', rowHtml('older_u0', 'Older chat'));
+      },
+      { once: true },
+    );
+
+    const retryPending = listConversationPage({
+      cursor: timedOut.cursor,
+      limit: 40,
+      account: 'u/0',
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    const retried = await retryPending;
+
+    expect(retried.status).toBe('ok');
+    expect(retried.items.map((item) => item.id)).toEqual(['older_u0']);
+    expect(retried.cursor).toBe('older_u0');
+    expect(onComplete).not.toHaveBeenCalled();
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toContain('older_u0');
+  });
+
+  it('returns offline with preserved cursor and never prunes when browser is offline', async () => {
+    mockState.store[CACHE_KEY] = {
+      liveaaaaaaaaaaaa: {
+        id: 'liveaaaaaaaaaaaa',
+        title: 'Live chat',
+        lastSeen: 2000,
+        account: 'u/0',
+      },
+      cached_u0: { id: 'cached_u0', title: 'Cached u/0', lastSeen: 1000, account: 'u/0' },
+    };
+    renderExpandedHistoryWithScroller([{ id: 'liveaaaaaaaaaaaa', title: 'Live chat' }]);
+    setOnline(false);
+    const onComplete = vi.fn();
+    setOnCompleteHistoryReconciled(onComplete);
+
+    const page = await listConversationPage({
+      cursor: 'liveaaaaaaaaaaaa',
+      limit: 40,
+      account: 'u/0',
+    });
+
+    expect(page.status).toBe('offline');
+    expect(page.cursor).toBe('liveaaaaaaaaaaaa');
+    expect(page.items).toEqual([]);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toContain(
+      'cached_u0',
+    );
+  });
+
+  it('emits all 60 live rows in 20-row batches with zero skips despite 60 multi-account cached rows and PAGE_SIZE=40', async () => {
+    vi.useFakeTimers();
+    const cached: Record<string, unknown> = {};
+    for (let i = 0; i < 30; i += 1) {
+      cached[`cached_u0_${i}`] = {
+        id: `cached_u0_${i}`,
+        title: `Cached u0 ${i}`,
+        lastSeen: 5000 - i,
+        account: 'u/0',
+      };
+      cached[`cached_u1_${i}`] = {
+        id: `cached_u1_${i}`,
+        title: `Cached u1 ${i}`,
+        lastSeen: 5000 - i,
+        account: 'u/1',
+      };
+    }
+    mockState.store[CACHE_KEY] = cached;
+
+    const allLive = Array.from({ length: 60 }, (_, i) => ({
+      id: `live_${String(i).padStart(2, '0')}`,
+      title: `Live chat ${i}`,
+    }));
+    const { list, scroller } = renderExpandedHistoryWithScroller(allLive.slice(0, 20));
+    let renderedCount = 20;
+    scroller.addEventListener('scroll', () => {
+      if (renderedCount >= allLive.length) return;
+      const nextBatch = allLive.slice(renderedCount, renderedCount + 20);
+      renderedCount += nextBatch.length;
+      list.insertAdjacentHTML(
+        'beforeend',
+        nextBatch.map((row) => rowHtml(row.id, row.title)).join(''),
+      );
+    });
+
+    const onComplete = vi.fn();
+    setOnCompleteHistoryReconciled(onComplete);
+
+    const collectedIds: string[] = [];
+    let cursor: string | null = null;
+    let lastStatus: string | undefined;
+
+    for (let safety = 0; safety < 10; safety += 1) {
+      const pending = listConversationPage({ cursor, limit: 40, account: 'u/0' });
+      await vi.advanceTimersByTimeAsync(4_000);
+      const page = await pending;
+      collectedIds.push(...page.items.map((item) => item.id));
+      cursor = page.cursor;
+      lastStatus = page.status;
+      if (!cursor) break;
+    }
+
+    expect(collectedIds).toEqual(allLive.map((row) => row.id));
+    expect(lastStatus).toBe('exhausted');
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    const [reconciledAccount, staleIds] = onComplete.mock.calls[0] as [string, readonly string[]];
+    expect(reconciledAccount).toBe('u/0');
+    expect(staleIds).toHaveLength(30);
+    expect(staleIds.every((id) => id.startsWith('cached_u0_'))).toBe(true);
+    // Other account's 30 cached rows remain completely untouched.
+    expect(await cachedConversationSummaries('u/1')).toHaveLength(30);
+  });
+
+  it('runs confirmed exhaustion double-check on scrollable sidebar and prunes only active account stale rows', async () => {
+    vi.useFakeTimers();
+    mockState.store[CACHE_KEY] = {
+      live_1: { id: 'live_1', title: 'Live 1', lastSeen: 3000, account: 'u/0' },
+      stale_u0: { id: 'stale_u0', title: 'Deleted u0', lastSeen: 2000, account: 'u/0' },
+      keep_u1: { id: 'keep_u1', title: 'Kept u1', lastSeen: 1000, account: 'u/1' },
+    };
+    const { scroller } = renderExpandedHistoryWithScroller([{ id: 'live_1', title: 'Live 1' }]);
+    const scrollSpy = vi.fn();
+    scroller.addEventListener('scroll', scrollSpy);
+    const onComplete = vi.fn();
+    setOnCompleteHistoryReconciled(onComplete);
+
+    const pending = listConversationPage({ cursor: 'live_1', limit: 40, account: 'u/0' });
+    // After first scroll check (2500ms) + settle (350ms) + second scroll check (500ms)
+    await vi.advanceTimersByTimeAsync(4_000);
     const page = await pending;
 
+    // Two scroll attempts confirm true end-of-history.
+    expect(scrollSpy).toHaveBeenCalledTimes(2);
+    expect(page.status).toBe('exhausted');
+    expect(page.cursor).toBeNull();
+    expect(page.items).toEqual([]);
+    expect(onComplete).toHaveBeenCalledWith('u/0', ['stale_u0']);
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toEqual(['live_1']);
+    expect((await cachedConversationSummaries('u/1')).map((item) => item.id)).toEqual(['keep_u1']);
+  });
+
+  it('does not exhaust or prune if late rows arrive during the second confirmation scroll check', async () => {
+    vi.useFakeTimers();
+    mockState.store[CACHE_KEY] = {
+      live_1: { id: 'live_1', title: 'Live 1', lastSeen: 3000, account: 'u/0' },
+      stale_u0: { id: 'stale_u0', title: 'Still cached', lastSeen: 2000, account: 'u/0' },
+    };
+    const { list, scroller } = renderExpandedHistoryWithScroller([
+      { id: 'live_1', title: 'Live 1' },
+    ]);
+    let scrollCount = 0;
+    scroller.addEventListener('scroll', () => {
+      scrollCount += 1;
+      if (scrollCount === 2) {
+        list.insertAdjacentHTML('beforeend', rowHtml('late_2', 'Late batch row'));
+      }
+    });
+    const onComplete = vi.fn();
+    setOnCompleteHistoryReconciled(onComplete);
+
+    const pending = listConversationPage({ cursor: 'live_1', limit: 40, account: 'u/0' });
+    await vi.advanceTimersByTimeAsync(3_500);
+    const page = await pending;
+
+    expect(scrollCount).toBe(2);
+    expect(page.status).toBe('ok');
+    expect(page.items.map((item) => item.id)).toEqual(['late_2']);
+    expect(page.cursor).toBe('late_2');
     expect(onComplete).not.toHaveBeenCalled();
-    expect(page.items.map((item) => item.id)).toContain('older');
-    expect((await cachedConversationSummaries()).map((item) => item.id)).toContain('older');
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toContain('stale_u0');
+  });
+
+  it('does not exhaust or prune when scroller cannot reach the bottom', async () => {
+    vi.useFakeTimers();
+    mockState.store[CACHE_KEY] = {
+      live_1: { id: 'live_1', title: 'Live 1', lastSeen: 3000, account: 'u/0' },
+      stale_u0: { id: 'stale_u0', title: 'Cached u0', lastSeen: 2000, account: 'u/0' },
+    };
+    const { scroller } = renderExpandedHistoryWithScroller([{ id: 'live_1', title: 'Live 1' }]);
+    // Simulate a scroller stuck above the bottom.
+    Object.defineProperty(scroller, 'scrollTop', {
+      get: () => 0,
+      set: () => {},
+      configurable: true,
+    });
+    const onComplete = vi.fn();
+    setOnCompleteHistoryReconciled(onComplete);
+
+    const pending = listConversationPage({ cursor: 'live_1', limit: 40, account: 'u/0' });
+    await vi.advanceTimersByTimeAsync(3_000);
+    const page = await pending;
+
+    expect(page.status).toBe('timeout');
+    expect(page.cursor).toBe('live_1');
+    expect(onComplete).not.toHaveBeenCalled();
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toContain('stale_u0');
+  });
+
+  it('pages through active-account cached rows using cache-phase cursors when no live rows are rendered', async () => {
+    mockState.store[CACHE_KEY] = {
+      c1: { id: 'c1', title: 'Cached 1', lastSeen: 3000, account: 'u/0' },
+      c2: { id: 'c2', title: 'Cached 2', lastSeen: 2000, account: 'u/0' },
+      c3: { id: 'c3', title: 'Cached 3', lastSeen: 1000, account: 'u/0' },
+      other: { id: 'other', title: 'Other account', lastSeen: 4000, account: 'u/1' },
+    };
+
+    const first = await listConversationPage({ limit: 2, account: 'u/0' });
+    expect(first.items.map((item) => item.id)).toEqual(['c1', 'c2']);
+    expect(first.cursor).toBe('cache:c2');
+    expect(first.status).toBe('ok');
+
+    const second = await listConversationPage({ cursor: first.cursor, limit: 2, account: 'u/0' });
+    expect(second.items.map((item) => item.id)).toEqual(['c3']);
+    expect(second.cursor).toBeNull();
+    expect(second.status).toBe('exhausted');
   });
 });

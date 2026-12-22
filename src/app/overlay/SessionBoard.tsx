@@ -28,6 +28,8 @@ import {
 import { groupByTimeBucket } from '@/domain/time-buckets';
 import {
   conversationItems,
+  isPaginationPausedStatus,
+  lastConversationPageStatus,
   useConversationIndex,
   useConversationSearch,
 } from '@/features/conversations/hooks';
@@ -405,6 +407,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   const isFetchingNextPage = debouncedQuery
     ? serverSearch.isFetchingNextPage
     : index.isFetchingNextPage;
+  const paginationPaused = !debouncedQuery && index.paginationPaused;
 
   const loadingMoreRef = useRef(false);
   const pendingMoreRef = useRef(false);
@@ -421,31 +424,38 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     },
     [],
   );
-  const loadMore = () => {
+  const loadMore = (force = false) => {
     if (!hasNextPage) return;
+    if (!force && paginationPaused) return;
     if (loadingMoreRef.current) {
-      pendingMoreRef.current = true;
+      if (!paginationPaused) pendingMoreRef.current = true;
       return;
     }
     loadingMoreRef.current = true;
     const version = queryVersionRef.current;
-    const pending = debouncedQuery ? serverSearch.fetchNextPage() : index.fetchNextPage();
-    void pending.finally(() => {
-      loadingMoreRef.current = false;
-      if (pendingMoreRef.current && mountedRef.current && version === queryVersionRef.current) {
-        pendingMoreRef.current = false;
-        queueMicrotask(() => loadMoreRef.current());
-      } else {
-        pendingMoreRef.current = false;
-      }
-    });
+    const request = debouncedQuery ? serverSearch.fetchNextPage() : index.fetchNextPage();
+    void request
+      .then((result) => {
+        if (!debouncedQuery && isPaginationPausedStatus(lastConversationPageStatus(result.data))) {
+          pendingMoreRef.current = false;
+        }
+      })
+      .finally(() => {
+        loadingMoreRef.current = false;
+        if (pendingMoreRef.current && mountedRef.current && version === queryVersionRef.current) {
+          pendingMoreRef.current = false;
+          queueMicrotask(() => loadMoreRef.current());
+        } else {
+          pendingMoreRef.current = false;
+        }
+      });
   };
   const loadMoreRef = useRef(loadMore);
   loadMoreRef.current = loadMore;
 
   useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !hasNextPage) return;
+    if (!node || !hasNextPage || paginationPaused) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) loadMoreRef.current();
@@ -455,11 +465,11 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     observer.observe(node);
     return () => observer.disconnect();
     // The sentinel is re-rendered after each page; re-observe the new node.
-  }, [hasNextPage, items.length]);
+  }, [hasNextPage, items.length, paginationPaused]);
 
   useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !hasNextPage) return;
+    if (!node || !hasNextPage || paginationPaused) return;
     const scroller = node.closest('.ax-board__main');
     if (!(scroller instanceof HTMLElement)) return;
     // A zero-height sentinel can miss the observer at the exact bottom edge.
@@ -470,7 +480,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     return () => scroller.removeEventListener('scroll', onScroll);
-  }, [hasNextPage, items.length]);
+  }, [hasNextPage, items.length, paginationPaused]);
 
   const retry = () => {
     if (debouncedQuery) void serverSearch.refetch();
@@ -880,7 +890,13 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
 
             {hasNextPage ? (
               <div ref={sentinelRef} className="ax-conv-sentinel">
-                {isFetchingNextPage ? t('sidebar.loading') : null}
+                {isFetchingNextPage ? (
+                  t('sidebar.loading')
+                ) : paginationPaused ? (
+                  <button type="button" className="ax-btn" onClick={() => loadMore(true)}>
+                    {t('sidebar.retry')}
+                  </button>
+                ) : null}
               </div>
             ) : null}
 

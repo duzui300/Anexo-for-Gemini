@@ -208,24 +208,33 @@ export async function cachedConversationAccount(id: string): Promise<string | un
   return entries[id]?.account;
 }
 
-export function mergeCachedSummaries(
+export function splitLiveAndCachedSummaries(
   live: readonly ConversationSummary[],
   cached: readonly ConversationSummary[],
-): ConversationSummary[] {
+): { live: ConversationSummary[]; cachedOnly: ConversationSummary[] } {
   const cachedById = new Map(cached.map((item) => [item.id, item]));
   const seen = new Set<string>();
-  const merged = live.map((item) => {
+  const hydratedLive = live.map((item) => {
     seen.add(item.id);
     if (item.title) return item;
     const fallback = cachedById.get(item.id);
     return fallback?.title ? { ...item, title: fallback.title } : item;
   });
+  const cachedOnly: ConversationSummary[] = [];
   for (const item of cached) {
     if (!item.id || seen.has(item.id)) continue;
     seen.add(item.id);
-    merged.push(item);
+    cachedOnly.push(item);
   }
-  return merged;
+  return { live: hydratedLive, cachedOnly };
+}
+
+export function mergeCachedSummaries(
+  live: readonly ConversationSummary[],
+  cached: readonly ConversationSummary[],
+): ConversationSummary[] {
+  const { live: hydratedLive, cachedOnly } = splitLiveAndCachedSummaries(live, cached);
+  return [...hydratedLive, ...cachedOnly];
 }
 
 /**

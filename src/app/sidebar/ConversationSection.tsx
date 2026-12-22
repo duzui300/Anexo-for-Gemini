@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CheckSquare, Download, MoreHorizontal, Plus, Square } from 'lucide-react';
-import { GeminiApiError, getConversation } from '@/gemini/conversations';
+import {
+  GeminiApiError,
+  getConversation,
+  type ConversationPageStatus,
+} from '@/gemini/conversations';
 import { buildConversationUrl, buildConversationUrlForAccount } from '@/gemini/navigation';
 import { getConversationId } from '@/gemini/selectors';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
@@ -15,6 +19,10 @@ import {
   conversationToMarkdown,
 } from '@/domain/export-conversation';
 import { groupByTimeBucket, type TimeBucket } from '@/domain/time-buckets';
+import {
+  isPaginationPausedStatus,
+  useConversationIndexPageStatus,
+} from '@/features/conversations/hooks';
 import type { ConversationSummary } from '@/types/conversation';
 import { t, type MessageKey } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
@@ -44,6 +52,7 @@ interface ConversationSectionProps {
   error: unknown;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
+  pageStatus?: ConversationPageStatus | null;
   onLoadMore: () => void;
   onRetry: () => void;
   searchQuery: string;
@@ -62,6 +71,7 @@ export function ConversationSection({
   error,
   hasNextPage,
   isFetchingNextPage,
+  pageStatus,
   onLoadMore,
   onRetry,
   searchQuery,
@@ -91,6 +101,13 @@ export function ConversationSection({
   const sentinelRef = useRef<HTMLDivElement>(null);
   const loadMoreRef = useRef(onLoadMore);
   loadMoreRef.current = onLoadMore;
+  const observedPageStatus = useConversationIndexPageStatus();
+  const effectivePageStatus = searchQuery
+    ? null
+    : pageStatus !== undefined
+      ? pageStatus
+      : observedPageStatus;
+  const paginationPaused = isPaginationPausedStatus(effectivePageStatus);
 
   const folderOptions = useMemo(
     () => flattenFolderTree(buildFolderTree(folders), new Set()),
@@ -100,7 +117,7 @@ export function ConversationSection({
 
   useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !hasNextPage) return;
+    if (!node || !hasNextPage || paginationPaused) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) loadMoreRef.current();
@@ -110,11 +127,11 @@ export function ConversationSection({
     observer.observe(node);
     return () => observer.disconnect();
     // The sentinel is re-rendered after each page; re-observe the new node.
-  }, [hasNextPage, items.length]);
+  }, [hasNextPage, items.length, paginationPaused]);
 
   useEffect(() => {
     const node = sentinelRef.current;
-    if (!node || !hasNextPage) return;
+    if (!node || !hasNextPage || paginationPaused) return;
     const scroller = node.closest('.ax-conv-section');
     if (!(scroller instanceof HTMLElement)) return;
     // A zero-height sentinel can miss the observer at the exact bottom edge.
@@ -125,7 +142,7 @@ export function ConversationSection({
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     return () => scroller.removeEventListener('scroll', onScroll);
-  }, [hasNextPage, items.length]);
+  }, [hasNextPage, items.length, paginationPaused]);
 
   useEffect(() => {
     if (!copiedId) return;
@@ -504,7 +521,13 @@ export function ConversationSection({
 
       {hasNextPage ? (
         <div ref={sentinelRef} className="ax-conv-sentinel">
-          {isFetchingNextPage ? t('sidebar.loading') : null}
+          {isFetchingNextPage ? (
+            t('sidebar.loading')
+          ) : paginationPaused ? (
+            <button type="button" className="ax-btn" onClick={onLoadMore}>
+              {t('sidebar.retry')}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
