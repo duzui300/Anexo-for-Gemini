@@ -95,7 +95,8 @@ function textCandidates(): TextCandidate[] {
   return unique.map((element) => ({
     element,
     text: searchable(getMessageText(element)),
-    user: getMessageRole(element) === 'user' || Boolean(element.querySelector(USER_MESSAGE_SELECTOR)),
+    user:
+      getMessageRole(element) === 'user' || Boolean(element.querySelector(USER_MESSAGE_SELECTOR)),
   }));
 }
 

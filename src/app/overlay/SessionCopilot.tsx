@@ -267,7 +267,10 @@ export function SessionCopilot({
     stream.cancel();
     pendingRef.current = false;
     if (partial) {
-      setMessages((prev) => [...prev, { id: nextMessageId++, role: 'assistant', content: partial }]);
+      setMessages((prev) => [
+        ...prev,
+        { id: nextMessageId++, role: 'assistant', content: partial },
+      ]);
     }
   };
 
@@ -310,7 +313,9 @@ export function SessionCopilot({
       </div>
 
       <div className="ax-copilot__meta">
-        <span>{t('copilot.scopeMeta', { total: conversations.length, unfiled: unfiledCount })}</span>
+        <span>
+          {t('copilot.scopeMeta', { total: conversations.length, unfiled: unfiledCount })}
+        </span>
       </div>
 
       {!enabled ? (
@@ -352,12 +357,17 @@ export function SessionCopilot({
             {messages.map((message) => (
               <div key={message.id} className="ax-copilot__turn" data-role={message.role}>
                 {message.role === 'user' ? (
-                  <div className="ax-copilot__bubble ax-copilot__bubble--user">{message.content}</div>
+                  <div className="ax-copilot__bubble ax-copilot__bubble--user">
+                    {message.content}
+                  </div>
                 ) : (
                   <div className="ax-copilot__bubble ax-copilot__bubble--assistant">
                     <Markdown text={message.content} />
                     {message.receipt ? (
-                      <div className="ax-copilot__receipt" data-undone={Boolean(message.receipt.undone)}>
+                      <div
+                        className="ax-copilot__receipt"
+                        data-undone={Boolean(message.receipt.undone)}
+                      >
                         <Check size={13} className="ax-copilot__receipt-icon" />
                         <span className="ax-copilot__receipt-text">
                           {message.receipt.undone ? t('toast.restored') : message.receipt.summary}

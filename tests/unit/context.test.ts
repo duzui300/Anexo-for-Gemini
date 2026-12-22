@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import {
-  getConversationContext,
-  getConversationContextForChat,
-} from '../../src/gemini/context';
+import { getConversationContext, getConversationContextForChat } from '../../src/gemini/context';
 
 function renderTurn(containerId: string, userText: string, assistantText: string): void {
   document.body.insertAdjacentHTML(

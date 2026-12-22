@@ -273,9 +273,7 @@ function messageByAttribute(messageId: string): HTMLElement | null {
   );
   for (const node of candidates) {
     if (
-      !MESSAGE_ID_ATTRIBUTES.some(
-        (attribute) => node.getAttribute(attribute)?.trim() === messageId,
-      )
+      !MESSAGE_ID_ATTRIBUTES.some((attribute) => node.getAttribute(attribute)?.trim() === messageId)
     ) {
       continue;
     }
@@ -291,9 +289,7 @@ function messageByAttribute(messageId: string): HTMLElement | null {
 
 function messageByPosition(index: number, role: 'user' | 'assistant'): HTMLElement | null {
   const tag = roleTag(role);
-  const containers = Array.from(
-    document.querySelectorAll<HTMLElement>('.conversation-container'),
-  );
+  const containers = Array.from(document.querySelectorAll<HTMLElement>('.conversation-container'));
   const container = containers[index];
   if (container && tag) {
     if (container.matches(tag)) return container;
@@ -366,7 +362,9 @@ export function getMessageElement(messageId: string): HTMLElement | null {
 export function getTurnIndex(element: Element): number | null {
   const container = containerOf(element);
   if (container) {
-    const containers = Array.from(document.querySelectorAll<HTMLElement>('.conversation-container'));
+    const containers = Array.from(
+      document.querySelectorAll<HTMLElement>('.conversation-container'),
+    );
     const index = containers.indexOf(container);
     return index >= 0 ? index : null;
   }

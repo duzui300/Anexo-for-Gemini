@@ -43,10 +43,7 @@ describe('buildPrompt', () => {
       ],
     });
     const history = prompt.messages.slice(1, -1);
-    expect(history.map((message) => message.content.slice(0, 7))).toEqual([
-      'MIDDLE-',
-      'NEWEST-',
-    ]);
+    expect(history.map((message) => message.content.slice(0, 7))).toEqual(['MIDDLE-', 'NEWEST-']);
 
     const oversized = buildPrompt({
       kind: 'sideChat',
@@ -78,10 +75,7 @@ describe('buildPrompt', () => {
       ],
     });
     const history = prompt.messages.slice(1, -1);
-    expect(history.map((message) => message.content.slice(0, 7))).toEqual([
-      'MIDDLE-',
-      'NEWEST-',
-    ]);
+    expect(history.map((message) => message.content.slice(0, 7))).toEqual(['MIDDLE-', 'NEWEST-']);
   });
 });
 

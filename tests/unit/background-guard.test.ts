@@ -2,8 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   handler: null as
-    | ((message: unknown, sender: { id?: string; url?: string }) => Promise<unknown>)
-    | null,
+    ((message: unknown, sender: { id?: string; url?: string }) => Promise<unknown>) | null,
   dispatchCommand: vi.fn(async () => ({ ok: true })),
 }));
 
@@ -80,9 +79,9 @@ describe('background AI settings guard', () => {
       ],
     };
 
-    await expect(
-      mocks.handler!({ type: 'db:command', command }, contentSender),
-    ).rejects.toThrow(/AI settings/i);
+    await expect(mocks.handler!({ type: 'db:command', command }, contentSender)).rejects.toThrow(
+      /AI settings/i,
+    );
     expect(mocks.dispatchCommand).not.toHaveBeenCalled();
   });
 
@@ -97,7 +96,9 @@ describe('background AI settings guard', () => {
 
     const ai = {
       kind: 'batch/apply',
-      commands: [{ kind: 'settings/patch', patch: { ai: { baseUrl: 'https://api.openai.com/v1' } } }],
+      commands: [
+        { kind: 'settings/patch', patch: { ai: { baseUrl: 'https://api.openai.com/v1' } } },
+      ],
     };
     await expect(
       mocks.handler!({ type: 'db:command', command: ai }, extensionSender),
