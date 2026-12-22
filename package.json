@@ -22,7 +22,7 @@
     "mock:openai": "node scripts/mock-openai-server.mjs",
     "scan:forbidden": "node scripts/scan-forbidden.mjs",
     "icons": "node scripts/generate-icons.mjs",
-    "check": "npm run format:check && npm run typecheck && npm run lint && npm run test && npm run build && npm run scan:forbidden"
+    "check": "npm run format:check && npm run typecheck && npm run lint && npm run test:coverage && npm run build && npm run scan:forbidden"
   },
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",

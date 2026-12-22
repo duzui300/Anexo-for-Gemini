@@ -1,5 +1,5 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { SessionCopilot } from '../../src/app/overlay/SessionCopilot';
 import { createDefaultDb } from '../../src/data/defaults';
 import { useDbStore } from '../../src/stores/db-store';
@@ -109,26 +109,13 @@ function seedDb(): void {
   useDbStore.setState({ db, hydrated: true, error: null });
 }
 
-beforeAll(() => {
-  Object.defineProperty(Element.prototype, 'scrollIntoView', {
-    value: vi.fn(),
-    writable: true,
-    configurable: true,
-  });
-});
-
 beforeEach(() => {
   streamMock.set({ text: '', status: 'idle', error: null });
   streamMock.start.mockClear();
   streamMock.cancel.mockClear();
   streamMock.reset.mockClear();
   mockDispatch.mockClear();
-  useToastStore.setState({ toast: null, undoStack: [] });
   seedDb();
-});
-
-afterEach(() => {
-  cleanup();
 });
 
 describe('SessionCopilot receipt undo', () => {

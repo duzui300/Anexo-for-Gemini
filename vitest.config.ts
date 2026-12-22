@@ -14,9 +14,18 @@ export default defineConfig({
     include: ['tests/unit/**/*.test.ts', 'tests/component/**/*.test.tsx'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'html'],
+      reporter: ['text', 'html', 'json-summary'],
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/entrypoints/**', 'src/types/**', 'src/**/*.d.ts'],
+      thresholds: {
+        lines: 42,
+        statements: 40,
+        branches: 32,
+        functions: 32,
+        'src/app/sidebar/**': { lines: 5 },
+        'src/app/rail/**': { lines: 6 },
+        'src/app/overlay/**': { lines: 21 },
+      },
     },
   },
 });
