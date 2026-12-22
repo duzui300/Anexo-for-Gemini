@@ -456,8 +456,8 @@ export function getSidebarSnapshot(): SidebarSnapshot {
 }
 
 /**
- * Detect conversations removed from an expanded native sidebar.
- * Ignores collapsed sidebars, bulk DOM clears, and disjoint account switches.
+ * Detect a single conversation removed from an expanded native sidebar.
+ * Ignores collapsed sidebars, multi-row shrinks, bulk DOM clears, and disjoint account switches.
  */
 export function detectRemovedSidebarIds(
   previousIds: readonly string[],
@@ -467,9 +467,9 @@ export function detectRemovedSidebarIds(
   if (collapsed || previousIds.length === 0) return [];
   const currentSet = new Set(currentIds);
   const removed = previousIds.filter((id) => !currentSet.has(id));
-  if (removed.length === 0) return [];
+  if (removed.length !== 1) return [];
   if (currentIds.length === 0) {
-    return previousIds.length === 1 ? removed : [];
+    return removed;
   }
   if (!previousIds.some((id) => currentSet.has(id))) {
     return [];
