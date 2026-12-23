@@ -18,6 +18,12 @@ import { buildConversationUrlForAccount } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { Folder as FolderRecord } from '@/data/schema';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
+import {
+  applyLocalActivityTimestamps,
+  buildConversationSearchIndex,
+  searchConversationsWithIndex,
+  type ConversationMatchSource,
+} from '@/domain/conversation-search';
 import { folderColor } from '@/domain/folder-colors';
 import { countAssignedConversations, folderDescendantIds } from '@/domain/folder-tree';
 import {
@@ -40,7 +46,7 @@ import { useDbStore, useSettings } from '@/stores/db-store';
 import { AnexoMark } from '@/ui/AnexoMark';
 import { isValidReturnTarget, useDialogFocus } from '@/ui/use-dialog-focus';
 import type { ConversationSummary } from '@/types/conversation';
-import { TIME_KEYS } from '../sidebar/ConversationSection';
+import { MATCH_SOURCE_KEYS, TIME_KEYS } from '../sidebar/ConversationSection';
 import { SessionCopilot } from './SessionCopilot';
 import { SessionMoveMenu } from './SessionMoveMenu';
 
@@ -87,6 +93,7 @@ function BoardCard({
   folderPath,
   noteCount,
   bookmarkCount,
+  matchSource,
   selected,
   selecting,
   selectionEnabled,
@@ -103,6 +110,7 @@ function BoardCard({
   folderPath: string | null;
   noteCount: number;
   bookmarkCount: number;
+  matchSource?: ConversationMatchSource;
   selected: boolean;
   selecting: boolean;
   selectionEnabled: boolean;
@@ -221,10 +229,19 @@ function BoardCard({
 
       <div className="ax-board-card__meta">
         {relative ? (
-          <span title={absolute ?? undefined}>
+          <span
+            title={
+              absolute
+                ? t('time.localActivityAt', { time: absolute })
+                : t('time.localActivityTooltip')
+            }
+          >
             <Clock3 size={12} />
             {relative}
           </span>
+        ) : null}
+        {matchSource && matchSource !== 'title' ? (
+          <span className="ax-match-hint">{t(MATCH_SOURCE_KEYS[matchSource])}</span>
         ) : null}
         {noteCount > 0 ? (
           <span title={t('rail.notes')}>
@@ -288,25 +305,42 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   });
 
   const index = useConversationIndex(true);
-  const items = useMemo(() => conversationItems(index.data), [index.data]);
+  const rawItems = useMemo(() => conversationItems(index.data), [index.data]);
+  const searchIndex = useMemo(
+    () =>
+      buildConversationSearchIndex({
+        folders: db.folders,
+        conversationFolders: db.conversationFolders,
+        notes: db.notes,
+        bookmarks: db.bookmarks,
+      }),
+    [db.folders, db.conversationFolders, db.notes, db.bookmarks],
+  );
+  const items = useMemo(
+    () => applyLocalActivityTimestamps(rawItems, searchIndex),
+    [rawItems, searchIndex],
+  );
   const total = index.data?.pages.at(-1)?.total ?? null;
   const serverSearch = useConversationSearch(debouncedQuery);
   const searchItems = useMemo(() => conversationItems(serverSearch.data), [serverSearch.data]);
   const immediateQuery = query.trim();
   const pending = immediateQuery !== debouncedQuery;
   const needle = (pending ? immediateQuery : debouncedQuery).toLowerCase();
-  const localMatches = useMemo(() => {
-    if (!needle) return items;
-    return items.filter((conversation) => conversation.title.toLowerCase().includes(needle));
-  }, [items, needle]);
-  const sourceItems = useMemo(() => {
-    if (!needle) return items;
-    // While the debounce settles, show local title matches immediately. Once it
-    // has settled, server results can match message content, so keep them
-    // without title-filtering.
-    if (pending) return localMatches;
-    return mergeConversationSummaries(searchItems, localMatches);
-  }, [items, localMatches, needle, pending, searchItems]);
+  const searchResult = useMemo(() => {
+    if (!needle) {
+      return { items, matchSources: new Map<string, ConversationMatchSource>() };
+    }
+    const candidates = pending
+      ? items
+      : applyLocalActivityTimestamps(mergeConversationSummaries(searchItems, items), searchIndex);
+    const hits = searchConversationsWithIndex(candidates, needle, searchIndex);
+    const matchSources = new Map<string, ConversationMatchSource>();
+    for (const hit of hits) {
+      matchSources.set(hit.conversation.id, hit.source);
+    }
+    return { items: hits.map((hit) => hit.conversation), matchSources };
+  }, [items, needle, pending, searchIndex, searchItems]);
+  const sourceItems = searchResult.items;
 
   const folderRows = useMemo(() => listFolderPaths(db.folders), [db.folders]);
   const pathById = useMemo(
@@ -867,7 +901,9 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
 
             {groups.map((group) => (
               <section key={group.bucket} className="ax-board-group">
-                <h3 className="ax-board-group__title">{t(TIME_KEYS[group.bucket])}</h3>
+                <h3 className="ax-board-group__title" title={t('time.localActivityTooltip')}>
+                  {t(TIME_KEYS[group.bucket])}
+                </h3>
                 <div className="ax-board-grid">
                   {group.items.map((conversation) => {
                     const assignedId = db.conversationFolders[conversation.id] ?? null;
@@ -885,6 +921,9 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
                           settings.features.bookmarks
                             ? (bookmarkCounts.get(conversation.id) ?? 0)
                             : 0
+                        }
+                        matchSource={
+                          needle ? searchResult.matchSources.get(conversation.id) : undefined
                         }
                         selected={selectedIds.has(conversation.id)}
                         selecting={selectionActive}

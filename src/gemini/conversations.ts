@@ -1,4 +1,11 @@
 import type { MessageRole } from '@/data/schema';
+import {
+  applyLocalActivityTimestamps,
+  buildConversationSearchIndex,
+  searchConversationsWithIndex,
+  type ConversationSearchMetadata,
+} from '@/domain/conversation-search';
+import { useDbStore } from '@/stores/db-store';
 import type {
   BackendStatus,
   ConversationDetail,
@@ -69,6 +76,8 @@ export interface ConversationSearchOptions {
   account?: string;
   /** Abort signal forwarded from React Query to cancel stale reads. */
   signal?: AbortSignal;
+  /** Optional local metadata override; defaults to the active Anexo DB store. */
+  metadata?: ConversationSearchMetadata;
 }
 
 /**
@@ -993,10 +1002,13 @@ export async function listConversationPage(
 
   const cached = await cachedConversationSummaries(account);
   if (!isReadValid(guard)) return emptyPage(startOffset, limit);
-  const { live: hydratedLive, cachedOnly } = splitLiveAndCachedSummaries(
+  const { live: rawHydratedLive, cachedOnly: rawCachedOnly } = splitLiveAndCachedSummaries(
     deferred ? [] : live,
     cached,
   );
+  const localDb = useDbStore.getState().db;
+  const hydratedLive = applyLocalActivityTimestamps(rawHydratedLive, localDb);
+  const cachedOnly = applyLocalActivityTimestamps(rawCachedOnly, localDb);
   const total = hydratedLive.length + cachedOnly.length;
 
   // Phase 2: cached-only tail (only entered after live rows are exhausted or unavailable).
@@ -1148,8 +1160,15 @@ export async function searchConversationPage(
   }
   const cached = await cachedConversationSummaries();
   if (!isReadValid(guard)) return emptyPage(0, 0);
-  const all = mergeCachedSummaries(deferred ? [] : live, cached);
-  const items = all.filter((item) => item.title.toLowerCase().includes(needle));
+  const metadata = options.metadata ?? useDbStore.getState().db;
+  const searchIndex = buildConversationSearchIndex(metadata);
+  const all = applyLocalActivityTimestamps(
+    mergeCachedSummaries(deferred ? [] : live, cached),
+    searchIndex,
+  );
+  const items = needle
+    ? searchConversationsWithIndex(all, needle, searchIndex).map((hit) => hit.conversation)
+    : all;
   return {
     items,
     total: items.length,

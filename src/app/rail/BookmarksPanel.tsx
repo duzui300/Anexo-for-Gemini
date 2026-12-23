@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Map as MapIcon, Trash2 } from 'lucide-react';
+import { Map as MapIcon, Search, Trash2, X } from 'lucide-react';
 import { cachedConversationRoute } from '@/gemini/conversation-cache';
 import { buildConversationUrlForAccount } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
@@ -38,14 +38,24 @@ export function BookmarksPanel() {
   const db = useDbStore((state) => state.db);
   const settings = useSettings();
   const [scope, setScope] = useState<'current' | 'all'>('current');
+  const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const totalBookmarks = Object.keys(db.bookmarks).length;
-  const bookmarks = useMemo(() => {
+  const scopedBookmarks = useMemo(() => {
     return Object.values(db.bookmarks)
       .filter((bookmark) => scope === 'all' || bookmark.conversationId === conversationId)
       .sort((a, b) => b.createdAt - a.createdAt);
   }, [db.bookmarks, scope, conversationId]);
+  const needle = query.trim().toLowerCase();
+  const bookmarks = useMemo(() => {
+    if (!needle) return scopedBookmarks;
+    return scopedBookmarks.filter(
+      (bookmark) =>
+        bookmark.preview.toLowerCase().includes(needle) ||
+        (bookmark.conversationTitle ?? '').toLowerCase().includes(needle),
+    );
+  }, [needle, scopedBookmarks]);
 
   const visibleCount = useMemo(
     () =>
@@ -119,32 +129,67 @@ export function BookmarksPanel() {
         </button>
       </div>
 
+      <div className="ax-inline ax-rail__toolbar">
+        <div className="ax-rail__search-wrap">
+          <Search className="ax-rail__search-icon" size={14} />
+          <input
+            className="ax-input ax-rail__search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t('rail.bookmarksFilter')}
+            aria-label={t('rail.bookmarksFilter')}
+          />
+          {query ? (
+            <button
+              type="button"
+              className="ax-icon-btn ax-rail__search-clear"
+              aria-label={t('rail.clearFilter')}
+              title={t('rail.clearFilter')}
+              onClick={() => setQuery('')}
+            >
+              <X size={13} />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
       {error ? <div className="ax-error">{error}</div> : null}
 
       {bookmarks.length === 0 ? (
-        <div className="ax-empty-state">
-          <strong>
-            {scope === 'all' ? t('rail.bookmarksAllEmpty') : t('rail.bookmarksEmpty')}
-          </strong>
-          <span>{t('rail.bookmarksHow')}</span>
-          <div className="ax-inline">
-            {scope === 'current' && totalBookmarks > 0 ? (
-              <button type="button" className="ax-btn" onClick={() => setScope('all')}>
-                {t('rail.viewAllBookmarks', { count: totalBookmarks })}
-              </button>
-            ) : null}
-            {conversationId && settings.features.minimap ? (
-              <button
-                type="button"
-                className="ax-btn ax-btn--primary"
-                onClick={() => void updateSettings({ ui: { railTab: 'minimap', railOpen: true } })}
-              >
-                <MapIcon size={13} />
-                {t('rail.openMinimap')}
-              </button>
-            ) : null}
+        needle ? (
+          <div className="ax-empty-state ax-empty-state--compact">
+            <span>{t('rail.bookmarksNoMatch')}</span>
+            <button type="button" className="ax-btn" onClick={() => setQuery('')}>
+              {t('rail.clearFilter')}
+            </button>
           </div>
-        </div>
+        ) : (
+          <div className="ax-empty-state">
+            <strong>
+              {scope === 'all' ? t('rail.bookmarksAllEmpty') : t('rail.bookmarksEmpty')}
+            </strong>
+            <span>{t('rail.bookmarksHow')}</span>
+            <div className="ax-inline">
+              {scope === 'current' && totalBookmarks > 0 ? (
+                <button type="button" className="ax-btn" onClick={() => setScope('all')}>
+                  {t('rail.viewAllBookmarks', { count: totalBookmarks })}
+                </button>
+              ) : null}
+              {conversationId && settings.features.minimap ? (
+                <button
+                  type="button"
+                  className="ax-btn ax-btn--primary"
+                  onClick={() =>
+                    void updateSettings({ ui: { railTab: 'minimap', railOpen: true } })
+                  }
+                >
+                  <MapIcon size={13} />
+                  {t('rail.openMinimap')}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        )
       ) : null}
 
       <div className="ax-outline">

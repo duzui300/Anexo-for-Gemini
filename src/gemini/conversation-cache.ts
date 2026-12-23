@@ -235,7 +235,7 @@ export async function cachedConversationSummaries(
       id: entry.id,
       title: entry.title,
       createTime: null,
-      updateTime: null,
+      updateTime: entry.lastSeen,
       isArchived: false,
       isStarred: false,
       gizmoId: entry.gemId ?? null,
@@ -281,16 +281,22 @@ export function splitLiveAndCachedSummaries(
     const nextGizmoId =
       item.gizmoId ??
       (nextRouteKind && nextRouteKind !== 'gem' ? null : (fallback.gizmoId ?? null));
+    const nextUpdateTime =
+      item.updateTime !== null && fallback.updateTime !== null
+        ? Math.max(item.updateTime, fallback.updateTime)
+        : (item.updateTime ?? fallback.updateTime);
     if (
       nextTitle === item.title &&
       nextRouteKind === item.routeKind &&
-      nextGizmoId === item.gizmoId
+      nextGizmoId === item.gizmoId &&
+      nextUpdateTime === item.updateTime
     ) {
       return item;
     }
     return {
       ...item,
       title: nextTitle,
+      updateTime: nextUpdateTime,
       gizmoId: nextGizmoId,
       ...(nextRouteKind ? { routeKind: nextRouteKind } : {}),
     };

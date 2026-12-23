@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { cachedConversationRoute } from '@/gemini/conversation-cache';
 import { buildConversationUrlForAccount } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
@@ -45,6 +45,7 @@ export function NotesPanel() {
       : null;
   const closeNoteTarget = useUiStore((state) => state.closeNoteTarget);
   const [scope, setScope] = useState<'current' | 'all'>('current');
+  const [query, setQuery] = useState('');
   const [composerOpen, setComposerOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -89,16 +90,26 @@ export function NotesPanel() {
   }, [conversationId, noteTarget]);
 
   const totalNotes = Object.keys(db.notes).length;
-  const notes = useMemo(
+  const scopedNotes = useMemo(
     () =>
       Object.values(db.notes)
         .filter((note) => scope === 'all' || note.conversationId === conversationId)
         .sort((a, b) => b.updatedAt - a.updatedAt),
     [db.notes, scope, conversationId],
   );
+  const needle = query.trim().toLowerCase();
+  const notes = useMemo(() => {
+    if (!needle) return scopedNotes;
+    return scopedNotes.filter(
+      (note) =>
+        note.text.toLowerCase().includes(needle) ||
+        (note.anchorText ?? '').toLowerCase().includes(needle) ||
+        (note.conversationTitle ?? '').toLowerCase().includes(needle),
+    );
+  }, [needle, scopedNotes]);
 
   const showComposer =
-    Boolean(target) && (composerOpen || Boolean(noteTarget) || notes.length === 0);
+    Boolean(target) && (composerOpen || Boolean(noteTarget) || scopedNotes.length === 0);
 
   const save = async () => {
     const text = draft.trim().slice(0, 20_000);
@@ -228,6 +239,30 @@ export function NotesPanel() {
         </button>
       </div>
 
+      <div className="ax-inline ax-rail__toolbar">
+        <div className="ax-rail__search-wrap">
+          <Search className="ax-rail__search-icon" size={14} />
+          <input
+            className="ax-input ax-rail__search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t('rail.notesFilter')}
+            aria-label={t('rail.notesFilter')}
+          />
+          {query ? (
+            <button
+              type="button"
+              className="ax-icon-btn ax-rail__search-clear"
+              aria-label={t('rail.clearFilter')}
+              title={t('rail.clearFilter')}
+              onClick={() => setQuery('')}
+            >
+              <X size={13} />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
       {error ? <div className="ax-error">{error}</div> : null}
 
       {target ? (
@@ -257,7 +292,7 @@ export function NotesPanel() {
               >
                 {t('rail.addNote')}
               </button>
-              {noteTarget || (composerOpen && notes.length > 0) ? (
+              {noteTarget || (composerOpen && scopedNotes.length > 0) ? (
                 <button
                   type="button"
                   className="ax-btn"
@@ -286,14 +321,23 @@ export function NotesPanel() {
       )}
 
       {notes.length === 0 ? (
-        <div className="ax-empty-state ax-empty-state--compact">
-          <span>{scope === 'all' ? t('rail.notesAllEmpty') : t('rail.notesEmpty')}</span>
-          {scope === 'current' && totalNotes > 0 ? (
-            <button type="button" className="ax-btn" onClick={() => setScope('all')}>
-              {t('rail.viewAllNotes', { count: totalNotes })}
+        needle ? (
+          <div className="ax-empty-state ax-empty-state--compact">
+            <span>{t('rail.notesNoMatch')}</span>
+            <button type="button" className="ax-btn" onClick={() => setQuery('')}>
+              {t('rail.clearFilter')}
             </button>
-          ) : null}
-        </div>
+          </div>
+        ) : (
+          <div className="ax-empty-state ax-empty-state--compact">
+            <span>{scope === 'all' ? t('rail.notesAllEmpty') : t('rail.notesEmpty')}</span>
+            {scope === 'current' && totalNotes > 0 ? (
+              <button type="button" className="ax-btn" onClick={() => setScope('all')}>
+                {t('rail.viewAllNotes', { count: totalNotes })}
+              </button>
+            ) : null}
+          </div>
+        )
       ) : null}
 
       <div className="ax-outline">
