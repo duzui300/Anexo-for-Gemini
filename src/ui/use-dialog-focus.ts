@@ -1,9 +1,44 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, type RefObject } from 'react';
 
-const FOCUSABLE =
-  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'area[href]',
+  'button:not(:disabled)',
+  'input:not(:disabled):not([type="hidden"])',
+  'select:not(:disabled)',
+  'textarea:not(:disabled)',
+  'iframe',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[tabindex]',
+].join(', ');
 
-function getDeepActiveElement(): HTMLElement | null {
+export interface FocusLayerHandle {
+  skipNextRestore: () => void;
+}
+
+export interface FocusLayerOptions {
+  containerRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  active?: boolean;
+  trapFocus?: boolean;
+  initialFocusRef?: RefObject<HTMLElement | null>;
+  returnFocusTo?: RefObject<HTMLElement | null>;
+  fallbackReturnFocusTo?: RefObject<HTMLElement | null>;
+  onEscape?: () => boolean;
+}
+
+interface FocusLayerEntry {
+  containerRef: RefObject<HTMLElement | null>;
+  trapFocus: boolean;
+  closeRef: RefObject<() => void>;
+  escapeRef: RefObject<(() => boolean) | undefined>;
+}
+
+const layers: FocusLayerEntry[] = [];
+let pendingReturnTarget: HTMLElement | null = null;
+let listenersAttached = false;
+
+export function getDeepActiveElement(): HTMLElement | null {
   let active: Element | null = document.activeElement;
   while (active instanceof HTMLElement && active.shadowRoot?.activeElement) {
     active = active.shadowRoot.activeElement;
@@ -11,10 +46,265 @@ function getDeepActiveElement(): HTMLElement | null {
   return active instanceof HTMLElement ? active : null;
 }
 
+function getParentAcrossShadow(node: Node): HTMLElement | null {
+  if (node.parentElement) return node.parentElement;
+  const root = node.getRootNode();
+  if (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
+    return root.host;
+  }
+  return null;
+}
+
+function isNodeInside(container: Node, node: Node | null): boolean {
+  let current: Node | null = node;
+  while (current) {
+    if (current === container) return true;
+    if (current.parentNode) {
+      current = current.parentNode;
+    } else if (current instanceof ShadowRoot) {
+      current = current.host;
+    } else {
+      return false;
+    }
+  }
+  return false;
+}
+
+function isElementDisabled(element: HTMLElement): boolean {
+  if (element.hasAttribute('disabled')) return true;
+  if ('disabled' in element && (element as HTMLButtonElement).disabled) return true;
+  return element.closest('fieldset:disabled') !== null;
+}
+
+function isInertOrHidden(element: HTMLElement): boolean {
+  if (element instanceof HTMLInputElement && element.type === 'hidden') return true;
+
+  const ownStyle = window.getComputedStyle(element);
+  if (
+    ownStyle.display === 'none' ||
+    ownStyle.visibility === 'hidden' ||
+    ownStyle.visibility === 'collapse'
+  ) {
+    return true;
+  }
+
+  let current: HTMLElement | null = element;
+  while (current) {
+    if (current.hidden || current.hasAttribute('hidden')) return true;
+    if (
+      current.hasAttribute('inert') ||
+      ('inert' in current && (current as HTMLElement & { inert?: boolean }).inert === true)
+    ) {
+      return true;
+    }
+    if (current !== element && window.getComputedStyle(current).display === 'none') {
+      return true;
+    }
+    current = getParentAcrossShadow(current);
+  }
+  return false;
+}
+
+function isTabbableElement(element: HTMLElement): boolean {
+  if (!element.isConnected) return false;
+  if (isElementDisabled(element)) return false;
+
+  const tabIndexAttr = element.getAttribute('tabindex');
+  if (tabIndexAttr !== null) {
+    const parsed = Number.parseInt(tabIndexAttr, 10);
+    if (Number.isNaN(parsed) || parsed < 0) return false;
+  }
+  if (element.tabIndex < 0) return false;
+
+  return !isInertOrHidden(element);
+}
+
+export function isValidReturnTarget(element: HTMLElement | null): element is HTMLElement {
+  if (!element || !element.isConnected || typeof element.focus !== 'function') return false;
+  if (isElementDisabled(element)) return false;
+  return !isInertOrHidden(element);
+}
+
+export function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    isTabbableElement,
+  );
+}
+
 /**
- * Modal dialog behavior shared by the Command Center and the session board:
- * focus the chosen control on mount, keep Tab inside the dialog, close on
- * Escape, and restore the previously focused element on unmount.
+ * Records a live, non-inert return target for the next focus layer that mounts
+ * (for example, when closing the organizer drawer to open Quick Switch or the
+ * Session Board from a header button).
+ */
+export function handoffFocusToNextLayer(target: HTMLElement | null): void {
+  pendingReturnTarget = target;
+}
+
+function topLayer(): FocusLayerEntry | undefined {
+  return layers[layers.length - 1];
+}
+
+function handleCaptureKeyDown(event: KeyboardEvent): void {
+  if (event.isComposing) return;
+  const top = topLayer();
+  if (!top || !top.trapFocus) return;
+
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    if (top.escapeRef.current?.()) return;
+    top.closeRef.current();
+    return;
+  }
+
+  if (event.key !== 'Tab') return;
+
+  const container = top.containerRef.current;
+  if (!container) return;
+
+  const focusable = getFocusableElements(container);
+  if (focusable.length === 0) {
+    event.preventDefault();
+    event.stopPropagation();
+    return;
+  }
+
+  const active = getDeepActiveElement();
+  const first = focusable[0]!;
+  const last = focusable[focusable.length - 1]!;
+
+  if (!active || !isNodeInside(container, active) || !focusable.includes(active)) {
+    event.preventDefault();
+    event.stopPropagation();
+    (event.shiftKey ? last : first).focus();
+  } else if (event.shiftKey && active === first) {
+    event.preventDefault();
+    event.stopPropagation();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    event.stopPropagation();
+    first.focus();
+  }
+}
+
+function handleBubbleKeyDown(event: KeyboardEvent): void {
+  if (event.isComposing || event.defaultPrevented || event.key !== 'Escape') return;
+  const top = topLayer();
+  if (!top || top.trapFocus) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  if (top.escapeRef.current?.()) return;
+  top.closeRef.current();
+}
+
+function syncListeners(): void {
+  if (layers.length > 0 && !listenersAttached) {
+    window.addEventListener('keydown', handleCaptureKeyDown, true);
+    window.addEventListener('keydown', handleBubbleKeyDown, false);
+    listenersAttached = true;
+  } else if (layers.length === 0 && listenersAttached) {
+    window.removeEventListener('keydown', handleCaptureKeyDown, true);
+    window.removeEventListener('keydown', handleBubbleKeyDown, false);
+    listenersAttached = false;
+  }
+}
+
+/**
+ * Shared focus-layer hook for modal dialogs and non-trapping dismissible
+ * surfaces (such as the organizer drawer) across Shadow DOM roots.
+ */
+export function useFocusLayer({
+  containerRef,
+  onClose,
+  active = true,
+  trapFocus = true,
+  initialFocusRef,
+  returnFocusTo,
+  fallbackReturnFocusTo,
+  onEscape,
+}: FocusLayerOptions): FocusLayerHandle {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const escapeRef = useRef(onEscape);
+  escapeRef.current = onEscape;
+  const returnFocusToRef = useRef(returnFocusTo);
+  returnFocusToRef.current = returnFocusTo;
+  const fallbackReturnFocusToRef = useRef(fallbackReturnFocusTo);
+  fallbackReturnFocusToRef.current = fallbackReturnFocusTo;
+  const skipRestoreRef = useRef(false);
+
+  const handle = useMemo<FocusLayerHandle>(
+    () => ({
+      skipNextRestore: () => {
+        skipRestoreRef.current = true;
+      },
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    if (!active) return;
+
+    skipRestoreRef.current = false;
+
+    const handoffTarget = pendingReturnTarget;
+    pendingReturnTarget = null;
+    const capturedTarget = isValidReturnTarget(handoffTarget)
+      ? handoffTarget
+      : getDeepActiveElement();
+
+    const entry: FocusLayerEntry = {
+      containerRef,
+      trapFocus,
+      closeRef,
+      escapeRef,
+    };
+    layers.push(entry);
+    syncListeners();
+
+    const initial = initialFocusRef?.current ?? null;
+    if (isValidReturnTarget(initial)) {
+      initial.focus();
+    } else if (containerRef.current) {
+      getFocusableElements(containerRef.current)[0]?.focus();
+    }
+
+    return () => {
+      const index = layers.lastIndexOf(entry);
+      if (index !== -1) layers.splice(index, 1);
+      syncListeners();
+
+      if (skipRestoreRef.current) {
+        skipRestoreRef.current = false;
+        return;
+      }
+
+      const explicit = returnFocusToRef.current?.current ?? null;
+      if (isValidReturnTarget(explicit)) {
+        explicit.focus();
+        return;
+      }
+      if (isValidReturnTarget(capturedTarget)) {
+        capturedTarget.focus();
+        return;
+      }
+      const fallback = fallbackReturnFocusToRef.current?.current ?? null;
+      if (isValidReturnTarget(fallback)) {
+        fallback.focus();
+      }
+    };
+  }, [active, containerRef, initialFocusRef, trapFocus]);
+
+  return handle;
+}
+
+/**
+ * Modal dialog behavior shared by Command Center, Session Board, Optimizer,
+ * Prompt Palette, and Quick Switch: focus the chosen control on mount, keep
+ * Tab inside the dialog, close only the topmost layer on Escape, and restore
+ * the previously focused element on unmount unless focus was handed off.
  *
  * `onEscape` can consume Escape for an open popover inside the dialog. It
  * returns true when it handled the key, so the dialog stays open.
@@ -24,55 +314,13 @@ export function useDialogFocus(
   onClose: () => void,
   initialFocusRef?: RefObject<HTMLElement | null>,
   onEscape?: () => boolean,
-): void {
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  const escapeRef = useRef(onEscape);
-  escapeRef.current = onEscape;
-
-  useEffect(() => {
-    const previous = getDeepActiveElement();
-    initialFocusRef?.current?.focus();
-    return () => {
-      if (previous?.isConnected && typeof previous.focus === 'function') previous.focus();
-    };
-  }, [initialFocusRef]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        if (escapeRef.current?.()) return;
-        closeRef.current();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-
-      const dialog = dialogRef.current;
-      if (!dialog) return;
-      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
-      if (focusable.length === 0) return;
-
-      const root = dialog.getRootNode();
-      const active = (
-        root instanceof ShadowRoot ? root.activeElement : document.activeElement
-      ) as HTMLElement | null;
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-
-      if (!active || !dialog.contains(active)) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-      } else if (event.shiftKey && active === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [dialogRef]);
+): FocusLayerHandle {
+  return useFocusLayer({
+    containerRef: dialogRef,
+    onClose,
+    initialFocusRef,
+    onEscape,
+    trapFocus: true,
+    active: true,
+  });
 }

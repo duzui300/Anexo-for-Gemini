@@ -39,6 +39,7 @@ import { updateSettings } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { showToast } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
+import { useDialogFocus } from '@/ui/use-dialog-focus';
 
 type PaletteGroupKey = 'action' | 'conversation' | 'folder' | 'prompt';
 
@@ -76,6 +77,7 @@ export function CommandPalette() {
   const debouncedQuery = useDebouncedValue(query.trim(), 200);
   const [active, setActive] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -84,29 +86,7 @@ export function CommandPalette() {
   const serverSearch = useConversationSearch(debouncedQuery.length >= 2 ? debouncedQuery : '');
   const serverItems = useMemo(() => conversationItems(serverSearch.data), [serverSearch.data]);
 
-  useEffect(() => {
-    let previous: Element | null = document.activeElement;
-    while (previous instanceof HTMLElement && previous.shadowRoot?.activeElement) {
-      previous = previous.shadowRoot.activeElement;
-    }
-    const target = previous instanceof HTMLElement ? previous : null;
-    inputRef.current?.focus();
-    return () => {
-      const ui = useUiStore.getState();
-      if (ui.commandCenterOpen || ui.boardOpen || ui.optimizerOpen || ui.promptPaletteOpen) return;
-      if (target?.isConnected && typeof target.focus === 'function') target.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      close();
-    };
-    window.addEventListener('keydown', onWindowKeyDown, true);
-    return () => window.removeEventListener('keydown', onWindowKeyDown, true);
-  }, [close]);
+  const focusLayer = useDialogFocus(dialogRef, close, inputRef);
 
   useEffect(() => {
     setActive(0);
@@ -175,13 +155,19 @@ export function CommandPalette() {
         id: 'action-organizer',
         label: t('palette.openOrganizer'),
         icon: FolderTree,
-        run: () => requestOrganizer('all'),
+        run: () => {
+          focusLayer.skipNextRestore();
+          requestOrganizer('all');
+        },
       });
       push({
         id: 'action-board',
         label: t('sidebar.openBoard'),
         icon: LayoutGrid,
-        run: () => openBoard(),
+        run: () => {
+          focusLayer.skipNextRestore();
+          openBoard();
+        },
       });
     }
     push({
@@ -194,14 +180,20 @@ export function CommandPalette() {
       id: 'action-command-center',
       label: t('settings.title'),
       icon: Settings,
-      run: () => openCommandCenter(),
+      run: () => {
+        focusLayer.skipNextRestore();
+        openCommandCenter();
+      },
     });
     if (settings.features.promptLibrary) {
       push({
         id: 'action-library',
         label: t('settings.library'),
         icon: BookOpen,
-        run: () => openCommandCenter('library'),
+        run: () => {
+          focusLayer.skipNextRestore();
+          openCommandCenter('library');
+        },
       });
     }
     push({
@@ -220,6 +212,7 @@ export function CommandPalette() {
     return list;
   }, [
     currentConversationId,
+    focusLayer,
     openBoard,
     openCommandCenter,
     requestOrganizer,
@@ -291,14 +284,20 @@ export function CommandPalette() {
         group: 'folder',
         label: t('sidebar.allChats'),
         icon: Folder,
-        run: () => requestOrganizer('all'),
+        run: () => {
+          focusLayer.skipNextRestore();
+          requestOrganizer('all');
+        },
       },
       {
         id: 'folder:unfiled',
         group: 'folder',
         label: t('sidebar.unfiled'),
         icon: Folder,
-        run: () => requestOrganizer('unfiled'),
+        run: () => {
+          focusLayer.skipNextRestore();
+          requestOrganizer('unfiled');
+        },
       },
     ];
     for (const { folder, depth } of flattened) {
@@ -308,11 +307,14 @@ export function CommandPalette() {
         label: folder.name,
         hint: depth > 0 ? pathFor(folder.id) : undefined,
         icon: Folder,
-        run: () => requestOrganizer(folder.id),
+        run: () => {
+          focusLayer.skipNextRestore();
+          requestOrganizer(folder.id);
+        },
       });
     }
     return entries;
-  }, [db.folders, requestOrganizer, settings.features.sidebar]);
+  }, [db.folders, focusLayer, requestOrganizer, settings.features.sidebar]);
 
   const promptEntries = useMemo(() => {
     if (!settings.features.promptLibrary) return [];
@@ -323,12 +325,15 @@ export function CommandPalette() {
       hint: prompt.content.replace(/\s+/g, ' ').slice(0, 90),
       icon: Sparkles,
       run: () => {
-        if (setComposerText(prompt.content)) return;
+        if (setComposerText(prompt.content)) {
+          focusLayer.skipNextRestore();
+          return;
+        }
         setNotice(t('palette.noComposer'));
         return false;
       },
     }));
-  }, [db.prompts, settings.features.promptLibrary]);
+  }, [db.prompts, focusLayer, settings.features.promptLibrary]);
 
   const groups = useMemo(() => {
     const byGroup: PaletteGroup[] = [
@@ -377,15 +382,6 @@ export function CommandPalette() {
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-      return;
-    }
-    if (event.key === 'Tab') {
-      event.preventDefault();
-      return;
-    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setActive((current) => Math.min(Math.max(0, entries.length - 1), current + 1));
@@ -421,7 +417,13 @@ export function CommandPalette() {
         if (event.target === event.currentTarget) close();
       }}
     >
-      <div className="ax-palette" role="dialog" aria-modal="true" aria-label={t('palette.title')}>
+      <div
+        ref={dialogRef}
+        className="ax-palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('palette.title')}
+      >
         <div className="ax-palette__search">
           <Search size={17} />
           <input

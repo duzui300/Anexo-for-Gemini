@@ -24,7 +24,7 @@ function PromptPaletteInner({ onClose }: { onClose: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  useDialogFocus(dialogRef, onClose, inputRef);
+  const focusLayer = useDialogFocus(dialogRef, onClose, inputRef);
 
   useEffect(() => {
     const update = () => {
@@ -77,7 +77,10 @@ function PromptPaletteInner({ onClose }: { onClose: () => void }) {
   }, [active]);
 
   const choose = (prompt: Prompt) => {
-    if (setComposerText(prompt.content)) onClose();
+    if (setComposerText(prompt.content)) {
+      focusLayer.skipNextRestore();
+      onClose();
+    }
   };
 
   return (
@@ -144,6 +147,7 @@ function PromptPaletteInner({ onClose }: { onClose: () => void }) {
               className="ax-btn"
               style={{ marginTop: 8 }}
               onClick={() => {
+                focusLayer.skipNextRestore();
                 onClose();
                 openCommandCenter('library');
               }}
@@ -164,6 +168,7 @@ function PromptPaletteInner({ onClose }: { onClose: () => void }) {
                 id={`ax-prompt-item-${prompt.id}`}
                 type="button"
                 role="option"
+                tabIndex={-1}
                 data-prompt-index={index}
                 aria-selected={index === active}
                 className="ax-prompt-palette__item"

@@ -8,6 +8,11 @@ import { useDbStore, useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
 import { AnexoMark, SessionLauncherMark } from '@/ui/AnexoMark';
 import { formatShortcut } from '@/ui/shortcuts';
+import {
+  getFocusableElements,
+  handoffFocusToNextLayer,
+  useFocusLayer,
+} from '@/ui/use-dialog-focus';
 import { SidebarBody } from './SidebarBody';
 import { takePendingFolderAssignment } from './pending-folder';
 
@@ -107,11 +112,27 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
   const organizerRequest = useUiStore((state) => state.organizerRequest);
   const anchor = useDrawerAnchor();
   const [open, setOpen] = useState(false);
+  const openRef = useRef(open);
+  openRef.current = open;
   const panelRef = useRef<HTMLElement>(null);
   const launcherRef = useRef<HTMLButtonElement>(null);
 
+  const drawerFocus = useFocusLayer({
+    containerRef: panelRef,
+    onClose: () => setOpen(false),
+    active: open,
+    trapFocus: false,
+    returnFocusTo: launcherRef,
+  });
+
   useEffect(() => {
-    if (organizerRequest) setOpen(true);
+    if (!organizerRequest) return;
+    if (openRef.current) {
+      const panel = panelRef.current;
+      if (panel) getFocusableElements(panel)[0]?.focus();
+    } else {
+      setOpen(true);
+    }
   }, [organizerRequest]);
 
   useEffect(() => {
@@ -159,30 +180,15 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
       if (path.some((node) => node instanceof Element && node.classList.contains('ax-conv-menu'))) {
         return;
       }
-      setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      const ui = useUiStore.getState();
-      if (
-        ui.commandCenterOpen ||
-        ui.boardOpen ||
-        ui.paletteOpen ||
-        ui.optimizerOpen ||
-        ui.promptPaletteOpen
-      ) {
-        return;
-      }
+      drawerFocus.skipNextRestore();
       setOpen(false);
     };
 
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown);
     };
-  }, [open]);
+  }, [drawerFocus, open]);
 
   if (!features.sidebar) return null;
 
@@ -237,6 +243,8 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
             title={`${t('palette.title')} (${formatShortcut('⌘⇧K', 'Ctrl+Shift+K')})`}
             aria-label={t('palette.title')}
             onClick={() => {
+              handoffFocusToNextLayer(launcherRef.current);
+              drawerFocus.skipNextRestore();
               setOpen(false);
               openPalette();
             }}
@@ -249,6 +257,8 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
             title={t('sidebar.openBoard')}
             aria-label={t('sidebar.openBoard')}
             onClick={() => {
+              handoffFocusToNextLayer(launcherRef.current);
+              drawerFocus.skipNextRestore();
               setOpen(false);
               openBoard();
             }}
