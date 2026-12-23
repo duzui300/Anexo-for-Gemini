@@ -815,9 +815,13 @@ test('surfaces provider authentication and rate-limit errors', async () => {
   await chip.click();
 
   const dialog = page.locator('#anexo-overlay-host .ax-optimizer');
-  await expect(dialog.locator('.ax-optimizer__error')).toContainText('Invalid API key', {
-    timeout: 10_000,
-  });
+  await expect(dialog.locator('.ax-optimizer__error')).toContainText(
+    'Authentication failed. Check your AI provider API key in Options.',
+    {
+      timeout: 10_000,
+    },
+  );
+  await expect(dialog.locator('.ax-optimizer__error')).not.toContainText('Invalid API key');
   await dialog.locator('.ax-optimizer__header .ax-icon-btn').click();
   await expect(dialog).toBeHidden();
 

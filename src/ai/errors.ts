@@ -1,3 +1,5 @@
+import { redactSecrets } from '@/platform/redact';
+
 export type AiErrorCode =
   | 'not_configured'
   | 'host_permission_required'
@@ -25,27 +27,40 @@ export class AiError extends Error {
   }
 }
 
-export function asAiError(error: unknown): AiError {
-  if (error instanceof AiError) return error;
+export function asAiError(
+  error: unknown,
+  secrets?: readonly (string | null | undefined)[],
+): AiError {
+  if (error instanceof AiError) {
+    const redacted = redactSecrets(error.message, secrets);
+    return redacted === error.message ? error : new AiError(error.code, redacted, error.status);
+  }
   if (error instanceof Error) {
     if (error.name === 'AbortError' || error.name === 'TimeoutError') {
       return new AiError(
         error.name === 'TimeoutError' ? 'timeout' : 'aborted',
-        error.message || 'Request was aborted.',
+        redactSecrets(error.message || 'Request was aborted.', secrets),
       );
     }
-    return new AiError('network', error.message);
+    return new AiError('network', redactSecrets(error.message, secrets));
   }
-  return new AiError('provider_error', String(error));
+  return new AiError('provider_error', redactSecrets(String(error), secrets));
 }
 
-export function errorPayload(error: unknown): { code: AiErrorCode; message: string } {
-  const aiError = asAiError(error);
+export function errorPayload(
+  error: unknown,
+  secrets?: readonly (string | null | undefined)[],
+): { code: AiErrorCode; message: string } {
+  const aiError = asAiError(error, secrets);
   return { code: aiError.code, message: aiError.message.slice(0, 500) };
 }
 
-export function mapHttpStatus(status: number, detail: string): AiError {
-  const body = detail.slice(0, 800);
+export function mapHttpStatus(
+  status: number,
+  detail: string,
+  secrets?: readonly (string | null | undefined)[],
+): AiError {
+  const body = redactSecrets(detail, secrets).slice(0, 800);
   const message = extractProviderMessage(body) ?? `Provider returned HTTP ${status}.`;
 
   if (status === 401) return new AiError('unauthorized', message, status);

@@ -5,7 +5,7 @@ import { getApiKey } from '@/platform/secrets';
 import type { SenderInfo } from '@/types/messages';
 import { completeChat, testProvider, type ConnectionTestResult } from './client';
 import { buildProviderConfig, permissionPattern } from './config';
-import { AiError, errorPayload } from './errors';
+import { AiError, type AiErrorCode, errorPayload } from './errors';
 import { buildPrompt } from './prompts';
 import { AiClientMessageSchema, extractStartRequestId } from './schema';
 import type { AiSemanticRequest, AiServerMessage } from './types';
@@ -133,6 +133,11 @@ export async function testAiConnection(): Promise<ConnectionTestResult> {
   return testProvider(config);
 }
 
+const AUTH_PORT_ERROR_MESSAGES: Partial<Record<AiErrorCode, string>> = {
+  unauthorized: 'Authentication failed. Check your AI provider API key in Options.',
+  forbidden: 'Access denied by the AI provider. Check your API key and permissions in Options.',
+};
+
 async function runRequest(
   port: { postMessage: (message: AiServerMessage) => void },
   requestId: string,
@@ -140,9 +145,11 @@ async function runRequest(
   controller: AbortController,
 ): Promise<void> {
   const post = (message: AiServerMessage) => postMessageSafe(port, message);
+  let apiKey: string | undefined;
 
   try {
     const config = await resolveProvider(request.kind);
+    apiKey = config.apiKey;
     await ensureHostPermission(config);
     const prompt = buildPrompt(request);
 
@@ -157,8 +164,9 @@ async function runRequest(
       post({ type: 'done', requestId, text: result.text });
     });
   } catch (error) {
-    const payload = errorPayload(error);
-    post({ type: 'error', requestId, ...payload });
+    const payload = errorPayload(error, apiKey ? [apiKey] : undefined);
+    const message = AUTH_PORT_ERROR_MESSAGES[payload.code] ?? payload.message;
+    post({ type: 'error', requestId, code: payload.code, message });
   }
 }
 
