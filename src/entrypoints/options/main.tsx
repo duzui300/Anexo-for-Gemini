@@ -131,12 +131,12 @@ function Options() {
       setTestResult(null);
 
       let hint = db?.settings.ai.keyHint ?? null;
-      let storedNewKey = false;
+      let hasStoredKey = hasKey;
 
       if (keyInput.trim()) {
         await saveApiKey(keyInput.trim(), form.keyStorage);
         hint = apiKeyHint(keyInput);
-        storedNewKey = true;
+        hasStoredKey = true;
         setHasKey(true);
         setKeyInput('');
       } else if (hasKey && db && form.keyStorage !== db.settings.ai.keyStorage) {
@@ -144,10 +144,14 @@ function Options() {
         if (existing) {
           await saveApiKey(existing, form.keyStorage);
           hint = apiKeyHint(existing);
+        } else {
+          hasStoredKey = false;
+          setHasKey(false);
+          hint = null;
         }
       }
 
-      const enabled = isAiFormEnabled(form, storedNewKey || hasKey);
+      const enabled = isAiFormEnabled(form, hasStoredKey);
       const next = await dispatchDbCommand({
         kind: 'settings/patch',
         patch: {

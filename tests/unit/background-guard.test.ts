@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
       ) => Promise<unknown>)
     | null,
   dispatchCommand: vi.fn(async () => ({ ok: true })),
+  restrictSessionSecretAccess: vi.fn(async () => undefined),
+  log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
 vi.mock('wxt/utils/define-background', () => ({
@@ -53,7 +55,11 @@ vi.mock('@/platform/messaging', () => ({
 }));
 
 vi.mock('@/platform/logger', () => ({
-  log: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
+  log: mocks.log,
+}));
+
+vi.mock('@/platform/secrets', () => ({
+  restrictSessionSecretAccess: mocks.restrictSessionSecretAccess,
 }));
 
 import backgroundEntry from '../../src/entrypoints/background';
@@ -67,6 +73,28 @@ beforeAll(() => {
 
 beforeEach(() => {
   mocks.dispatchCommand.mockClear();
+  mocks.log.error.mockClear();
+});
+
+describe('background startup', () => {
+  it('restricts session secret access level on startup and logs failures', async () => {
+    mocks.restrictSessionSecretAccess.mockClear();
+    mocks.log.error.mockClear();
+
+    backgroundEntry.main();
+    expect(mocks.restrictSessionSecretAccess).toHaveBeenCalledTimes(1);
+
+    const failure = new Error('access level failed');
+    mocks.restrictSessionSecretAccess.mockRejectedValueOnce(failure);
+    backgroundEntry.main();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(mocks.log.error).toHaveBeenCalledWith(
+      'Failed to restrict session secret access level',
+      failure,
+    );
+  });
 });
 
 describe('background AI settings guard', () => {
