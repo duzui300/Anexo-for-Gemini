@@ -9,6 +9,7 @@ import { dispatchDbCommand, fetchDbSnapshot, watchDb } from '@/data/repository';
 import type { AnexoDb, AiPreset, AiSettings, ReasoningEffort } from '@/data/schema';
 import { setLocale, t, type MessageKey } from '@/i18n';
 import { request } from '@/platform/messaging';
+import { reconcileHostPermissions } from '@/platform/permissions';
 import { apiKeyHint, clearApiKey, getApiKey, saveApiKey } from '@/platform/secrets';
 import { applyPageTheme, watchPageTheme } from '@/ui/page-theme';
 import { Toggle } from '@/ui/primitives/Toggle';
@@ -48,6 +49,12 @@ const PRESETS: { value: AiPreset; labelKey: MessageKey; baseUrl: string }[] = [
   { value: 'lmstudio', labelKey: 'options.presetLmstudio', baseUrl: 'http://localhost:1234/v1' },
   { value: 'custom', labelKey: 'options.presetCustom', baseUrl: '' },
 ];
+
+function isAiFormEnabled(form: AiForm, hasAvailableKey: boolean): boolean {
+  return Boolean(
+    form.baseUrl.trim() && form.model.trim() && (hasAvailableKey || isLocalProvider(form)),
+  );
+}
 
 function getVersion(): string {
   try {
@@ -140,11 +147,7 @@ function Options() {
         }
       }
 
-      const enabled = Boolean(
-        form.baseUrl.trim() &&
-        form.model.trim() &&
-        (storedNewKey || hasKey || isLocalProvider(form)),
-      );
+      const enabled = isAiFormEnabled(form, storedNewKey || hasKey);
       const next = await dispatchDbCommand({
         kind: 'settings/patch',
         patch: {
@@ -156,6 +159,7 @@ function Options() {
           },
         },
       });
+      await reconcileHostPermissions(next.settings.ai);
       setDb(next);
       setSaved(true);
       applyPageTheme(next.settings.theme);
@@ -184,12 +188,14 @@ function Options() {
 
   const onSave = async () => {
     if (!form) return;
-    const perm = await ensurePermission();
-    if (perm === 'denied') {
-      setError(t('options.permissionDenied'));
-      return;
+    if (isAiFormEnabled(form, Boolean(keyInput.trim()) || hasKey)) {
+      const perm = await ensurePermission();
+      if (perm === 'denied') {
+        setError(t('options.permissionDenied'));
+        return;
+      }
+      if (perm === 'error') return;
     }
-    if (perm === 'error') return;
     await save();
   };
 
@@ -227,6 +233,7 @@ function Options() {
         kind: 'settings/patch',
         patch: { ai: { enabled: false, keyHint: null } },
       });
+      await reconcileHostPermissions(next.settings.ai);
       setDb(next);
     } catch (clearError) {
       setError(clearError instanceof Error ? clearError.message : String(clearError));

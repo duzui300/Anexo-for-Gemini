@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser';
 import { clearConversationCache } from '@/gemini/conversation-cache';
 import { log } from '@/platform/logger';
+import { reconcileHostPermissions } from '@/platform/permissions';
 import { clearApiKey } from '@/platform/secrets';
 import { applyCommand, type DbCommand } from './commands';
 import { createDefaultDb } from './defaults';
@@ -76,6 +77,15 @@ export async function getDb(): Promise<AnexoDb> {
   return initDb();
 }
 
+function shouldReconcileHostPermissions(command: DbCommand): boolean {
+  if (command.kind === 'db/reset' || command.kind === 'db/replace') return true;
+  if (command.kind === 'settings/patch') return command.patch.ai !== undefined;
+  if (command.kind === 'batch/apply') {
+    return command.commands.some((subcommand) => shouldReconcileHostPermissions(subcommand));
+  }
+  return false;
+}
+
 export async function dispatchCommand(command: DbCommand): Promise<AnexoDb> {
   return enqueue(async () => {
     const current = cached ?? (await readStored()).db;
@@ -100,6 +110,9 @@ export async function dispatchCommand(command: DbCommand): Promise<AnexoDb> {
         log.error('Failed to clear API key during db/reset', error);
       });
       await clearConversationCache();
+    }
+    if (shouldReconcileHostPermissions(command)) {
+      await reconcileHostPermissions(validated.settings.ai);
     }
     return validated;
   });
