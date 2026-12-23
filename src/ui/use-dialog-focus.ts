@@ -159,6 +159,9 @@ function handleCaptureKeyDown(event: KeyboardEvent): void {
 
   if (event.key !== 'Tab') return;
 
+  const active = getDeepActiveElement();
+  if (active?.closest('[role="menu"]')) return;
+
   const container = top.containerRef.current;
   if (!container) return;
 
@@ -169,7 +172,6 @@ function handleCaptureKeyDown(event: KeyboardEvent): void {
     return;
   }
 
-  const active = getDeepActiveElement();
   const first = focusable[0]!;
   const last = focusable[focusable.length - 1]!;
 

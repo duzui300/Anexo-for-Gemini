@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { Check } from 'lucide-react';
 import { folderColor } from '@/domain/folder-colors';
 import type { FolderPathRow } from '@/domain/session-board';
 import { t } from '@/i18n';
+import { useMenuKeyboard } from '@/ui/use-menu-keyboard';
 
 interface SessionMoveMenuProps {
   top: number;
@@ -13,6 +14,7 @@ interface SessionMoveMenuProps {
   currentFolderId: string | null;
   onChoose: (folderId: string | null) => void;
   onClose: () => void;
+  returnFocusTo?: RefObject<HTMLElement | null>;
 }
 
 const MENU_CLASS = 'ax-board-move-menu';
@@ -26,6 +28,7 @@ export function SessionMoveMenu({
   currentFolderId,
   onChoose,
   onClose,
+  returnFocusTo,
 }: SessionMoveMenuProps) {
   const [filter, setFilter] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
@@ -33,9 +36,28 @@ export function SessionMoveMenu({
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
 
-  useEffect(() => {
-    filterRef.current?.focus();
-  }, []);
+  const needle = filter.trim().toLowerCase();
+  const visibleFolders = useMemo(
+    () => (needle ? folders.filter((row) => row.fullPath.toLowerCase().includes(needle)) : folders),
+    [folders, needle],
+  );
+
+  useMenuKeyboard({
+    menuRef,
+    open: true,
+    onClose,
+    initialFocusRef: filterRef,
+    filterInputRef: filterRef,
+    returnFocusTo,
+    onFilterEnter: () => {
+      if (needle) {
+        const firstMatch = visibleFolders[0];
+        if (firstMatch) onChoose(firstMatch.folder.id);
+        return;
+      }
+      onChoose(null);
+    },
+  });
 
   useEffect(() => {
     const close = () => closeRef.current();
@@ -73,12 +95,6 @@ export function SessionMoveMenu({
     };
   }, []);
 
-  const needle = filter.trim().toLowerCase();
-  const visibleFolders = useMemo(
-    () => (needle ? folders.filter((row) => row.fullPath.toLowerCase().includes(needle)) : folders),
-    [folders, needle],
-  );
-
   return (
     <div
       ref={menuRef}
@@ -86,7 +102,7 @@ export function SessionMoveMenu({
       className={MENU_CLASS}
       data-placement={up ? 'above' : 'below'}
       style={{ top, left, maxHeight } as CSSProperties}
-      role="group"
+      role="menu"
       aria-label={t('sidebar.moveTo')}
     >
       <div className="ax-board-move-menu__title">{t('sidebar.moveTo')}</div>
@@ -103,6 +119,7 @@ export function SessionMoveMenu({
       <div className="ax-board-move-menu__list">
         <button
           type="button"
+          role="menuitem"
           className="ax-board-move-menu__item"
           data-active={currentFolderId === null}
           aria-current={currentFolderId === null ? 'true' : undefined}
@@ -124,6 +141,7 @@ export function SessionMoveMenu({
             <button
               key={folder.id}
               type="button"
+              role="menuitem"
               className="ax-board-move-menu__item"
               data-active={active}
               aria-current={active ? 'true' : undefined}

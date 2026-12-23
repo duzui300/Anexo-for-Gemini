@@ -38,7 +38,7 @@ import { getLocale, t } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { AnexoMark } from '@/ui/AnexoMark';
-import { useDialogFocus } from '@/ui/use-dialog-focus';
+import { isValidReturnTarget, useDialogFocus } from '@/ui/use-dialog-focus';
 import type { ConversationSummary } from '@/types/conversation';
 import { TIME_KEYS } from '../sidebar/ConversationSection';
 import { SessionCopilot } from './SessionCopilot';
@@ -164,6 +164,7 @@ function BoardCard({
           type="button"
           className="ax-board-card__folder"
           data-board-move-trigger
+          aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-controls={menuOpen ? 'ax-board-move-menu' : undefined}
           aria-label={`${t('sidebar.moveTo')}: ${chipLabel}`}
@@ -185,6 +186,7 @@ function BoardCard({
           type="button"
           className="ax-board-card__move"
           data-board-move-trigger
+          aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-controls={menuOpen ? 'ax-board-move-menu' : undefined}
           aria-label={t('sidebar.moveTo')}
@@ -269,8 +271,13 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   const closeMoveMenu = (restoreFocus: boolean) => {
     setMoveMenu(null);
     if (!restoreFocus) return;
+    const trigger = moveTriggerRef.current;
+    if (isValidReturnTarget(trigger)) {
+      trigger.focus();
+      return;
+    }
     window.requestAnimationFrame(() => {
-      if (moveTriggerRef.current?.isConnected) moveTriggerRef.current.focus();
+      if (isValidReturnTarget(moveTriggerRef.current)) moveTriggerRef.current.focus();
     });
   };
 
@@ -530,7 +537,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
 
   const openMoveMenu = (conversationId: string, anchor: HTMLElement) => {
     if (moveMenu?.conversationId === conversationId) {
-      setMoveMenu(null);
+      closeMoveMenu(true);
       return;
     }
 
@@ -974,6 +981,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
             currentFolderId={db.conversationFolders[moveMenu.conversationId] ?? null}
             onChoose={chooseMoveTarget}
             onClose={() => closeMoveMenu(false)}
+            returnFocusTo={moveTriggerRef}
           />
         ) : null}
       </div>

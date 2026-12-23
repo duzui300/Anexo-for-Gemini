@@ -26,8 +26,12 @@ import {
 import type { ConversationSummary } from '@/types/conversation';
 import { t, type MessageKey } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
+import { isValidReturnTarget } from '@/ui/use-dialog-focus';
+import { useMenuKeyboard } from '@/ui/use-menu-keyboard';
 import type { FolderSelection } from './FolderSection';
 import { clearPendingFolderForNewChat, rememberFolderForNewChat } from './pending-folder';
+
+const CONV_MENU_ID = 'ax-conv-menu';
 
 export const TIME_KEYS: Record<TimeBucket, MessageKey> = {
   today: 'time.today',
@@ -92,6 +96,7 @@ export function ConversationSection({
     maxHeight: 320,
   });
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -196,31 +201,31 @@ export function ConversationSection({
         );
       if (!inside) close();
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      // The organizer also listens for Escape on the document. Consume the
-      // event so closing the row menu does not also close the drawer.
-      event.preventDefault();
-      close();
-    };
     const scroller = menuButtonRef.current?.closest('.ax-conv-section');
     scroller?.addEventListener('scroll', close, { passive: true });
     window.addEventListener('scroll', close, { passive: true });
     window.addEventListener('resize', close);
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown, true);
     return () => {
       scroller?.removeEventListener('scroll', close);
       window.removeEventListener('scroll', close);
       window.removeEventListener('resize', close);
       document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown, true);
     };
   }, [menuId]);
 
+  const closeMenu = (restoreFocus: boolean) => {
+    setMenuId(null);
+    if (!restoreFocus) return;
+    const trigger = menuButtonRef.current;
+    if (isValidReturnTarget(trigger)) {
+      trigger.focus();
+    }
+  };
+
   const toggleMenu = (conversationId: string, button: HTMLButtonElement) => {
     if (menuId === conversationId) {
-      setMenuId(null);
+      closeMenu(true);
       return;
     }
     const rect = button.getBoundingClientRect();
@@ -250,6 +255,15 @@ export function ConversationSection({
 
   const menuConversation = menuId ? (items.find((item) => item.id === menuId) ?? null) : null;
   const menuAssignedId = menuConversation ? (assignments[menuConversation.id] ?? null) : null;
+  const menuOpen = Boolean(menuConversation && menuContainer);
+
+  useMenuKeyboard({
+    menuRef,
+    open: menuOpen,
+    openKey: menuConversation?.id ?? null,
+    onClose: () => setMenuId(null),
+    returnFocusTo: menuButtonRef,
+  });
 
   const title =
     selected === 'all'
@@ -259,7 +273,7 @@ export function ConversationSection({
         : (folders[selected]?.name ?? t('sidebar.unfiled'));
 
   const move = async (id: string, folderId: string | null) => {
-    setMenuId(null);
+    closeMenu(true);
     await dispatchAndCommit({ kind: 'conversation/move', conversationId: id, folderId });
   };
 
@@ -283,7 +297,7 @@ export function ConversationSection({
   const exportConversation = async (id: string, format: 'md' | 'html') => {
     if (exportingId) return;
     setExportingId(id);
-    setMenuId(null);
+    closeMenu(true);
     setExportNotice(null);
     try {
       const detail = await getConversation(id);
@@ -442,7 +456,9 @@ export function ConversationSection({
                     className="ax-icon-btn ax-conv-row__menu-btn"
                     aria-label={t('sidebar.more')}
                     title={t('sidebar.more')}
+                    aria-haspopup="menu"
                     aria-expanded={open}
+                    aria-controls={open ? CONV_MENU_ID : undefined}
                     onClick={(event) => toggleMenu(conversation.id, event.currentTarget)}
                   >
                     <MoreHorizontal size={15} />
@@ -457,7 +473,11 @@ export function ConversationSection({
       {menuConversation && menuContainer
         ? createPortal(
             <div
+              ref={menuRef}
+              id={CONV_MENU_ID}
               className="ax-conv-menu"
+              role="menu"
+              aria-label={t('sidebar.more')}
               data-placement={menuPlacement.up ? 'above' : 'below'}
               style={{
                 top: menuPlacement.top,
@@ -469,6 +489,7 @@ export function ConversationSection({
               <div className="ax-conv-menu__folders">
                 <button
                   type="button"
+                  role="menuitem"
                   data-active={menuAssignedId === null}
                   onClick={() => void move(menuConversation.id, null)}
                 >
@@ -478,6 +499,7 @@ export function ConversationSection({
                   <button
                     key={folder.id}
                     type="button"
+                    role="menuitem"
                     data-active={menuAssignedId === folder.id}
                     style={{ paddingLeft: 8 + depth * 12 }}
                     onClick={() => void move(menuConversation.id, folder.id)}
@@ -493,13 +515,14 @@ export function ConversationSection({
 
               <div className="ax-divider" />
 
-              <button type="button" onClick={() => void copyLink(menuConversation)}>
+              <button type="button" role="menuitem" onClick={() => void copyLink(menuConversation)}>
                 {copiedId === menuConversation.id ? t('sidebar.copied') : t('sidebar.copyLink')}
               </button>
               {exportEnabled && menuConversation.id === currentConversationId ? (
                 <>
                   <button
                     type="button"
+                    role="menuitem"
                     disabled={exportingId === menuConversation.id}
                     onClick={() => void exportConversation(menuConversation.id, 'md')}
                   >
@@ -510,6 +533,7 @@ export function ConversationSection({
                   </button>
                   <button
                     type="button"
+                    role="menuitem"
                     disabled={exportingId === menuConversation.id}
                     onClick={() => void exportConversation(menuConversation.id, 'html')}
                   >
