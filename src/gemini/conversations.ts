@@ -3,6 +3,7 @@ import type {
   BackendStatus,
   ConversationDetail,
   ConversationMessage,
+  ConversationRouteKind,
   ConversationSummary,
 } from '@/types/conversation';
 import {
@@ -21,7 +22,9 @@ import {
   getMessageRole,
   getMessageText,
   MESSAGE_SELECTOR,
+  parseConversationRoute,
   USER_MESSAGE_SELECTOR,
+  type ConversationRoute,
 } from './selectors';
 
 /**
@@ -76,7 +79,7 @@ export interface ConversationSearchOptions {
  */
 const HISTORY_ROW_SELECTOR =
   '.conversation, [data-test-id="conversation"], [data-testid="conversation"]';
-const HISTORY_ANCHOR_SELECTOR = 'a[href*="/app/"], a[href*="/gem/"]';
+const HISTORY_ANCHOR_SELECTOR = 'a[href*="/app/"], a[href*="/gem/"], a[href*="/share/"]';
 const SIDEBAR_EXPAND_SELECTOR = 'button.side-nav-sparkle-button';
 const SIDEBAR_CLOSE_JSLOG = '312264';
 const HISTORY_REVEAL_TIMEOUT_MS = 5_000;
@@ -108,7 +111,17 @@ const ROW_TITLE_SELECTORS = [
   'h3',
 ];
 
-function summaryFor(id: string, title: string): ConversationSummary {
+interface ScrapedConversationIdentity {
+  id: string;
+  routeKind?: ConversationRouteKind;
+  gemId?: string | null;
+}
+
+function summaryFor(
+  id: string,
+  title: string,
+  route?: Pick<ScrapedConversationIdentity, 'routeKind' | 'gemId'>,
+): ConversationSummary {
   return {
     id,
     title,
@@ -116,7 +129,8 @@ function summaryFor(id: string, title: string): ConversationSummary {
     updateTime: null,
     isArchived: false,
     isStarred: false,
-    gizmoId: null,
+    gizmoId: route?.gemId ?? null,
+    ...(route?.routeKind ? { routeKind: route.routeKind } : {}),
   };
 }
 
@@ -138,11 +152,11 @@ function sidebarScopes(): ParentNode[] {
   return sidebars.length > 0 ? sidebars : [document];
 }
 
-function conversationIdFromHref(element: Element | null): string | null {
+function conversationRouteFromHref(element: Element | null): ConversationRoute | null {
   const href = element?.getAttribute('href');
   if (!href) return null;
   try {
-    return getConversationId(new URL(href, location.href).href);
+    return parseConversationRoute(new URL(href, location.href).href);
   } catch {
     return null;
   }
@@ -158,26 +172,35 @@ function conversationIdFromJslog(row: Element): string | null {
   return quoted?.[1] ?? null;
 }
 
-function rowConversationId(row: Element): string | null {
+function rowConversationRoute(row: Element): ScrapedConversationIdentity | null {
   // The id can sit on the row, on a nested wrapper, or in a link. Gemini's
   // frontends differ, so check the row and its first id-bearing descendant.
+  const anchor = row.matches('a[href]')
+    ? row
+    : (row.querySelector(HISTORY_ANCHOR_SELECTOR) ?? row.querySelector('a[href]'));
+  const anchorRoute = conversationRouteFromHref(anchor);
+
   const sources: Element[] = [row];
   const nested = row.querySelector(
-    '[data-conversation-id], [jslog*="c_"], a[href*="/app/"], a[href*="/gem/"]',
+    '[data-conversation-id], [jslog*="c_"], a[href*="/app/"], a[href*="/gem/"], a[href*="/share/"]',
   );
   if (nested) sources.push(nested);
 
   for (const source of sources) {
     // Collapsed rows keep the id in data-conversation-id even when jslog is empty.
     const dataId = source.getAttribute('data-conversation-id')?.replace(/^c_/, '');
-    if (dataId) return dataId;
+    if (dataId) {
+      return anchorRoute?.id === dataId ? anchorRoute : { id: dataId };
+    }
     const fromJslog = conversationIdFromJslog(source);
-    if (fromJslog) return fromJslog;
-    const anchor = source.matches('a[href]') ? source : source.querySelector('a[href]');
-    const fromHref = conversationIdFromHref(anchor);
+    if (fromJslog) {
+      return anchorRoute?.id === fromJslog ? anchorRoute : { id: fromJslog };
+    }
+    const sourceAnchor = source.matches('a[href]') ? source : source.querySelector('a[href]');
+    const fromHref = conversationRouteFromHref(sourceAnchor);
     if (fromHref) return fromHref;
   }
-  return null;
+  return anchorRoute;
 }
 
 function rowTitle(row: Element): string {
@@ -193,12 +216,12 @@ function rowTitle(row: Element): string {
 function addSummary(
   items: ConversationSummary[],
   seen: Set<string>,
-  id: string | null,
+  identity: ScrapedConversationIdentity | null,
   title: string,
 ): void {
-  if (!id || seen.has(id)) return;
-  seen.add(id);
-  items.push(summaryFor(id, title));
+  if (!identity?.id || seen.has(identity.id)) return;
+  seen.add(identity.id);
+  items.push(summaryFor(identity.id, title, identity));
 }
 
 /** Unique rendered history rows in DOM order. `/app` and `/app/` are new chats. */
@@ -208,20 +231,19 @@ function scrapeSidebarItems(): ConversationSummary[] {
 
   for (const scope of sidebarScopes()) {
     for (const row of scope.querySelectorAll<HTMLElement>(HISTORY_ROW_SELECTOR)) {
-      addSummary(items, seen, rowConversationId(row), rowTitle(row));
+      addSummary(items, seen, rowConversationRoute(row), rowTitle(row));
     }
     // Gemini's row wrapper changes between frontends; the id attribute does not.
     for (const logged of scope.querySelectorAll<HTMLElement>(
       '[jslog*="c_"], [data-conversation-id]',
     )) {
       if (logged.closest(HISTORY_ROW_SELECTOR)) continue;
-      const dataId = logged.getAttribute('data-conversation-id')?.replace(/^c_/, '');
-      addSummary(items, seen, dataId || conversationIdFromJslog(logged), rowTitle(logged));
+      addSummary(items, seen, rowConversationRoute(logged), rowTitle(logged));
     }
     for (const anchor of scope.querySelectorAll<HTMLAnchorElement>(HISTORY_ANCHOR_SELECTOR)) {
       // Rows already read above; this covers older UIs without a row wrapper.
       if (anchor.closest(HISTORY_ROW_SELECTOR)) continue;
-      addSummary(items, seen, conversationIdFromHref(anchor), titleFromElement(anchor));
+      addSummary(items, seen, conversationRouteFromHref(anchor), titleFromElement(anchor));
     }
   }
 
@@ -890,13 +912,23 @@ function currentConversationTitle(id: string, items: ConversationSummary[]): str
  */
 function collectConversationSummaries(): ConversationSummary[] {
   const items = scrapeSidebarItems();
-  const currentId = getConversationId();
-  if (
-    currentId &&
-    !items.some((item) => item.id === currentId) &&
-    document.querySelector(MESSAGE_SELECTOR) !== null
-  ) {
-    items.unshift(summaryFor(currentId, currentConversationTitle(currentId, items)));
+  const currentRoute = parseConversationRoute();
+  if (currentRoute) {
+    const existingIndex = items.findIndex((item) => item.id === currentRoute.id);
+    if (existingIndex >= 0) {
+      const existing = items[existingIndex]!;
+      if (!existing.routeKind || (currentRoute.gemId && !existing.gizmoId)) {
+        items[existingIndex] = {
+          ...existing,
+          routeKind: currentRoute.routeKind,
+          gizmoId: currentRoute.gemId ?? existing.gizmoId,
+        };
+      }
+    } else if (document.querySelector(MESSAGE_SELECTOR) !== null) {
+      items.unshift(
+        summaryFor(currentRoute.id, currentConversationTitle(currentRoute.id, items), currentRoute),
+      );
+    }
   }
   return items;
 }

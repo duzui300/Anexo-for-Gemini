@@ -26,6 +26,43 @@ describe('Gemini navigation URLs', () => {
     expect(buildConversationUrl('a/b', '/app/old')).toBe('/app/a%2Fb');
     expect(accountPrefix('/app/old')).toBe('');
   });
+
+  it('builds /gem/<gemId>/<id> and /share/<id> URLs with prefixes and percent-encoding', () => {
+    expect(buildConversationUrl('chat-1', '/app/old', { routeKind: 'gem', gemId: 'gem-1' })).toBe(
+      '/gem/gem-1/chat-1',
+    );
+    expect(
+      buildConversationUrl('chat-1', '/u/2/gem/old/id', { routeKind: 'gem', gemId: 'gem-1' }),
+    ).toBe('/u/2/gem/gem-1/chat-1');
+    expect(
+      buildConversationUrl('a/b', '/b/1/app/old', { routeKind: 'gem', gemId: 'gem/one' }),
+    ).toBe('/b/1/gem/gem%2Fone/a%2Fb');
+    expect(buildConversationUrl('share-1', '/app/old', { routeKind: 'share' })).toBe(
+      '/share/share-1',
+    );
+    expect(buildConversationUrl('a/b', '/u/3/share/old', { routeKind: 'share' })).toBe(
+      '/u/3/share/a%2Fb',
+    );
+    expect(buildConversationUrl('share-2', '/b/0/app/old', { routeKind: 'share' })).toBe(
+      '/b/0/share/share-2',
+    );
+  });
+
+  it('falls back to /app/<id> when Gem route lacks gemId and keeps empty-ID /app behavior', () => {
+    expect(buildConversationUrl('chat-1', '/u/1/app/old', { routeKind: 'gem' })).toBe(
+      '/u/1/app/chat-1',
+    );
+    expect(buildConversationUrl('chat-1', '/b/0/app/old', { routeKind: 'gem', gemId: null })).toBe(
+      '/b/0/app/chat-1',
+    );
+    expect(buildConversationUrl('chat-1', '/app/old', { routeKind: 'gem', gemId: '' })).toBe(
+      '/app/chat-1',
+    );
+    expect(buildConversationUrl('', '/u/1/gem/g/id', { routeKind: 'gem', gemId: 'g' })).toBe(
+      '/u/1/app',
+    );
+    expect(buildConversationUrl(null, '/b/0/share/id', { routeKind: 'share' })).toBe('/b/0/app');
+  });
 });
 
 describe('Gemini account keys', () => {
@@ -59,5 +96,39 @@ describe('Gemini account keys', () => {
     // Legacy summaries have no account and keep the open account prefix.
     expect(buildConversationUrlForAccount('conversation')).toBe('/u/0/app/conversation');
     expect(currentAccountKey()).toBe('u/0');
+  });
+
+  it('preserves Gem and Share routes across account prefixes and legacy fallbacks', () => {
+    history.replaceState({}, '', '/u/2/app/current');
+
+    expect(
+      buildConversationUrlForAccount('chat-1', 'u/1', { routeKind: 'gem', gemId: 'gem-1' }),
+    ).toBe('/u/1/gem/gem-1/chat-1');
+    expect(
+      buildConversationUrlForAccount('a/b', 'b/0', { routeKind: 'gem', gemId: 'my/gem' }),
+    ).toBe('/b/0/gem/my%2Fgem/a%2Fb');
+    expect(
+      buildConversationUrlForAccount('chat-1', 'default', { routeKind: 'gem', gemId: 'gem-1' }),
+    ).toBe('/gem/gem-1/chat-1');
+    expect(
+      buildConversationUrlForAccount('chat-1', undefined, { routeKind: 'gem', gemId: 'gem-1' }),
+    ).toBe('/u/2/gem/gem-1/chat-1');
+    expect(buildConversationUrlForAccount('share-1', 'u/1', { routeKind: 'share' })).toBe(
+      '/u/1/share/share-1',
+    );
+    expect(buildConversationUrlForAccount('share/1', 'b/0', { routeKind: 'share' })).toBe(
+      '/b/0/share/share%2F1',
+    );
+    expect(buildConversationUrlForAccount('share-1', 'default', { routeKind: 'share' })).toBe(
+      '/share/share-1',
+    );
+    // Legacy or missing gemId falls back to /app/<id>.
+    expect(buildConversationUrlForAccount('chat-1', 'u/1', { routeKind: 'gem' })).toBe(
+      '/u/1/app/chat-1',
+    );
+    expect(buildConversationUrlForAccount('chat-1', 'u/1', {})).toBe('/u/1/app/chat-1');
+    expect(buildConversationUrlForAccount(null, 'b/0', { routeKind: 'gem', gemId: 'gem-1' })).toBe(
+      '/b/0/app',
+    );
   });
 });

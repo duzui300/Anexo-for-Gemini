@@ -200,7 +200,10 @@ function BoardCard({
 
       <a
         className="ax-board-card__title"
-        href={buildConversationUrlForAccount(conversation.id, conversation.account)}
+        href={buildConversationUrlForAccount(conversation.id, conversation.account, {
+          routeKind: conversation.routeKind,
+          gemId: conversation.gizmoId,
+        })}
         title={conversation.title}
         onClick={(event) => {
           event.preventDefault();
@@ -565,7 +568,12 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   const openConversation = (conversation: ConversationSummary) => {
     onClose();
     if (conversation.id === currentConversationId) return;
-    window.location.assign(buildConversationUrlForAccount(conversation.id, conversation.account));
+    window.location.assign(
+      buildConversationUrlForAccount(conversation.id, conversation.account, {
+        routeKind: conversation.routeKind,
+        gemId: conversation.gizmoId,
+      }),
+    );
   };
 
   const startDrag = (event: DragEvent<HTMLElement>, id: string) => {
