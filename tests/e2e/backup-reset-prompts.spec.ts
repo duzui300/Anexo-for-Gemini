@@ -408,12 +408,12 @@ test('edits prompts, restores deleted prompts via undo toast, and exports/import
   await page.close();
 });
 
-test('requires two-step confirmation and clears db, API key, and conversation cache from Command Center', async () => {
+test('routes Command Center Clear all data button to options.html without clearing data in place', async () => {
   // Seed conversation cache and confirm folders, prompts, API key, and cache are all present.
   await seedConversationCache(isolated.context, {
     'conv-reset-cc': {
       id: 'conv-reset-cc',
-      title: 'Cached chat before Command Center reset',
+      title: 'Cached chat before Command Center reset click',
       lastSeen: Date.now(),
       account: 'default',
     },
@@ -431,54 +431,26 @@ test('requires two-step confirmation and clears db, API key, and conversation ca
   const commandCenter = page.locator('#anexo-overlay-host .ax-command');
   const actions = commandCenter.locator('.ax-settings-actions');
 
-  // First click only toggles confirmation without deleting anything.
-  await actions.getByRole('button', { name: 'Clear all data' }).click();
-  await expect(actions.getByRole('button', { name: 'Confirm' })).toBeVisible();
-  await expect(actions.getByRole('button', { name: 'Cancel' })).toBeVisible();
-
-  const afterFirstClickDb = await readAnexoDb();
-  expect(Object.keys(afterFirstClickDb.folders).length).toBeGreaterThan(0);
-  expect(Object.keys(afterFirstClickDb.prompts).length).toBeGreaterThan(0);
-  expect(await hasStoredApiKey(isolated.context)).toEqual({ device: true, session: false });
-  const afterFirstClickCache = await readLocalStorage(
-    isolated.context,
-    'anexo:gemini-conversation-cache',
+  const id = extensionId(isolated.context);
+  const [optionsPage] = await Promise.all([
+    isolated.context.waitForEvent('page'),
+    actions.getByRole('button', { name: 'Clear all data' }).click(),
+  ]);
+  await optionsPage.waitForLoadState('load');
+  expect(optionsPage.url()).toMatch(
+    new RegExp(`^(chrome-extension://${id}/options\\.html|chrome://extensions/\\?options=${id})$`),
   );
-  expect('anexo:gemini-conversation-cache' in afterFirstClickCache).toBe(true);
 
-  // Cancel exits confirmation mode without clearing data.
-  await actions.getByRole('button', { name: 'Cancel' }).click();
-  await expect(actions.getByRole('button', { name: 'Clear all data' })).toBeVisible();
-  expect(Object.keys((await readAnexoDb()).folders).length).toBeGreaterThan(0);
+  // Command Center does not render in-page confirmation or clear any data.
+  await expect(actions.getByRole('button', { name: 'Confirm' })).toHaveCount(0);
+  const afterDb = await readAnexoDb();
+  expect(Object.keys(afterDb.folders).length).toBeGreaterThan(0);
+  expect(Object.keys(afterDb.prompts).length).toBeGreaterThan(0);
+  expect(await hasStoredApiKey(isolated.context)).toEqual({ device: true, session: false });
+  const afterCache = await readLocalStorage(isolated.context, 'anexo:gemini-conversation-cache');
+  expect('anexo:gemini-conversation-cache' in afterCache).toBe(true);
 
-  // Second step: click Clear all data, then Confirm to wipe workspace, API key, and cache.
-  await actions.getByRole('button', { name: 'Clear all data' }).click();
-  await actions.getByRole('button', { name: 'Confirm' }).click();
-  await expect(actions.getByRole('button', { name: 'Clear all data' })).toBeVisible();
-
-  await expect
-    .poll(async () => {
-      const db = await readAnexoDb();
-      const cache = await readLocalStorage(isolated.context, 'anexo:gemini-conversation-cache');
-      const keyState = await hasStoredApiKey(isolated.context);
-      return {
-        folders: Object.keys(db.folders).length,
-        prompts: Object.keys(db.prompts).length,
-        aiEnabled: db.settings.ai.enabled,
-        keyHint: db.settings.ai.keyHint,
-        hasCacheKey: 'anexo:gemini-conversation-cache' in cache,
-        keyState,
-      };
-    })
-    .toEqual({
-      folders: 0,
-      prompts: 0,
-      aiEnabled: false,
-      keyHint: null,
-      hasCacheKey: false,
-      keyState: { device: false, session: false },
-    });
-
+  await optionsPage.close();
   await page.close();
 });
 

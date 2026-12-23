@@ -6,6 +6,21 @@ import { dispatchCommand, getDb, initDb } from '@/data/db-service';
 import { log } from '@/platform/logger';
 import { registerRequestHandler } from '@/platform/messaging';
 
+function resetsDb(command: DbCommand | null | undefined, depth = 0): boolean {
+  if (!command || typeof command !== 'object') return false;
+  if (command.kind === 'db/reset') return true;
+  if (command.kind === 'batch/apply') {
+    if (depth >= MAX_BATCH_DEPTH) {
+      throw new Error(`Batch nesting depth exceeds limit (${MAX_BATCH_DEPTH})`);
+    }
+    return (
+      Array.isArray(command.commands) &&
+      command.commands.some((subcommand) => resetsDb(subcommand, depth + 1))
+    );
+  }
+  return false;
+}
+
 function changesAiSettings(command: DbCommand | null | undefined, depth = 0): boolean {
   if (!command || typeof command !== 'object') return false;
   if (command.kind === 'settings/patch') {
@@ -46,7 +61,10 @@ export default defineBackground(() => {
       case 'db:snapshot':
         return getDb();
       case 'db:command':
-        if (changesAiSettings(message.command) && !isExtensionPage) {
+        if (!isExtensionPage && resetsDb(message.command)) {
+          throw new Error('Database reset can only be run from extension pages.');
+        }
+        if (!isExtensionPage && changesAiSettings(message.command)) {
           throw new Error('AI settings can only be changed from extension pages.');
         }
         return dispatchCommand(message.command);

@@ -17,11 +17,14 @@ export function isRuntimeRequest(value: unknown): value is RuntimeRequest {
 
 export function isTrustedSender(sender: SenderInfo): boolean {
   if (sender.id !== browser.runtime.id) return false;
-  const url = sender.url ?? sender.tab?.url ?? '';
-  if (url.startsWith('https://gemini.google.com/')) {
+  const url = sender.url ?? '';
+  if (url.startsWith(browser.runtime.getURL(''))) {
     return true;
   }
-  return url.startsWith(browser.runtime.getURL(''));
+  if (url.startsWith('https://gemini.google.com/')) {
+    return sender.frameId === 0;
+  }
+  return false;
 }
 
 export async function request<T>(message: RuntimeRequest): Promise<T> {
