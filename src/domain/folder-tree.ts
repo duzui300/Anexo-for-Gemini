@@ -148,3 +148,87 @@ export function siblingOrder(
 export function folderLabel(folders: Record<string, Folder>, id: string): string {
   return (Object.hasOwn(folders, id) ? folders[id]?.name : undefined) ?? 'Unfiled';
 }
+
+export type FolderMoveAction =
+  'moveUp' | 'moveDown' | 'nestInPrevious' | 'moveToParent' | 'moveToRoot';
+
+export interface FolderMovePatch {
+  parentId: string | null;
+  order: number;
+  expandParentId?: string;
+}
+
+function effectiveParentId(folders: Record<string, Folder>, folder: Folder): string | null {
+  return folder.parentId && folder.parentId !== folder.id && Object.hasOwn(folders, folder.parentId)
+    ? folder.parentId
+    : null;
+}
+
+/**
+ * Computes the next `{ parentId, order }` patch for a keyboard folder move, or
+ * returns `null` when the action is unavailable or would create a parent cycle.
+ */
+export function computeFolderMove(
+  folders: Record<string, Folder>,
+  folderId: string,
+  action: FolderMoveAction,
+): FolderMovePatch | null {
+  const folder = Object.hasOwn(folders, folderId) ? folders[folderId] : undefined;
+  if (!folder) return null;
+
+  const parentId = effectiveParentId(folders, folder);
+  const descendants = folderDescendantIds(folders, folderId);
+
+  if (action === 'moveToRoot') {
+    if (parentId === null) return null;
+    return {
+      parentId: null,
+      order: nextFolderOrder(folders, null),
+    };
+  }
+
+  if (action === 'moveToParent') {
+    if (parentId === null) return null;
+    const parent = folders[parentId];
+    if (!parent) return null;
+    const grandParentId = effectiveParentId(folders, parent);
+    if (grandParentId && descendants.has(grandParentId)) return null;
+    const order =
+      siblingOrder(folders, parent.id, 'after') ?? nextFolderOrder(folders, grandParentId);
+    return { parentId: grandParentId, order };
+  }
+
+  const siblings = Object.values(folders)
+    .filter((item) => effectiveParentId(folders, item) === parentId)
+    .sort(sortFolders);
+  const index = siblings.findIndex((item) => item.id === folderId);
+  if (index === -1) return null;
+
+  if (action === 'moveUp') {
+    if (index <= 0) return null;
+    const previous = siblings[index - 1]!;
+    if (parentId && descendants.has(parentId)) return null;
+    const order = siblingOrder(folders, previous.id, 'before');
+    if (order === null) return null;
+    return { parentId, order };
+  }
+
+  if (action === 'moveDown') {
+    if (index >= siblings.length - 1) return null;
+    const next = siblings[index + 1]!;
+    if (parentId && descendants.has(parentId)) return null;
+    const order = siblingOrder(folders, next.id, 'after');
+    if (order === null) return null;
+    return { parentId, order };
+  }
+
+  // nestInPrevious
+  if (index <= 0) return null;
+  const previous = siblings[index - 1]!;
+  if (descendants.has(previous.id)) return null;
+  return {
+    parentId: previous.id,
+    order: nextFolderOrder(folders, previous.id),
+    expandParentId: previous.id,
+  };
+}

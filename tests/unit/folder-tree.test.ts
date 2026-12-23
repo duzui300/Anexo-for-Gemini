@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Folder } from '../../src/data/schema';
 import {
   buildFolderTree,
+  computeFolderMove,
   countAssignedConversations,
   flattenFolderTree,
   folderDescendantIds,
@@ -126,5 +127,72 @@ describe('countAssignedConversations', () => {
 
     expect(countAssignedConversations(folders, { 'conv-1': 'missing' })).toEqual({});
     expect(countAssignedConversations(folders, { 'conv-2': 'a' })).toEqual({ a: 1, c: 1, b: 1 });
+  });
+});
+
+describe('computeFolderMove', () => {
+  it('reorders siblings up and down and disables boundary moves', () => {
+    const folders = {
+      a: makeFolder('a', { order: 100 }),
+      b: makeFolder('b', { order: 200 }),
+      c: makeFolder('c', { order: 300 }),
+    };
+
+    expect(computeFolderMove(folders, 'a', 'moveUp')).toBeNull();
+    expect(computeFolderMove(folders, 'b', 'moveUp')).toEqual({ parentId: null, order: 0 });
+    expect(computeFolderMove(folders, 'c', 'moveUp')).toEqual({ parentId: null, order: 150 });
+
+    expect(computeFolderMove(folders, 'c', 'moveDown')).toBeNull();
+    expect(computeFolderMove(folders, 'a', 'moveDown')).toEqual({ parentId: null, order: 250 });
+    expect(computeFolderMove(folders, 'b', 'moveDown')).toEqual({ parentId: null, order: 400 });
+  });
+
+  it('nests inside the previous sibling and disables when first sibling', () => {
+    const folders = {
+      a: makeFolder('a', { order: 100 }),
+      aChild: makeFolder('aChild', { parentId: 'a', order: 50 }),
+      b: makeFolder('b', { order: 200 }),
+    };
+
+    expect(computeFolderMove(folders, 'a', 'nestInPrevious')).toBeNull();
+    expect(computeFolderMove(folders, 'b', 'nestInPrevious')).toEqual({
+      parentId: 'a',
+      order: 150,
+      expandParentId: 'a',
+    });
+  });
+
+  it('promotes subfolders to parent level or root and disables on root folders', () => {
+    const folders = {
+      rootA: makeFolder('rootA', { order: 100 }),
+      rootB: makeFolder('rootB', { order: 200 }),
+      child: makeFolder('child', { parentId: 'rootA', order: 100 }),
+      grandchild: makeFolder('grandchild', { parentId: 'child', order: 100 }),
+    };
+
+    expect(computeFolderMove(folders, 'rootA', 'moveToParent')).toBeNull();
+    expect(computeFolderMove(folders, 'rootA', 'moveToRoot')).toBeNull();
+
+    expect(computeFolderMove(folders, 'child', 'moveToParent')).toEqual({
+      parentId: null,
+      order: 150,
+    });
+    expect(computeFolderMove(folders, 'grandchild', 'moveToParent')).toEqual({
+      parentId: 'rootA',
+      order: 200,
+    });
+    expect(computeFolderMove(folders, 'grandchild', 'moveToRoot')).toEqual({
+      parentId: null,
+      order: 300,
+    });
+  });
+
+  it('returns null for missing folders and prevents cycle moves', () => {
+    const cyclic = {
+      a: makeFolder('a', { parentId: 'b', order: 100 }),
+      b: makeFolder('b', { parentId: 'a', order: 200 }),
+    };
+    expect(computeFolderMove(cyclic, 'missing', 'moveUp')).toBeNull();
+    expect(computeFolderMove(cyclic, 'b', 'moveToParent')).toBeNull();
   });
 });
