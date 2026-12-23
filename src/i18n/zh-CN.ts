@@ -81,6 +81,7 @@ export const zhCN: Record<MessageKey, string> = {
   'sidebar.bulkMove': '移动',
   'sidebar.exportMarkdown': '导出 Markdown',
   'sidebar.exportHtml': '导出 HTML',
+  'sidebar.exportPdf': '导出 PDF',
   'sidebar.exporting': '正在导出…',
   'sidebar.exportFailed': '无法导出此会话。',
 
@@ -153,6 +154,7 @@ export const zhCN: Record<MessageKey, string> = {
   'rail.sideChatEmpty': '在不打断主对话的情况下提问。',
   'rail.sideChatPhase': '侧边对话使用你自己的 AI 服务商。',
   'rail.footer': 'Anexo',
+  'rail.export': '导出会话',
 
   'optimizer.button': '优化提示词',
   'optimizer.title': '优化提示词',
@@ -222,7 +224,7 @@ export const zhCN: Record<MessageKey, string> = {
   'settings.promptLibrary': '提示词库',
   'settings.promptLibraryDesc': '启用本地提示词与 // 面板。',
   'settings.export': '导出',
-  'settings.exportDesc': '启用当前会话的 Markdown 与 HTML 导出。',
+  'settings.exportDesc': '启用当前会话的 Markdown、HTML 与 PDF 导出。',
   'settings.bulk': '批量操作',
   'settings.bulkDesc': '启用多选并在文件夹间批量移动。',
   'settings.followUps': '追问建议',
@@ -415,6 +417,9 @@ export const zhCN: Record<MessageKey, string> = {
   'palette.openOrganizer': '打开会话整理器',
   'palette.openSettings': '打开 AI 设置',
   'palette.copyLink': '复制当前会话链接',
+  'palette.exportMarkdown': '将当前会话导出为 Markdown',
+  'palette.exportHtml': '将当前会话导出为 HTML',
+  'palette.exportPdf': '将当前会话导出为 PDF',
   'palette.newChat': '开始新会话',
   'palette.toggleRail': '切换右侧面板',
   'palette.noComposer': '请先打开一个会话再插入提示词。',
@@ -435,6 +440,11 @@ export const zhCN: Record<MessageKey, string> = {
   'toast.restored': '已恢复。',
   'toast.undoFailed': '无法撤销此操作。',
   'toast.linkCopied': '已复制会话链接。',
+
+  'export.noConversation': '请先打开一个会话再导出。',
+  'export.printBlocked': '无法打开打印对话框，请检查浏览器是否阻止了打印。',
+  'export.markdownSuccess': '已导出 Markdown。',
+  'export.htmlSuccess': '已导出 HTML。',
 
   'board.copilot': 'AI 整理',
   'copilot.title': '会话整理助手',

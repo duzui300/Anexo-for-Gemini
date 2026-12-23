@@ -346,20 +346,20 @@ describe('ConversationSection context menu keyboard and focus', () => {
     expect(menu).toHaveAttribute('role', 'menu');
 
     const menuItems = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
-    // Unfiled, Work, Personal, Copy link, Export Markdown, Export HTML
-    expect(menuItems).toHaveLength(6);
+    // Unfiled, Work, Personal, Copy link, Export Markdown, Export HTML, Export PDF
+    expect(menuItems).toHaveLength(7);
     expect(getDeepActiveElement()).toBe(menuItems[0]);
 
     // ArrowDown, End, Home, ArrowUp wrap-around.
     fireEvent.keyDown(menuItems[0]!, { key: 'ArrowDown' });
     expect(getDeepActiveElement()).toBe(menuItems[1]);
     fireEvent.keyDown(menuItems[1]!, { key: 'End' });
-    expect(getDeepActiveElement()).toBe(menuItems[5]);
-    fireEvent.keyDown(menuItems[5]!, { key: 'ArrowDown' });
+    expect(getDeepActiveElement()).toBe(menuItems[6]);
+    fireEvent.keyDown(menuItems[6]!, { key: 'ArrowDown' });
     expect(getDeepActiveElement()).toBe(menuItems[0]);
     fireEvent.keyDown(menuItems[0]!, { key: 'ArrowUp' });
-    expect(getDeepActiveElement()).toBe(menuItems[5]);
-    fireEvent.keyDown(menuItems[5]!, { key: 'Home' });
+    expect(getDeepActiveElement()).toBe(menuItems[6]);
+    fireEvent.keyDown(menuItems[6]!, { key: 'Home' });
     expect(getDeepActiveElement()).toBe(menuItems[0]);
 
     // Escape closes only the menu (not the organizer drawer) and restores trigger focus.

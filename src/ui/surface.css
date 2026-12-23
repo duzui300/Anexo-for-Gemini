@@ -1170,6 +1170,62 @@ textarea.ax-input {
   letter-spacing: -0.015em;
 }
 
+.ax-rail__header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ax-rail__export-wrap {
+  position: relative;
+}
+
+.ax-rail-export-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 6;
+  display: flex;
+  min-width: 176px;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--ax-border);
+  border-radius: var(--ax-radius-md);
+  background-color: var(--ax-surface);
+  box-shadow: var(--ax-shadow-md);
+  font-size: var(--ax-text-sm);
+}
+
+.ax-rail-export-menu button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--ax-radius-xs);
+  padding: 6px 8px;
+  background: transparent;
+  color: var(--ax-text);
+  font-size: var(--ax-text-sm);
+  text-align: left;
+  white-space: nowrap;
+  transition:
+    background-color var(--ax-transition),
+    color var(--ax-transition);
+}
+
+.ax-rail-export-menu button:hover:not(:disabled),
+.ax-rail-export-menu button:focus-visible {
+  background: var(--ax-active);
+  color: var(--ax-brand-700);
+}
+
+.ax-rail-export-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .ax-rail__tabs {
   display: flex;
   gap: 6px;
