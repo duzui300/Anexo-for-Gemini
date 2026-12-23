@@ -14,17 +14,26 @@ Rules:
 - Do not add commentary, headings, or quotation marks outside the tags.
 - Return exactly one block in this form: <enhanced>rewritten prompt</enhanced>`;
 
+function isAllowedContextMessage(value: unknown): value is OptimizerContextMessage {
+  if (value === null || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return (
+    (record.role === 'user' || record.role === 'assistant') && typeof record.content === 'string'
+  );
+}
+
 export function buildOptimizerMessages(
   input: string,
   context: OptimizerContextMessage[],
 ): ChatMessage[] {
-  const clippedInput = input.slice(0, MAX_INPUT);
+  const clippedInput = typeof input === 'string' ? input.slice(0, MAX_INPUT) : '';
   const contextLines: string[] = [];
   let used = 0;
 
-  const recent = context.slice(-6);
+  const recent = Array.isArray(context) ? context.slice(-6) : [];
   for (let index = recent.length - 1; index >= 0; index -= 1) {
-    const message = recent[index]!;
+    const message = recent[index] as unknown;
+    if (!isAllowedContextMessage(message)) continue;
     const prefix = `[${message.role === 'assistant' ? 'Assistant' : 'User'}]: `;
     const line = `${prefix}${message.content}`;
     const remaining = MAX_CONTEXT - used;

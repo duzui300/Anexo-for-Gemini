@@ -22,13 +22,24 @@ export interface SideChatInput {
   history: { role: 'user' | 'assistant'; content: string }[];
 }
 
+function isAllowedHistoryMessage(
+  value: unknown,
+): value is { role: 'user' | 'assistant'; content: string } {
+  if (value === null || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return (
+    (record.role === 'user' || record.role === 'assistant') && typeof record.content === 'string'
+  );
+}
+
 export function buildSideChatMessages(input: SideChatInput): ChatMessage[] {
   const history: ChatMessage[] = [];
   let historySize = 0;
 
-  const recent = input.history.slice(-8);
+  const recent = Array.isArray(input.history) ? input.history.slice(-8) : [];
   for (let index = recent.length - 1; index >= 0 && history.length < 8; index -= 1) {
-    const message = recent[index]!;
+    const message = recent[index] as unknown;
+    if (!isAllowedHistoryMessage(message)) continue;
     const remaining = MAX_HISTORY - historySize;
     if (remaining <= 0) break;
     if (message.content.length <= remaining) {
@@ -45,9 +56,10 @@ export function buildSideChatMessages(input: SideChatInput): ChatMessage[] {
     }
   }
 
-  const context = input.context.slice(-MAX_CONTEXT);
-  const selection = input.selection.slice(0, MAX_SELECTION);
-  const question = input.question.slice(0, MAX_QUESTION);
+  const context = typeof input.context === 'string' ? input.context.slice(-MAX_CONTEXT) : '';
+  const selection =
+    typeof input.selection === 'string' ? input.selection.slice(0, MAX_SELECTION) : '';
+  const question = typeof input.question === 'string' ? input.question.slice(0, MAX_QUESTION) : '';
 
   return [
     { role: 'system', content: SYSTEM },

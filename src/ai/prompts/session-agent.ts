@@ -36,29 +36,80 @@ export interface SessionAgentPromptInput {
   history: { role: 'user' | 'assistant'; content: string }[];
 }
 
-function formatSnapshot(snapshot: SessionAgentSnapshot): string {
-  const folderById = new Map(snapshot.folders.map((folder) => [folder.id, folder]));
+function isAllowedHistoryMessage(
+  value: unknown,
+): value is { role: 'user' | 'assistant'; content: string } {
+  if (value === null || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return (
+    (record.role === 'user' || record.role === 'assistant') && typeof record.content === 'string'
+  );
+}
 
-  const folderLines = snapshot.folders.slice(0, MAX_FOLDERS).map((folder) => {
+function isValidFolderSummary(value: unknown): value is SessionAgentSnapshot['folders'][number] {
+  if (value === null || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === 'string' &&
+    typeof record.name === 'string' &&
+    (record.parentId === null || typeof record.parentId === 'string') &&
+    (record.color === null || typeof record.color === 'string')
+  );
+}
+
+function isValidConversationSummary(
+  value: unknown,
+): value is SessionAgentSnapshot['conversations'][number] {
+  if (value === null || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === 'string' &&
+    typeof record.title === 'string' &&
+    (record.folderId === null || typeof record.folderId === 'string') &&
+    typeof record.noteCount === 'number' &&
+    Number.isFinite(record.noteCount) &&
+    typeof record.bookmarkCount === 'number' &&
+    Number.isFinite(record.bookmarkCount)
+  );
+}
+
+function formatSnapshot(snapshot: SessionAgentSnapshot): string {
+  const safeFolders = Array.isArray(snapshot?.folders)
+    ? snapshot.folders.filter(isValidFolderSummary)
+    : [];
+  const safeConversations = Array.isArray(snapshot?.conversations)
+    ? snapshot.conversations.filter(isValidConversationSummary)
+    : [];
+  const activeConversationId =
+    typeof snapshot?.activeConversationId === 'string' ? snapshot.activeConversationId : null;
+
+  const folderById = new Map(safeFolders.map((folder) => [folder.id, folder]));
+
+  const folderLines = safeFolders.slice(0, MAX_FOLDERS).map((folder) => {
     const parent = folder.parentId
       ? (folderById.get(folder.parentId)?.name ?? folder.parentId)
       : 'root';
     return `${folder.id} | ${folder.name} | parent:${parent} | color:${folder.color ?? 'default'}`;
   });
 
-  const sessionLines = snapshot.conversations.slice(0, MAX_CONVERSATIONS).map((conv) => {
+  const sessionLines = safeConversations.slice(0, MAX_CONVERSATIONS).map((conv) => {
     const folderName = conv.folderId
       ? (folderById.get(conv.folderId)?.name ?? conv.folderId)
       : 'unfiled';
     const meta: string[] = [`folder:${folderName}`];
     if (conv.noteCount > 0) meta.push(`notes:${conv.noteCount}`);
     if (conv.bookmarkCount > 0) meta.push(`bookmarks:${conv.bookmarkCount}`);
-    if (snapshot.activeConversationId === conv.id) meta.push('active');
+    if (activeConversationId === conv.id) meta.push('active');
     return `${conv.id} | ${conv.title.replace(/\s+/g, ' ').slice(0, 120)} | ${meta.join(', ')}`;
   });
 
+  const totalLoaded =
+    typeof snapshot?.totalLoaded === 'number' && Number.isFinite(snapshot.totalLoaded)
+      ? snapshot.totalLoaded
+      : sessionLines.length;
+
   return [
-    `Loaded sessions: ${snapshot.totalLoaded} (showing ${sessionLines.length})`,
+    `Loaded sessions: ${totalLoaded} (showing ${sessionLines.length})`,
     '<folders>',
     folderLines.length > 0 ? folderLines.join('\n') : '(none)',
     '</folders>',
@@ -73,9 +124,10 @@ export function buildSessionAgentMessages(input: SessionAgentPromptInput): ChatM
   const history: ChatMessage[] = [];
   let historySize = 0;
 
-  const recent = input.history.slice(-6);
+  const recent = Array.isArray(input.history) ? input.history.slice(-6) : [];
   for (let index = recent.length - 1; index >= 0 && history.length < 6; index -= 1) {
-    const message = recent[index]!;
+    const message = recent[index] as unknown;
+    if (!isAllowedHistoryMessage(message)) continue;
     const remaining = MAX_HISTORY - historySize;
     if (remaining <= 0) break;
     if (message.content.length <= remaining) {
@@ -92,6 +144,9 @@ export function buildSessionAgentMessages(input: SessionAgentPromptInput): ChatM
     }
   }
 
+  const instruction =
+    typeof input.instruction === 'string' ? input.instruction.slice(0, MAX_INSTRUCTION) : '';
+
   return [
     { role: 'system', content: SYSTEM },
     ...history,
@@ -102,7 +157,7 @@ export function buildSessionAgentMessages(input: SessionAgentPromptInput): ChatM
         '',
         'User request:',
         '<request>',
-        input.instruction.slice(0, MAX_INSTRUCTION),
+        instruction,
         '</request>',
       ].join('\n'),
     },

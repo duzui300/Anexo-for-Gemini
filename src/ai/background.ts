@@ -7,7 +7,99 @@ import { completeChat, testProvider, type ConnectionTestResult } from './client'
 import { buildProviderConfig, permissionPattern } from './config';
 import { AiError, errorPayload } from './errors';
 import { buildPrompt } from './prompts';
-import type { AiClientMessage, AiSemanticRequest, AiServerMessage } from './types';
+import { AiClientMessageSchema, extractStartRequestId } from './schema';
+import type { AiSemanticRequest, AiServerMessage } from './types';
+
+export interface AiPortLimits {
+  maxInFlightPerPort: number;
+  maxInFlightGlobal: number;
+  maxRequestsPerWindow: number;
+  windowMs: number;
+  now?: () => number;
+}
+
+export const DEFAULT_AI_PORT_LIMITS: Readonly<Omit<AiPortLimits, 'now'>> = {
+  maxInFlightPerPort: 2,
+  maxInFlightGlobal: 4,
+  maxRequestsPerWindow: 20,
+  windowMs: 60_000,
+};
+
+interface ActiveRequestEntry {
+  controller: AbortController;
+  release: () => void;
+}
+
+function postMessageSafe(
+  port: { postMessage: (message: AiServerMessage) => void },
+  message: AiServerMessage,
+): void {
+  try {
+    port.postMessage(message);
+  } catch {
+    // The tab or port is gone.
+  }
+}
+
+class AiRequestLimiter {
+  private readonly maxInFlightPerPort: number;
+  private readonly maxInFlightGlobal: number;
+  private readonly maxRequestsPerWindow: number;
+  private readonly windowMs: number;
+  private readonly now: () => number;
+  private globalInFlight = 0;
+  private readonly requestTimestamps: number[] = [];
+
+  constructor(options?: Partial<AiPortLimits>) {
+    this.maxInFlightPerPort =
+      options?.maxInFlightPerPort ?? DEFAULT_AI_PORT_LIMITS.maxInFlightPerPort;
+    this.maxInFlightGlobal = options?.maxInFlightGlobal ?? DEFAULT_AI_PORT_LIMITS.maxInFlightGlobal;
+    this.maxRequestsPerWindow =
+      options?.maxRequestsPerWindow ?? DEFAULT_AI_PORT_LIMITS.maxRequestsPerWindow;
+    this.windowMs = options?.windowMs ?? DEFAULT_AI_PORT_LIMITS.windowMs;
+    this.now = options?.now ?? (() => Date.now());
+  }
+
+  private pruneWindow(currentTime: number): void {
+    const cutoff = currentTime - this.windowMs;
+    while (this.requestTimestamps.length > 0 && this.requestTimestamps[0]! <= cutoff) {
+      this.requestTimestamps.shift();
+    }
+  }
+
+  checkLimits(portInFlight: number, replacingExisting: boolean): string | null {
+    const currentTime = this.now();
+    this.pruneWindow(currentTime);
+
+    if (this.requestTimestamps.length >= this.maxRequestsPerWindow) {
+      return 'Too many AI requests. Please wait a moment and try again.';
+    }
+
+    const effectivePortInFlight = portInFlight - (replacingExisting ? 1 : 0);
+    if (effectivePortInFlight >= this.maxInFlightPerPort) {
+      return 'Too many concurrent AI requests on this connection.';
+    }
+
+    const effectiveGlobalInFlight = this.globalInFlight - (replacingExisting ? 1 : 0);
+    if (effectiveGlobalInFlight >= this.maxInFlightGlobal) {
+      return 'Too many concurrent AI requests. Please wait for an active request to finish.';
+    }
+
+    return null;
+  }
+
+  acquire(onRelease: () => void): () => void {
+    this.requestTimestamps.push(this.now());
+    this.globalInFlight += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.globalInFlight = Math.max(0, this.globalInFlight - 1);
+      onRelease();
+    };
+  }
+}
 
 async function resolveProvider(requestKind?: AiSemanticRequest['kind'], requireEnabled = true) {
   const db = await getDb();
@@ -41,50 +133,13 @@ export async function testAiConnection(): Promise<ConnectionTestResult> {
   return testProvider(config);
 }
 
-function isSemanticRequest(value: unknown): value is AiSemanticRequest {
-  if (value === null || typeof value !== 'object') return false;
-  const record = value as Record<string, unknown>;
-  if (record.kind === 'optimizer') {
-    return typeof record.input === 'string' && Array.isArray(record.context);
-  }
-  if (record.kind === 'sideChat') {
-    return (
-      typeof record.question === 'string' &&
-      typeof record.selection === 'string' &&
-      typeof record.context === 'string' &&
-      Array.isArray(record.history)
-    );
-  }
-  if (record.kind === 'followups') {
-    return typeof record.context === 'string';
-  }
-  if (record.kind === 'sessionAgent') {
-    const snapshot = record.snapshot as Record<string, unknown> | null | undefined;
-    return (
-      typeof record.instruction === 'string' &&
-      Array.isArray(record.history) &&
-      snapshot !== null &&
-      typeof snapshot === 'object' &&
-      Array.isArray(snapshot.folders) &&
-      Array.isArray(snapshot.conversations)
-    );
-  }
-  return false;
-}
-
 async function runRequest(
   port: { postMessage: (message: AiServerMessage) => void },
   requestId: string,
   request: AiSemanticRequest,
   controller: AbortController,
 ): Promise<void> {
-  const post = (message: AiServerMessage) => {
-    try {
-      port.postMessage(message);
-    } catch {
-      // The tab or port is gone.
-    }
-  };
+  const post = (message: AiServerMessage) => postMessageSafe(port, message);
 
   try {
     const config = await resolveProvider(request.kind);
@@ -107,7 +162,9 @@ async function runRequest(
   }
 }
 
-export function registerAiPort(): void {
+export function registerAiPort(limits?: Partial<AiPortLimits>): void {
+  const limiter = new AiRequestLimiter(limits);
+
   browser.runtime.onConnect.addListener((port) => {
     if (port.name !== 'anexo-ai') return;
     if (!port.sender || !isTrustedSender(port.sender as SenderInfo)) {
@@ -115,36 +172,73 @@ export function registerAiPort(): void {
       return;
     }
 
-    const controllers = new Map<string, AbortController>();
+    const activeRequests = new Map<string, ActiveRequestEntry>();
 
     port.onMessage.addListener((message: unknown) => {
-      const value = message as AiClientMessage;
-      if (value?.type === 'cancel' && typeof value.requestId === 'string') {
-        controllers.get(value.requestId)?.abort();
-        return;
-      }
-
-      if (
-        value?.type !== 'start' ||
-        typeof value.requestId !== 'string' ||
-        !isSemanticRequest(value.request)
-      ) {
-        return;
-      }
-
-      controllers.get(value.requestId)?.abort();
-      const controller = new AbortController();
-      controllers.set(value.requestId, controller);
-      void runRequest(port, value.requestId, value.request, controller).finally(() => {
-        if (controllers.get(value.requestId) === controller) {
-          controllers.delete(value.requestId);
+      const parsed = AiClientMessageSchema.safeParse(message);
+      if (!parsed.success) {
+        const requestId = extractStartRequestId(message);
+        if (requestId) {
+          postMessageSafe(port, {
+            type: 'error',
+            requestId,
+            code: 'invalid_request',
+            message: 'Invalid AI request payload.',
+          });
         }
+        return;
+      }
+
+      if (parsed.data.type === 'cancel') {
+        const existing = activeRequests.get(parsed.data.requestId);
+        if (existing) {
+          existing.controller.abort();
+          existing.release();
+        }
+        return;
+      }
+
+      const { requestId, request } = parsed.data;
+      const existing = activeRequests.get(requestId);
+      const limitMessage = limiter.checkLimits(activeRequests.size, existing !== undefined);
+      if (limitMessage !== null) {
+        postMessageSafe(port, {
+          type: 'error',
+          requestId,
+          code: 'rate_limited',
+          message: limitMessage,
+        });
+        return;
+      }
+
+      if (existing) {
+        existing.controller.abort();
+        existing.release();
+      }
+
+      const controller = new AbortController();
+      const entry: ActiveRequestEntry = {
+        controller,
+        release: () => {},
+      };
+      entry.release = limiter.acquire(() => {
+        if (activeRequests.get(requestId) === entry) {
+          activeRequests.delete(requestId);
+        }
+      });
+      activeRequests.set(requestId, entry);
+
+      void runRequest(port, requestId, request, controller).finally(() => {
+        entry.release();
       });
     });
 
     port.onDisconnect.addListener(() => {
-      for (const controller of controllers.values()) controller.abort();
-      controllers.clear();
+      for (const entry of [...activeRequests.values()]) {
+        entry.controller.abort();
+        entry.release();
+      }
+      activeRequests.clear();
     });
   });
 }
