@@ -79,7 +79,7 @@ export async function getDb(): Promise<AnexoDb> {
 export async function dispatchCommand(command: DbCommand): Promise<AnexoDb> {
   return enqueue(async () => {
     const current = cached ?? (await readStored()).db;
-    if (command.kind === 'db/replace' || command.kind === 'db/reset') {
+    if (command.kind === 'db/replace') {
       await backupRaw(current);
     }
     const sanitizedCommand =
@@ -93,6 +93,9 @@ export async function dispatchCommand(command: DbCommand): Promise<AnexoDb> {
     await browser.storage.local.set({ [DB_KEY]: validated });
     cached = validated;
     if (command.kind === 'db/reset') {
+      await pruneBackups(0).catch((error) => {
+        log.error('Failed to clear backups during db/reset', error);
+      });
       await clearApiKey().catch((error) => {
         log.error('Failed to clear API key during db/reset', error);
       });
