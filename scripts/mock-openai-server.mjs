@@ -9,6 +9,7 @@ const MODELS = [
   'mock-ok',
   'mock-optimizer',
   'mock-followups',
+  'mock-copilot',
   'mock-401',
   'mock-429',
   'mock-slow',
@@ -57,6 +58,11 @@ function textFor(model) {
       return '<enhanced>Rewrite this as a clear, detailed prompt with explicit scope and output format.</enhanced>';
     case 'mock-followups':
       return '{"items":["Tell me more","Show me an example","Go deeper"]}';
+    case 'mock-copilot':
+      return (
+        'Organized your engineering chats into a dedicated folder.\n\n' +
+        '<agent_actions>[{"type":"create_folder","name":"Copilot Engineering","color":"teal","conversationIds":["conv-1","conv-2"]}]</agent_actions>'
+      );
     default:
       return 'Hello from the Anexo mock provider.';
   }
