@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { getConversationContext, getConversationContextForChat } from '../../src/gemini/context';
+import {
+  contextToText,
+  getConversationContext,
+  getConversationContextForChat,
+  getLastAssistantText,
+  getLastAssistantTextForChat,
+  getSelectedText,
+} from '../../src/gemini/context';
 
 function renderTurn(containerId: string, userText: string, assistantText: string): void {
   document.body.insertAdjacentHTML(
@@ -22,6 +29,7 @@ function renderTurn(containerId: string, userText: string, assistantText: string
 }
 
 afterEach(() => {
+  window.getSelection()?.removeAllRanges();
   document.body.innerHTML = '';
 });
 
@@ -82,5 +90,61 @@ describe('conversation context clipping', () => {
       { role: 'assistant', content: 'Here is the clean summary.' },
       { role: 'user', content: 'Next question' },
     ]);
+  });
+
+  it('strips Island UI data-testid chrome while preserving code blocks and formats context helpers', async () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-testid="user-query">
+          <div data-testid="user-prompt-content">
+            <p>Show a code example</p>
+            <span data-testid="user-prompt-collapse-pill">Collapse</span>
+          </div>
+          <div data-testid="user-turn-actions"><button type="button">Edit</button></div>
+        </section>
+        <section data-testid="model-response">
+          <div data-testid="spark-thinking-steps">
+            <div class="markdown"><p>Hidden thought</p></div>
+          </div>
+          <div class="markdown"><p>Use this snippet:</p><pre><code>const ok = true;</code></pre><span class="cdk-visually-hidden">Screen reader only</span></div>
+          <div data-testid="chat-response-action-bar"><button type="button">Copy</button></div>
+        </section>
+      </declared-route-island-page>
+    `;
+
+    expect(getConversationContext(0)).toEqual([]);
+
+    const messages = getConversationContext(4_000);
+    expect(messages).toEqual([
+      { role: 'user', content: 'Show a code example' },
+      { role: 'assistant', content: 'Use this snippet:\nconst ok = true;' },
+    ]);
+    expect(contextToText(messages)).toBe(
+      'User: Show a code example\n\nAssistant: Use this snippet:\nconst ok = true;',
+    );
+    expect(getLastAssistantText()).toBe('Use this snippet:\nconst ok = true;');
+    expect(await getLastAssistantTextForChat()).toBe('Use this snippet:\nconst ok = true;');
+
+    const paragraph = document.querySelector('[data-testid="model-response"] > .markdown p')!;
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(getSelectedText()).toBe('Use this snippet:');
+  });
+
+  it('returns empty string for last assistant text when no assistant turn exists', async () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-testid="user-query">
+          <div data-testid="user-prompt-content"><p>Only a prompt</p></div>
+        </section>
+      </declared-route-island-page>
+    `;
+
+    expect(getLastAssistantText()).toBe('');
+    expect(await getLastAssistantTextForChat()).toBe('');
+    expect(getSelectedText()).toBe('');
   });
 });

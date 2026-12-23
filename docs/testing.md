@@ -45,12 +45,26 @@ Build a test extension with `E2E=1 npm run build`; the E2E build pre-grants the 
 origin so the optional-permission prompt stays out of automated runs. Then run `npm run test:e2e`.
 
 The deterministic fixture is `tests/fixtures/gemini/page.html`, served for
-`https://gemini.google.com/**`. It models the signed-out Gemini shape: a `bard-sidenav` with
-`/app/<id>` history anchors, a `chat-window` with `.conversation-container` turns built from
-`user-query` and `model-response`, a hidden `screen-reader-user-query-label`, a `rich-textarea`
-Quill composer, a Send button, and a `dark-theme` body mode. It contains three sample chats, one of
-which stays hidden on the empty `/app` route. It deliberately does not model native rename, star,
-archive, delete, timestamps, Projects/Gems, or a Gemini backend.
+`https://gemini.google.com/**`. It parses `/app/<id>`, `/u/<n>/app/<id>`, `/b/<n>/app/<id>`,
+`/gem/<gemId>/<id>`, and `/share/<id>` routes using the same path rules as
+`src/gemini/selectors.ts`. By default it models the classic Angular Gemini shape: a `bard-sidenav`
+with history rows (plus one anchor-shaped row), a `chat-window` with `.conversation-container`
+turns built from `user-query` and `model-response`, a hidden `screen-reader-user-query-label`, a
+`rich-textarea` Quill composer, and a Send button. It contains sample chats, one of which stays
+hidden on empty `/app` routes. Query parameters control fixture variants:
+
+- `?theme=dark`: enables Gemini's `dark-theme` body mode.
+- `?collapsed=1` and `?toggle=1`: starts `bard-sidenav` collapsed and optionally mounts expand/close
+  toggle buttons.
+- `?lazy=1`: renders 30 initial history rows and appends 20-row batches on sidebar scroll up to 120.
+- `?lazy=stall`: renders 30 initial history rows with a loading indicator and stops appending rows
+  on scroll to exercise the 2,500ms paging timeout path.
+- `?ui=island`: renders Island UI markup (`declared-route-island-page`, `[data-testid="user-query"]`,
+  `[data-testid="user-prompt-content"]`, `[data-testid="model-response"]`, code blocks, action bars,
+  and a non-Quill `contenteditable="true"` composer).
+
+It deliberately does not model native rename, star, archive, delete, timestamps, or a live Gemini
+backend.
 
 Scenarios cover the three surfaces, organizer folders and assignment, loaded-chat search, feature
 toggles, quick switch, the session board, selection actions, the prompt palette, minimap,

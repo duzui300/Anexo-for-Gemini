@@ -146,3 +146,84 @@ describe('detectComposerSlashTrigger and insertComposerText', () => {
     }
   });
 });
+
+describe('non-Quill writeDirectDom and HTMLTextAreaElement composers', () => {
+  it('writes directly to a non-Quill Island UI contenteditable composer and dispatches input/change', () => {
+    document.body.innerHTML = `
+      <div data-testid="composer">
+        <div class="island-editor" contenteditable="true" role="textbox"></div>
+      </div>
+    `;
+    const editor = document.querySelector<HTMLElement>('.island-editor')!;
+    const events: string[] = [];
+    editor.addEventListener('input', (event) => {
+      events.push(`input:${(event as InputEvent).inputType}`);
+    });
+    editor.addEventListener('change', () => events.push('change'));
+
+    const original = document.execCommand;
+    document.execCommand = vi.fn(() => false);
+    try {
+      expect(setComposerText('Island prompt text')).toBe(true);
+      expect(getComposerText()).toBe('Island prompt text');
+      expect(events).toEqual(['input:insertText', 'change']);
+
+      events.length = 0;
+      expect(setComposerText('')).toBe(true);
+      expect(getComposerText()).toBe('');
+      expect(events).toEqual(['input:deleteContentBackward', 'change']);
+    } finally {
+      document.execCommand = original;
+    }
+  });
+
+  it('writes multi-line and empty Quill paragraphs via writeDirectDom and toggles ql-blank', () => {
+    renderComposer('<p>Initial</p>', false);
+    const editor = document.querySelector<HTMLElement>('.ql-editor')!;
+    const original = document.execCommand;
+    document.execCommand = vi.fn(() => false);
+    try {
+      expect(setComposerText('Line one\n\nLine three')).toBe(true);
+      expect(editor.querySelectorAll('p')).toHaveLength(3);
+      expect(editor.querySelectorAll('p')[1]?.querySelector('br')).not.toBeNull();
+      expect(editor.classList.contains('ql-blank')).toBe(false);
+
+      expect(setComposerText('')).toBe(true);
+      expect(editor.classList.contains('ql-blank')).toBe(true);
+      expect(editor.querySelectorAll('p')).toHaveLength(1);
+    } finally {
+      document.execCommand = original;
+    }
+  });
+
+  it('supports reading, detecting // triggers, setting, and splicing in an HTMLTextAreaElement', () => {
+    document.body.innerHTML = `
+      <textarea contenteditable="true" role="textbox"></textarea>
+    `;
+    const textarea = document.querySelector<HTMLTextAreaElement>('textarea')!;
+    const events: string[] = [];
+    textarea.addEventListener('input', () => events.push('input'));
+    textarea.addEventListener('change', () => events.push('change'));
+
+    expect(setComposerText('Draft // suffix')).toBe(true);
+    expect(getComposerText()).toBe('Draft // suffix');
+    expect(events).toEqual(['input', 'change']);
+
+    textarea.setSelectionRange(8, 8);
+    const span = detectComposerSlashTrigger();
+    expect(span).toEqual({ start: 6, end: 8, expectedText: 'Draft // suffix' });
+
+    expect(insertComposerText('inserted', span)).toBe(true);
+    expect(getComposerText()).toBe('Draft inserted suffix');
+    expect(textarea.selectionStart).toBe(14);
+    expect(textarea.selectionEnd).toBe(14);
+  });
+
+  it('returns safe defaults when no composer is mounted', () => {
+    document.body.innerHTML = '';
+    expect(getComposerText()).toBe('');
+    expect(detectComposerSlashTrigger()).toBeNull();
+    expect(setComposerText('hello')).toBe(false);
+    expect(insertComposerText('hello', { start: 0, end: 2, expectedText: '//' })).toBe(false);
+  });
+});
