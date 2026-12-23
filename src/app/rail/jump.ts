@@ -206,13 +206,35 @@ function isSyntheticDomId(id: string): boolean {
   return /^dom-\d+$/.test(id) || isPositionalTurnId(id);
 }
 
+function findByDirectDomId(messageId: string): HTMLElement | null {
+  const match = messageId.match(/^(.+):(user|assistant)$/);
+  if (match?.[1] && match[2]) {
+    const container = document.getElementById(match[1]);
+    const selector = match[2] === 'user' ? USER_MESSAGE_SELECTOR : MODEL_MESSAGE_SELECTOR;
+    if (container) {
+      if (container.matches(selector)) return container;
+      const node = container.querySelector<HTMLElement>(selector);
+      if (node) return node;
+    }
+    return null;
+  }
+  return document.getElementById(messageId);
+}
+
 function findTarget(target: JumpTarget): JumpHit | null {
-  if (target.messageId && !isSyntheticDomId(target.messageId)) {
-    const byId = findById(target.messageId);
-    if (byId) return { element: byId };
-    // The id may have been dropped while the response stayed rendered; a
-    // unique text match still lands on the right message.
-    if (idAttributesInDom()) return findByText(target, true);
+  if (target.messageId) {
+    if (!isSyntheticDomId(target.messageId)) {
+      const byId = findById(target.messageId);
+      if (byId) return { element: byId };
+      // The id may have been dropped while the response stayed rendered; a
+      // unique text match still lands on the right message.
+      if (idAttributesInDom()) return findByText(target, true);
+    } else if (isPositionalTurnId(target.messageId)) {
+      // A classic `.conversation-container` can carry a literal id like
+      // `turn-1`; honor exact DOM ids before falling back to preview matching.
+      const byDirectId = findByDirectDomId(target.messageId);
+      if (byDirectId) return { element: byDirectId };
+    }
   }
   const byText = findByText(target);
   if (byText) return byText;

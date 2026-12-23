@@ -183,6 +183,46 @@ describe('jumpToMessage', () => {
         behavior: 'smooth',
       });
     });
+
+    it('honors a literal DOM container id like turn-1 instead of falling back to text matching', async () => {
+      renderClassicTurn(
+        'turn-1',
+        'How should I design bookmarks that survive DOM changes?',
+        'Anchor to stable identifiers.',
+      );
+      const userNode = document.querySelector<HTMLElement>('user-query')!;
+      const modelNode = document.querySelector<HTMLElement>('model-response')!;
+      const queryLine = document.querySelector<HTMLElement>('.query-text-line')!;
+      mockLayout(userNode, { height: 48 });
+      mockLayout(modelNode, { height: 64 });
+      mockLayout(queryLine, { height: 24 });
+      Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+        value: () => makeRect(120, 24),
+        writable: true,
+        configurable: true,
+      });
+
+      const userHit = await jumpToMessage({
+        messageId: 'turn-1:user',
+        index: 0,
+        total: 2,
+        preview: 'How should I design bookmarks that survive DOM changes?',
+        role: 'user',
+      });
+      expect(userHit).toBe(true);
+      expect(userNode.style.outline).toContain('2px solid');
+      expect(queryLine.style.outline).toBe('');
+
+      const assistantHit = await jumpToMessage({
+        messageId: 'turn-1:assistant',
+        index: 1,
+        total: 2,
+        preview: 'Anchor to stable identifiers.',
+        role: 'assistant',
+      });
+      expect(assistantHit).toBe(true);
+      expect(modelNode.style.outline).toContain('2px solid');
+    });
   });
 
   describe('Island UI positional ID drift and preview matching', () => {
