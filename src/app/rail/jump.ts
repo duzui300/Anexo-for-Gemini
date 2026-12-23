@@ -4,6 +4,7 @@ import {
   getMessageNodes,
   getMessageRole,
   getMessageText,
+  MESSAGE_SELECTOR,
   MODEL_MESSAGE_SELECTOR,
   USER_MESSAGE_SELECTOR,
 } from '@/gemini/selectors';
@@ -57,8 +58,32 @@ function outermost(elements: HTMLElement[]): HTMLElement[] {
   });
 }
 
+const ISLAND_SECTION_SELECTOR = 'declared-route-island-page section';
+
+const ID_ATTRIBUTE_SELECTOR = [
+  '.conversation-container[id]',
+  '[data-message-id]',
+  '[data-turn-id]',
+  '[data-ve-uid]',
+  'message-content[id]',
+].join(', ');
+
+const FLASH_FALLBACK_SELECTORS = [
+  '.conversation-container',
+  MESSAGE_SELECTOR,
+  ISLAND_SECTION_SELECTOR,
+] as const;
+
+const POSITIONAL_TURN_ID_RE = /^turn-\d+:(user|assistant)$/;
+
 function turnElements(): HTMLElement[] {
-  return outermost(Array.from(document.querySelectorAll<HTMLElement>('.conversation-container')));
+  const containers = outermost(
+    Array.from(document.querySelectorAll<HTMLElement>('.conversation-container')),
+  );
+  if (containers.length > 0) return containers;
+  const messages = getMessageNodes();
+  if (messages.length > 0) return messages;
+  return outermost(Array.from(document.querySelectorAll<HTMLElement>(ISLAND_SECTION_SELECTOR)));
 }
 
 /**
@@ -71,7 +96,7 @@ function findById(messageId: string): HTMLElement | null {
 }
 
 function idAttributesInDom(): boolean {
-  return document.querySelector('.conversation-container[id]') !== null;
+  return document.querySelector(ID_ATTRIBUTE_SELECTOR) !== null;
 }
 
 interface TextCandidate {
@@ -173,19 +198,51 @@ function findByText(target: JumpTarget, uniqueOnly = false): JumpHit | null {
   return null;
 }
 
+function isPositionalTurnId(id: string): boolean {
+  return POSITIONAL_TURN_ID_RE.test(id);
+}
+
 function isSyntheticDomId(id: string): boolean {
-  return /^dom-\d+$/.test(id);
+  return /^dom-\d+$/.test(id) || isPositionalTurnId(id);
+}
+
+function findByDirectDomId(messageId: string): HTMLElement | null {
+  const match = messageId.match(/^(.+):(user|assistant)$/);
+  if (match?.[1] && match[2]) {
+    const container = document.getElementById(match[1]);
+    const selector = match[2] === 'user' ? USER_MESSAGE_SELECTOR : MODEL_MESSAGE_SELECTOR;
+    if (container) {
+      if (container.matches(selector)) return container;
+      const node = container.querySelector<HTMLElement>(selector);
+      if (node) return node;
+    }
+    return null;
+  }
+  return document.getElementById(messageId);
 }
 
 function findTarget(target: JumpTarget): JumpHit | null {
-  if (target.messageId && !isSyntheticDomId(target.messageId)) {
+  if (target.messageId) {
+    if (!isSyntheticDomId(target.messageId)) {
+      const byId = findById(target.messageId);
+      if (byId) return { element: byId };
+      // The id may have been dropped while the response stayed rendered; a
+      // unique text match still lands on the right message.
+      if (idAttributesInDom()) return findByText(target, true);
+    } else if (isPositionalTurnId(target.messageId)) {
+      // A classic `.conversation-container` can carry a literal id like
+      // `turn-1`; honor exact DOM ids before falling back to preview matching.
+      const byDirectId = findByDirectDomId(target.messageId);
+      if (byDirectId) return { element: byDirectId };
+    }
+  }
+  const byText = findByText(target);
+  if (byText) return byText;
+  if (target.messageId && isPositionalTurnId(target.messageId) && !(target.preview ?? '').trim()) {
     const byId = findById(target.messageId);
     if (byId) return { element: byId };
-    // The id may have been dropped while the response stayed rendered; a
-    // unique text match still lands on the right message.
-    if (idAttributesInDom()) return findByText(target, true);
   }
-  return findByText(target);
+  return null;
 }
 
 function findRange(root: HTMLElement, needle: string): Range | null {
@@ -243,8 +300,13 @@ const activeFlashes = new WeakMap<HTMLElement, FlashState>();
 function flashElement(element: HTMLElement): void {
   let target = element;
   if (target.getBoundingClientRect().height === 0) {
-    const turn = target.closest<HTMLElement>('.conversation-container');
-    if (turn && turn.getBoundingClientRect().height > 0) target = turn;
+    for (const selector of FLASH_FALLBACK_SELECTORS) {
+      const fallback = target.closest<HTMLElement>(selector);
+      if (fallback && fallback.getBoundingClientRect().height > 0) {
+        target = fallback;
+        break;
+      }
+    }
   }
   const existing = activeFlashes.get(target);
   const previous = existing
@@ -285,9 +347,12 @@ function flash(hit: JumpHit): void {
       start ??
       element;
     if (scroller) {
-      const scrollerRect = scroller.getBoundingClientRect();
-      const top =
-        scroller.scrollTop + (rangeRect.top - scrollerRect.top) - scroller.clientHeight * 0.28;
+      const isRootScroller = scroller === document.scrollingElement;
+      const scrollerTop = isRootScroller ? 0 : scroller.getBoundingClientRect().top;
+      const viewportHeight = isRootScroller
+        ? scroller.clientHeight || window.innerHeight
+        : scroller.clientHeight;
+      const top = scroller.scrollTop + (rangeRect.top - scrollerTop) - viewportHeight * 0.28;
       scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
     } else {
       block.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -316,16 +381,29 @@ function threadScroller(): HTMLElement | null {
     document.querySelector<HTMLElement>('chat-window') ??
     document.querySelector<HTMLElement>('declared-route-island-page article') ??
     getMessageNodes()[0] ??
+    document.querySelector<HTMLElement>(ISLAND_SECTION_SELECTOR) ??
     null;
   while (current) {
-    const style = getComputedStyle(current);
-    if (
-      (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
-      current.clientHeight > 240
-    ) {
-      return current;
+    if (!current.closest('bard-sidenav')) {
+      const style = getComputedStyle(current);
+      if (
+        (style.overflowY === 'auto' ||
+          style.overflowY === 'scroll' ||
+          style.overflowY === 'overlay') &&
+        current.clientHeight > 240
+      ) {
+        return current;
+      }
     }
     current = current.parentElement;
+  }
+  const root = document.scrollingElement;
+  if (
+    root instanceof HTMLElement &&
+    root.scrollHeight > root.clientHeight &&
+    root.scrollHeight > 240
+  ) {
+    return root;
   }
   return null;
 }
@@ -335,6 +413,7 @@ function domSignal(): string {
     document.querySelectorAll('.conversation-container').length,
     document.querySelectorAll(USER_MESSAGE_SELECTOR).length,
     document.querySelectorAll(MODEL_MESSAGE_SELECTOR).length,
+    document.querySelectorAll(ISLAND_SECTION_SELECTOR).length,
   ].join(':');
 }
 
