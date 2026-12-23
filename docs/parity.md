@@ -12,7 +12,7 @@ surfaces are intentionally absent.
 | Conversation row menu: move, copy link, export open chat                | Partial | Markdown and HTML only, and only for the conversation currently open; no rename, star, archive, delete, or details       |
 | Multi-select and bulk move                                              | Ships   | Bulk actions move chats only; no bulk archive, delete, star, or export                                                   |
 | Session board: folder rail, notes/bookmark filters, time cards, moves   | Ships   | No Starred scope; no archive, delete, or star actions                                                                    |
-| Message bookmarks and notes                                             | Ships   | Notes store anchor text and jump to their message; no inline CSS Highlight painting                                      |
+| Message bookmarks and notes                                             | Ships   | Notes store anchor text, jump to the matched passage, and paint inline CSS Highlights when supported                     |
 | Right rail: minimap, bookmarks, notes                                   | Ships   | Tabs hide when their feature setting is off; no inbox                                                                    |
 | Minimap outline/search/prompt/code filters/jump                         | Ships   | Reads the rendered conversation detail; no separate cache                                                                |
 | Side Chat grounded in the rendered conversation                         | Ships   | BYOK required; no rating backend                                                                                         |

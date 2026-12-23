@@ -24,6 +24,7 @@ import { log } from '@/platform/logger';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
+import { createNoteHighlightController } from './note-highlights';
 import { OverlayApp } from './overlay/App';
 import { RailApp } from './rail/App';
 import { SidebarApp } from './sidebar/App';
@@ -143,28 +144,53 @@ export async function boot(ctx?: BootContext): Promise<void> {
     }
 
     let currentTheme: Theme = useDbStore.getState().db.settings.theme;
+    const noteHighlights = createNoteHighlightController();
     const applyVisibility = () => {
       const { features } = useDbStore.getState().db.settings;
       sidebar.host.style.display = features.sidebar ? '' : 'none';
       rail.host.style.display = features.rightRail ? '' : 'none';
     };
+    const syncNoteHighlights = () => {
+      const { notes, settings } = useDbStore.getState().db;
+      noteHighlights.sync({
+        conversationId: getConversationId(),
+        notes,
+        enabled: settings.features.notes,
+      });
+    };
 
-    applyTheme(surfaces, resolveTheme(currentTheme));
+    const initialTheme = resolveTheme(currentTheme);
+    applyTheme(surfaces, initialTheme);
+    noteHighlights.setTheme(initialTheme);
     applyVisibility();
+    syncNoteHighlights();
 
     let disposeTheme = observeTheme(currentTheme, (resolved) => {
       applyTheme(surfaces, resolved);
+      noteHighlights.setTheme(resolved);
     });
 
+    let lastNotes = useDbStore.getState().db.notes;
+    let lastNotesEnabled = useDbStore.getState().db.settings.features.notes;
     const unsubscribeStore = useDbStore.subscribe((state) => {
       const theme = state.db.settings.theme;
       if (theme !== currentTheme) {
         currentTheme = theme;
         disposeTheme();
-        disposeTheme = observeTheme(theme, (resolved) => applyTheme(surfaces, resolved));
-        applyTheme(surfaces, resolveTheme(theme));
+        disposeTheme = observeTheme(theme, (resolved) => {
+          applyTheme(surfaces, resolved);
+          noteHighlights.setTheme(resolved);
+        });
+        const resolved = resolveTheme(theme);
+        applyTheme(surfaces, resolved);
+        noteHighlights.setTheme(resolved);
       }
       applyVisibility();
+      if (state.db.notes !== lastNotes || state.db.settings.features.notes !== lastNotesEnabled) {
+        lastNotes = state.db.notes;
+        lastNotesEnabled = state.db.settings.features.notes;
+        syncNoteHighlights();
+      }
     });
 
     // Keep React Query caches fresh as Gemini streams turns or swaps routes/sidebar history.
@@ -214,6 +240,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
 
     const unsubscribeLocation = onLocationChange((next) => {
       handleAccountChange(accountKeyFromPath(next.pathname));
+      syncNoteHighlights();
     });
 
     const unfileRemovedConversations = (ids: readonly string[]) => {
@@ -284,6 +311,9 @@ export async function boot(ctx?: BootContext): Promise<void> {
               queryKey: conversationKeys.detail(id),
             });
           }
+          syncNoteHighlights();
+        } else if (noteHighlights.hasDetachedRanges()) {
+          noteHighlights.refresh();
         }
         const historyGrowing = isNativeHistoryGrowing();
         if (!historyGrowing) {
@@ -373,6 +403,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
       unsubscribeDb();
       unsubscribeStore();
       disposeTheme();
+      noteHighlights.destroy();
       try {
         browser.runtime?.onMessage?.removeListener(onRuntimeMessage);
       } catch {
