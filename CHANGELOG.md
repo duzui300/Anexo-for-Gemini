@@ -4,6 +4,47 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-23
+
+### Added
+
+- Print-to-PDF export alongside Markdown and HTML, with an optional Notes and Bookmarks appendix,
+  print-friendly CSS, and export actions in the conversation row menu, right rail header, and Quick
+  Switch for the open conversation.
+- Local metadata search across folder paths, note text and anchors, and bookmark previews with
+  match-source hints; organizer and session board time buckets based on local seen and annotation
+  activity; Notes and Bookmarks rail filters across Current and All scopes.
+- Prompt library variables (`{{variable}}` and `{{variable:default}}`) with a fill-in modal, local
+  prompt packs, and mid-draft `//` trigger insertion.
+- Keyboard and ARIA support for the folder tree and its move menu, a right rail tablist with
+  minimap focus sync, a shared focus-layer manager for stacked dialogs, a reusable menu keyboard
+  hook, and precise anchor jumps with CSS Custom Highlight support.
+
+### Changed
+
+- Markdown rendering now uses a strict DOMPurify tag and attribute allowlist and accepts only
+  absolute HTTP(S) links.
+- Database schema validates record keys and collapsed folder ids, `organization/restore` repairs
+  folder integrity, and `batch/apply` enforces nesting-depth and command-count limits.
+- AI background port validates payloads with Zod, enforces per-port and global concurrency caps
+  and a sliding-window rate limit, and returns static guidance for authentication errors.
+- BYOK optional host permissions are reconciled after AI settings changes and data resets, keeping
+  only the active provider origin while preserving required manifest hosts.
+- `db/reset` skips the pre-reset backup, purges stored backups, and is allowed only from extension
+  pages; sender trust requires `sender.url` and top-frame Gemini senders; Command Center's
+  clear-data button routes to Options.
+- `scan:forbidden` enforces strict MV3 manifest allowlists and fails closed; `npm run zip` builds
+  and scans before packaging, and the release workflow runs the scan before publishing.
+- API key deletion and backend cleanup errors are propagated, session storage access is restricted
+  to trusted contexts on startup, and stale key state is cleared during storage migrations.
+
+### Fixed
+
+- Sidebar paging and cache reconciliation handle removal detection, Island UI attributes, literal
+  turn ids, account switches, and stalled paging timeouts without dropping folder assignments.
+- Shared secret redaction scrubs active keys, Authorization and Bearer tokens, and provider key
+  prefixes from AI errors and logs before truncation.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
