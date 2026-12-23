@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CornerDownLeft, Search } from 'lucide-react';
-import { setComposerText } from '@/gemini/composer';
+import { requestPromptInsert } from '@/features/prompts/insert-prompt';
 import { getComposer } from '@/gemini/selectors';
 import type { Prompt } from '@/data/schema';
 import { t } from '@/i18n';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
-import { useDialogFocus } from '@/ui/use-dialog-focus';
+import { handoffFocusToNextLayer, useDialogFocus } from '@/ui/use-dialog-focus';
 
 function preview(text: string, length = 140): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, length);
@@ -14,6 +14,7 @@ function preview(text: string, length = 140): string {
 
 function PromptPaletteInner({ onClose }: { onClose: () => void }) {
   const openCommandCenter = useUiStore((state) => state.openCommandCenter);
+  const promptPaletteSpan = useUiStore((state) => state.promptPaletteSpan);
   const prompts = useDbStore((state) => state.db.prompts);
   const settings = useSettings();
   const [query, setQuery] = useState('');
@@ -77,7 +78,14 @@ function PromptPaletteInner({ onClose }: { onClose: () => void }) {
   }, [active]);
 
   const choose = (prompt: Prompt) => {
-    if (setComposerText(prompt.content)) {
+    const result = requestPromptInsert(prompt, { span: promptPaletteSpan });
+    if (result === 'inserted') {
+      focusLayer.skipNextRestore();
+      onClose();
+      return;
+    }
+    if (result === 'modal') {
+      handoffFocusToNextLayer(getComposer());
       focusLayer.skipNextRestore();
       onClose();
     }

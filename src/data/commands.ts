@@ -32,7 +32,11 @@ export type DbCommand =
     }
   | { kind: 'note/remove'; id: string }
   | { kind: 'prompt/add'; prompt: Prompt }
-  | { kind: 'prompt/update'; id: string; patch: Partial<Pick<Prompt, 'label' | 'content'>> }
+  | {
+      kind: 'prompt/update';
+      id: string;
+      patch: Partial<Pick<Prompt, 'label' | 'content' | 'source'>>;
+    }
   | { kind: 'prompt/remove'; id: string }
   | { kind: 'pack/install'; pack: InstalledPack }
   | { kind: 'pack/remove'; id: string }
@@ -205,7 +209,18 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
     case 'prompt/update': {
       const prompt = own(db.prompts, command.id);
       if (!prompt) throw new Error(`Prompt not found: ${command.id}`);
-      db.prompts[command.id] = { ...prompt, ...command.patch, updatedAt: Date.now() };
+      const nextSource =
+        command.patch.source !== undefined
+          ? command.patch.source
+          : prompt.source.startsWith('pack:')
+            ? 'manual'
+            : prompt.source;
+      db.prompts[command.id] = {
+        ...prompt,
+        ...command.patch,
+        source: nextSource,
+        updatedAt: Date.now(),
+      };
       return db;
     }
 
