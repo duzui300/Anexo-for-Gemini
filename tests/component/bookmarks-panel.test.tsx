@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createDefaultDb } from '@/data/defaults';
+import type { ConversationDetail } from '@/types/conversation';
+
+const mocks = vi.hoisted(() => ({
+  conversationId: 'conv-a' as string | null,
+  detail: null as ConversationDetail | null,
+  dispatchAndCommit: vi.fn(async () => ({})),
+  updateSettings: vi.fn(async () => undefined),
+  jumpToMessage: vi.fn(async () => true),
+  cachedConversationRoute: vi.fn(async () => null as { account?: string | null } | null),
+  buildConversationUrlForAccount: vi.fn((id: string, account?: string | null) =>
+    account
+      ? `https://gemini.google.com/u/${account}/app/${id}`
+      : `https://gemini.google.com/app/${id}`,
+  ),
+}));
+
+vi.mock('@/gemini/use-current-conversation', () => ({
+  useCurrentConversationId: () => mocks.conversationId,
+}));
+
+vi.mock('@/features/conversations/hooks', () => ({
+  useConversationDetail: () => ({ data: mocks.detail }),
+}));
+
+vi.mock('@/stores/actions', () => ({
+  dispatchAndCommit: mocks.dispatchAndCommit,
+  updateSettings: mocks.updateSettings,
+}));
+
+vi.mock('@/app/rail/jump', () => ({
+  jumpToMessage: mocks.jumpToMessage,
+}));
+
+vi.mock('@/gemini/conversation-cache', () => ({
+  cachedConversationRoute: mocks.cachedConversationRoute,
+}));
+
+vi.mock('@/gemini/navigation', () => ({
+  buildConversationUrlForAccount: mocks.buildConversationUrlForAccount,
+}));
+
+import { BookmarksPanel } from '@/app/rail/BookmarksPanel';
+import { t } from '@/i18n';
+import { useDbStore } from '@/stores/db-store';
+import { runLatestUndo, useToastStore } from '@/stores/toast-store';
+
+function seedBookmarks(includeCurrent = true, includeOther = true) {
+  const db = createDefaultDb(1_000);
+  db.settings.features.minimap = true;
+  if (includeCurrent) {
+    db.bookmarks.b1 = {
+      id: 'b1',
+      conversationId: 'conv-a',
+      messageId: 'm2',
+      messageIndex: 1,
+      role: 'assistant',
+      preview: 'Cached response in current chat',
+      conversationTitle: 'Current Chat',
+      createdAt: 2_000,
+    };
+  }
+  if (includeOther) {
+    db.bookmarks.b2 = {
+      id: 'b2',
+      conversationId: 'conv-b',
+      messageId: 'm9',
+      messageIndex: 4,
+      role: 'user',
+      preview: 'Cross chat prompt bookmark',
+      conversationTitle: null,
+      createdAt: 3_000,
+    };
+  }
+  useDbStore.setState({ db, hydrated: true, error: null });
+}
+
+let assignSpy: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  sessionStorage.clear();
+  assignSpy = vi.fn();
+  vi.stubGlobal('location', {
+    ...window.location,
+    assign: assignSpy,
+  });
+
+  mocks.conversationId = 'conv-a';
+  mocks.detail = {
+    id: 'conv-a',
+    title: 'Current Chat',
+    createTime: null,
+    updateTime: null,
+    messages: [
+      { id: 'm1', role: 'user', text: 'First prompt', hasCode: false, createTime: null },
+      {
+        id: 'm2',
+        role: 'assistant',
+        text: 'Cached response in current chat',
+        hasCode: false,
+        createTime: null,
+      },
+    ],
+  };
+  mocks.dispatchAndCommit.mockReset();
+  mocks.dispatchAndCommit.mockResolvedValue({});
+  mocks.updateSettings.mockClear();
+  mocks.jumpToMessage.mockClear();
+  mocks.cachedConversationRoute.mockReset();
+  mocks.cachedConversationRoute.mockResolvedValue(null);
+  mocks.buildConversationUrlForAccount.mockClear();
+  seedBookmarks();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+  vi.clearAllMocks();
+});
+
+describe('BookmarksPanel', () => {
+  it('switches between current and all scopes and jumps directly for same-chat bookmarks', async () => {
+    render(<BookmarksPanel />);
+
+    expect(screen.getByText('Cached response in current chat')).toBeInTheDocument();
+    expect(screen.queryByText('Cross chat prompt bookmark')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Cached response in current chat'));
+    await waitFor(() => {
+      expect(mocks.jumpToMessage).toHaveBeenCalledWith({
+        messageId: 'm2',
+        index: 1,
+        total: 2,
+        preview: 'Cached response in current chat',
+        role: 'assistant',
+      });
+    });
+
+    // Switch to All scope and verify untitled fallback for null conversationTitle
+    fireEvent.click(screen.getByRole('button', { name: t('rail.all') }));
+    expect(screen.getByText('Cross chat prompt bookmark')).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(t('rail.untitled')))).toBeInTheDocument();
+  });
+
+  it('stores anexo:pendingJump and navigates via window.location.assign for cross-chat bookmarks', async () => {
+    mocks.cachedConversationRoute.mockResolvedValueOnce({ account: '2' });
+
+    render(<BookmarksPanel />);
+    fireEvent.click(screen.getByRole('button', { name: t('rail.all') }));
+    fireEvent.click(screen.getByText('Cross chat prompt bookmark'));
+
+    await waitFor(() => {
+      expect(assignSpy).toHaveBeenCalledWith('https://gemini.google.com/u/2/app/conv-b');
+    });
+
+    const raw = sessionStorage.getItem('anexo:pendingJump');
+    expect(raw).not.toBeNull();
+    expect(JSON.parse(raw!)).toEqual({
+      conversationId: 'conv-b',
+      messageId: 'm9',
+      messageIndex: 4,
+      preview: 'Cross chat prompt bookmark',
+      role: 'user',
+    });
+  });
+
+  it('deletes a bookmark with undo toast rollback and surfaces delete errors', async () => {
+    render(<BookmarksPanel />);
+
+    fireEvent.click(screen.getByRole('button', { name: t('common.delete') }));
+
+    await waitFor(() => {
+      expect(mocks.dispatchAndCommit).toHaveBeenCalledWith({
+        kind: 'bookmark/remove',
+        id: 'b1',
+      });
+      expect(useToastStore.getState().toast?.message).toBe(t('toast.bookmarkDeleted'));
+      expect(useToastStore.getState().undoStack).toHaveLength(1);
+    });
+
+    // Triggering undo re-adds the removed bookmark
+    await runLatestUndo();
+    expect(mocks.dispatchAndCommit).toHaveBeenCalledWith({
+      kind: 'bookmark/add',
+      bookmark: expect.objectContaining({
+        id: 'b1',
+        conversationId: 'conv-a',
+        preview: 'Cached response in current chat',
+      }),
+    });
+
+    // Error handling when remove fails
+    mocks.dispatchAndCommit.mockRejectedValueOnce(new Error('Delete failed'));
+    fireEvent.click(screen.getByRole('button', { name: t('common.delete') }));
+    await waitFor(() => {
+      expect(screen.getByText('Delete failed')).toBeInTheDocument();
+    });
+  });
+
+  it('renders empty-state actions for switching to all bookmarks and opening minimap', () => {
+    seedBookmarks(false, true);
+    render(<BookmarksPanel />);
+
+    expect(screen.getByText(t('rail.bookmarksEmpty'))).toBeInTheDocument();
+
+    // Open minimap action
+    fireEvent.click(screen.getByRole('button', { name: t('rail.openMinimap') }));
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      ui: { railTab: 'minimap', railOpen: true },
+    });
+
+    // View all bookmarks action switches to All scope
+    fireEvent.click(screen.getByRole('button', { name: t('rail.viewAllBookmarks', { count: 1 }) }));
+    expect(screen.getByText('Cross chat prompt bookmark')).toBeInTheDocument();
+  });
+
+  it('renders empty state when no bookmarks exist in all scope', () => {
+    seedBookmarks(false, false);
+    render(<BookmarksPanel />);
+
+    fireEvent.click(screen.getByRole('button', { name: t('rail.all') }));
+    expect(screen.getByText(t('rail.bookmarksAllEmpty'))).toBeInTheDocument();
+  });
+});
