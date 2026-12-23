@@ -19,6 +19,7 @@ jobs:
       - run: npm ci
       - run: npm run icons
       - run: npm run build
+      - run: npm run scan:forbidden
       - run: npm run zip
       - run: sha256sum .output/*.zip > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
