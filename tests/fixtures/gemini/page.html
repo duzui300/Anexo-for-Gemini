@@ -243,20 +243,31 @@
         color: var(--m-muted);
         font-size: 28px;
       }
-      declared-route-island-page {
+      .island-scroll-container {
         display: flex;
         min-height: 0;
         flex: 1;
         flex-direction: column;
+        overflow-y: auto;
+      }
+      declared-route-island-page {
+        display: block;
+        width: 100%;
       }
       declared-route-island-page article.island-thread {
         display: flex;
-        min-height: 0;
-        flex: 1;
         flex-direction: column;
         gap: 24px;
-        overflow-y: auto;
         padding: 24px 32px 120px;
+      }
+      declared-route-island-page [data-testid='spark-thinking-steps'] {
+        margin-bottom: 10px;
+        padding: 8px 12px;
+        border-radius: 12px;
+        background: var(--m-sunken);
+        border: 1px dashed var(--m-border);
+        color: var(--m-muted);
+        font-size: 13px;
       }
       declared-route-island-page section {
         width: min(100%, 900px);
@@ -401,6 +412,123 @@
             { id: 'turn-5', user: null, assistant: 'Research step two.' },
           ],
         },
+        'conv-island-long': {
+          title: 'Island UI long architecture walkthrough',
+          turns: [
+            {
+              id: 'island-turn-1',
+              user: 'Outline the Island UI DOM hierarchy for transcript turns.',
+              assistant:
+                'Each turn is rendered inside declared-route-island-page under an ancestor scroll container.\n\nKeep turn sections structured with stable data-testid attributes so minimap extraction stays deterministic.',
+              thinking: 'THINKING_NOISE: Inspecting Island UI article hierarchy for turn 1.',
+            },
+            {
+              id: 'island-turn-2',
+              user: 'How should thinking steps be excluded from extracted text?',
+              assistant:
+                'Skip spark-thinking-steps subtrees before collecting assistant markdown paragraphs.\n\nThis ensures internal reasoning drafts never pollute minimap labels or bookmark previews.',
+              thinking: 'THINKING_NOISE: Verifying skip selector rules for turn 2.',
+            },
+            {
+              id: 'island-turn-3',
+              user: 'What about response action bars and collapse pills?',
+              assistant:
+                'Filter out chat-response-action-bar, user-turn-actions, and user-prompt-collapse-pill elements.\n\nClean extraction keeps exported transcripts and rail rows concise and readable.',
+              thinking: 'THINKING_NOISE: Checking action bar exclusion rules for turn 3.',
+            },
+            {
+              id: 'island-turn-4',
+              user: 'How does jumpToMessage find the Island UI scroll container?',
+              assistant:
+                'Walk up from declared-route-island-page article until finding an ancestor outside bard-sidenav with scrollable overflowY and clientHeight above 240 pixels.\n\nScrolling that ancestor container moves the viewport smoothly to the target turn.',
+              thinking: 'THINKING_NOISE: Tracing ancestor overflow resolution for turn 4.',
+            },
+            {
+              id: 'island-turn-5',
+              user: 'How do bookmarks anchor to Island UI messages?',
+              assistant:
+                'Bookmarks store the conversation ID, stable data-turn-id message ID, role, and clean preview text.\n\nClicking a saved bookmark resolves the target node and scrolls the ancestor container directly to it.',
+              thinking: 'THINKING_NOISE: Confirming bookmark anchor persistence for turn 5.',
+            },
+            {
+              id: 'island-turn-6',
+              user: 'Summarize the final verification checklist for Island UI.',
+              assistant:
+                'Verify minimap turn counts, stripped labels without thinking or action noise, bookmark creation, and real scrollTop deltas on the outer overflow container.\n\nAll checks run offline against the local Gemini fixture.',
+              thinking: 'THINKING_NOISE: Wrapping up final verification checklist for turn 6.',
+            },
+          ],
+        },
+      };
+
+      const ACCOUNT_CHATS = {
+        'u/0': {
+          'u0-conv-1': {
+            title: 'Personal trip itinerary',
+            turns: [
+              {
+                id: 'u0-turn-1',
+                user: 'Plan a weekend itinerary in Kyoto.',
+                assistant:
+                  'Start with Fushimi Inari in the morning and Arashiyama in the afternoon.',
+              },
+            ],
+          },
+          'u0-conv-2': {
+            title: 'Home espresso dial-in log',
+            turns: [
+              {
+                id: 'u0-turn-2',
+                user: 'How fine should I grind light roast beans?',
+                assistant: 'Start finer than medium roast and target a 1:2.5 ratio in 30 seconds.',
+              },
+            ],
+          },
+        },
+        'u/1': {
+          'u1-conv-1': {
+            title: 'Work Q4 roadmap review',
+            turns: [
+              {
+                id: 'u1-turn-1',
+                user: 'Summarize the Q4 milestones for the platform team.',
+                assistant: 'Prioritize multi-account cache isolation and E2E reliability.',
+              },
+            ],
+          },
+          'u1-conv-2': {
+            title: 'Incident postmortem template',
+            turns: [
+              {
+                id: 'u1-turn-2',
+                user: 'Draft a blameless postmortem checklist.',
+                assistant: 'Include timeline, customer impact, root cause, and follow-up owners.',
+              },
+            ],
+          },
+        },
+        'b/1': {
+          'b1-conv-1': {
+            title: 'Brand workspace campaign brief',
+            turns: [
+              {
+                id: 'b1-turn-1',
+                user: 'Write a launch brief for the brand workspace.',
+                assistant: 'Focus on clear positioning, visual consistency, and launch metrics.',
+              },
+            ],
+          },
+          'b1-conv-2': {
+            title: 'Partner co-marketing checklist',
+            turns: [
+              {
+                id: 'b1-turn-2',
+                user: 'List deliverables for our partner announcement.',
+                assistant: 'Align blog copy, press quotes, and social assets one week ahead.',
+              },
+            ],
+          },
+        },
       };
     </script>
   </head>
@@ -439,6 +567,8 @@
 
       const accountPrefixMatch = location.pathname.match(/^(\/[ub]\/\d+)(?:\/|$)/);
       const accountPrefix = accountPrefixMatch ? accountPrefixMatch[1] : '';
+      const accountKey = accountPrefix ? accountPrefix.slice(1) : 'default';
+      const accountChats = ACCOUNT_CHATS[accountKey] ?? CHATS;
       const routeMatch = location.pathname.match(
         /^(?:\/[ub]\/\d+)?\/(?:app\/([^/]+)|gem\/([^/]+)\/([^/]+)|share\/([^/]+))\/?$/,
       );
@@ -446,7 +576,7 @@
         ? (routeMatch[1] ?? routeMatch[3] ?? routeMatch[4] ?? null)
         : null;
       const currentId = rawConversationId ? decodeId(rawConversationId) : null;
-      const current = currentId ? CHATS[currentId] : null;
+      const current = currentId ? (accountChats[currentId] ?? CHATS[currentId] ?? null) : null;
       if (current) document.title = current.title;
 
       const sidenav = document.querySelector('bard-sidenav');
@@ -485,9 +615,11 @@
           appendOlderRows(30);
           return;
         }
-        for (const [id, chat] of Object.entries(CHATS)) {
+        for (const [id, chat] of Object.entries(accountChats)) {
           if (id === 'conv-search-only' && !currentId) continue;
-          if (id === 'conv-assistant-only' && id !== currentId) continue;
+          if ((id === 'conv-assistant-only' || id === 'conv-island-long') && id !== currentId) {
+            continue;
+          }
           if (id === 'conv-search-only') {
             // Keep one anchor-shaped row to cover Gemini builds that still link.
             const link = document.createElement('a');
@@ -559,10 +691,16 @@
 
       const chatWindow = document.querySelector('chat-window');
       let transcriptHost = chatWindow;
+      let transcriptOuter = chatWindow;
       if (islandUi) {
+        const scrollContainer = document.createElement('div');
+        scrollContainer.className = 'island-scroll-container';
+        scrollContainer.setAttribute('data-testid', 'island-scroll-container');
         const islandPage = document.createElement('declared-route-island-page');
-        chatWindow.replaceWith(islandPage);
+        scrollContainer.append(islandPage);
+        chatWindow.replaceWith(scrollContainer);
         transcriptHost = islandPage;
+        transcriptOuter = scrollContainer;
       }
 
       if (!current) {
@@ -603,6 +741,16 @@
           response.setAttribute('data-testid', 'model-response');
           response.setAttribute('data-turn-id', turn.id);
 
+          const thinkingSteps = document.createElement('div');
+          thinkingSteps.setAttribute('data-testid', 'spark-thinking-steps');
+          const thinkingMarkdown = document.createElement('div');
+          thinkingMarkdown.className = 'markdown';
+          const thinkingP = document.createElement('p');
+          thinkingP.textContent =
+            turn.thinking ?? `THINKING_NOISE: Reasoning steps for ${turn.id}.`;
+          thinkingMarkdown.append(thinkingP);
+          thinkingSteps.append(thinkingMarkdown);
+
           const markdown = document.createElement('div');
           markdown.className = 'markdown';
           for (const paragraph of turn.assistant.split('\n\n')) {
@@ -621,9 +769,11 @@
           const copyBtn = document.createElement('button');
           copyBtn.type = 'button';
           copyBtn.textContent = 'Copy';
-          actionBar.append(copyBtn);
+          const actionMeta = document.createElement('span');
+          actionMeta.textContent = 'ACTION_BAR_NOISE: Export to Docs';
+          actionBar.append(copyBtn, actionMeta);
 
-          response.append(markdown, actionBar);
+          response.append(thinkingSteps, markdown, actionBar);
           thread.append(response);
         }
         transcriptHost.append(thread);
@@ -686,7 +836,7 @@
           '<div class="island-editor" contenteditable="true" role="textbox" aria-label="Enter a prompt for Gemini"></div>' +
           '<button type="button" data-testid="send-button" aria-label="Send message">Send</button>';
         inputContainer.append(inputArea);
-        transcriptHost.after(inputContainer);
+        transcriptOuter.after(inputContainer);
         editor = inputArea.querySelector('.island-editor');
       } else {
         inputArea = document.createElement('input-area-v2');
@@ -694,7 +844,7 @@
           '<fieldset class="input-area-fieldset"><div class="text-input-field simplified-input-area"><rich-textarea><div class="ql-editor" contenteditable="true" role="textbox" aria-label="Enter a prompt for Gemini"></div></rich-textarea></div></fieldset>' +
           '<button type="button" aria-label="Send message">Send</button>';
         inputContainer.append(inputArea);
-        transcriptHost.after(inputContainer);
+        transcriptOuter.after(inputContainer);
         editor = document.querySelector('.ql-editor');
       }
 
