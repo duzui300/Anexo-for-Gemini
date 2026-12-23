@@ -1,3 +1,4 @@
+import { redactSecrets } from '@/platform/redact';
 import { chatCompletionsUrl, modelsUrl } from './config';
 import { AiError, asAiError, mapHttpStatus } from './errors';
 import { extractChatChunk, parseSseJson, SSE_DONE, SseDecoder } from './sse';
@@ -52,11 +53,14 @@ function requestBody(config: ProviderConfig, options: CompletionOptions): Record
   return body;
 }
 
-function providerErrorMessage(value: unknown): string {
-  if (typeof value === 'string') return value.slice(0, 500);
+function providerErrorMessage(
+  value: unknown,
+  secrets?: readonly (string | null | undefined)[],
+): string {
+  if (typeof value === 'string') return redactSecrets(value, secrets).slice(0, 500);
   if (value && typeof value === 'object') {
     const message = (value as { message?: unknown }).message;
-    if (typeof message === 'string') return message.slice(0, 500);
+    if (typeof message === 'string') return redactSecrets(message, secrets).slice(0, 500);
   }
   return 'The provider returned an error.';
 }
@@ -64,6 +68,7 @@ function providerErrorMessage(value: unknown): string {
 async function consumeStream(
   body: ReadableStream<Uint8Array>,
   onDelta: ((text: string) => void) | undefined,
+  secrets?: readonly (string | null | undefined)[],
 ): Promise<CompletionResult> {
   const reader = body.getReader();
   const decoder = new SseDecoder();
@@ -84,7 +89,7 @@ async function consumeStream(
 
       const record = parsed as Record<string, unknown>;
       if (record.error) {
-        throw new AiError('provider_error', providerErrorMessage(record.error));
+        throw new AiError('provider_error', providerErrorMessage(record.error, secrets));
       }
 
       const chunk = extractChatChunk(parsed);
@@ -135,6 +140,8 @@ export async function completeChat(
   const onAbort = () => controller.abort();
   options.signal?.addEventListener('abort', onAbort, { once: true });
 
+  const secrets = [config.apiKey];
+
   try {
     const wantsStream = options.stream ?? false;
     const response = await fetch(chatCompletionsUrl(config.baseUrl), {
@@ -148,7 +155,7 @@ export async function completeChat(
 
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
-      throw mapHttpStatus(response.status, detail);
+      throw mapHttpStatus(response.status, detail, secrets);
     }
 
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
@@ -160,7 +167,7 @@ export async function completeChat(
       if (typeof json === 'object' && 'error' in json && (json as Record<string, unknown>).error) {
         throw new AiError(
           'provider_error',
-          providerErrorMessage((json as Record<string, unknown>).error),
+          providerErrorMessage((json as Record<string, unknown>).error, secrets),
         );
       }
       const chunk = extractChatChunk(json);
@@ -171,11 +178,11 @@ export async function completeChat(
       return { text: chunk.text, usage: chunk.usage };
     }
 
-    return await consumeStream(response.body, options.onDelta);
+    return await consumeStream(response.body, options.onDelta, secrets);
   } catch (error) {
     if (options.signal?.aborted) throw new AiError('aborted', 'The request was aborted.');
     if (timedOut) throw new AiError('timeout', 'The provider did not respond in time.');
-    throw asAiError(error);
+    throw asAiError(error, secrets);
   } finally {
     globalThis.clearTimeout(timeout);
     options.signal?.removeEventListener('abort', onAbort);
@@ -222,12 +229,12 @@ export async function testProvider(config: ProviderConfig): Promise<ConnectionTe
     }
 
     if (response.status !== 404 && response.status !== 405) {
-      throw mapHttpStatus(response.status, await response.text().catch(() => ''));
+      throw mapHttpStatus(response.status, await response.text().catch(() => ''), [config.apiKey]);
     }
   } catch (error) {
-    if (error instanceof AiError) throw error;
+    if (error instanceof AiError) throw asAiError(error, [config.apiKey]);
     if (timedOut) throw new AiError('timeout', 'The provider did not respond in time.');
-    throw asAiError(error);
+    throw asAiError(error, [config.apiKey]);
   } finally {
     globalThis.clearTimeout(timeout);
   }
