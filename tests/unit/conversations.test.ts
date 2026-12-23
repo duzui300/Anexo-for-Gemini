@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   checkBackend,
   deleteConversation,
@@ -8,6 +8,7 @@ import {
   listConversationPage,
   listConversations,
   patchConversation,
+  resetHistoryReveal,
   searchConversationPage,
   searchConversations,
 } from '../../src/gemini/conversations';
@@ -84,9 +85,15 @@ function renderTurn(
 }
 
 afterEach(() => {
+  resetHistoryReveal();
   document.body.innerHTML = '';
   document.title = '';
+  document.dir = '';
+  document.documentElement.removeAttribute('dir');
+  document.documentElement.style.direction = '';
+  document.body.style.direction = '';
   setPath('/');
+  vi.useRealTimers();
 });
 
 describe('listConversationPage', () => {
@@ -452,5 +459,318 @@ describe('detectRemovedSidebarIds', () => {
   it('returns empty when history grows or stays unchanged', () => {
     expect(detectRemovedSidebarIds(['a', 'b'], ['a', 'b', 'c'], false)).toEqual([]);
     expect(detectRemovedSidebarIds([], ['a', 'b'], false)).toEqual([]);
+  });
+});
+
+describe('collapsed sidebar reveal concurrency, rail restoration, and RTL toggles', () => {
+  function setupCollapsedShell(options: {
+    dir?: 'ltr' | 'rtl';
+    insideSidenav?: boolean;
+    mountCloseOnExpand?: boolean;
+    onExpand?: (sidebar: HTMLElement) => void;
+  }): {
+    sidebar: HTMLElement;
+    expandBtn: HTMLButtonElement;
+    collapseBtn: HTMLButtonElement;
+    setExpanded: (value: boolean) => void;
+    setCloseVisible: (value: boolean) => void;
+  } {
+    const dir = options.dir ?? 'ltr';
+    if (dir === 'rtl') {
+      document.dir = 'rtl';
+    }
+    const toggleMarkup = `
+      <button class="expand-toggle" aria-expanded="false">Expand</button>
+      <button class="collapse-toggle" aria-expanded="true">Collapse</button>
+    `;
+    document.body.innerHTML = options.insideSidenav
+      ? `<bard-sidenav class="collapsed">${toggleMarkup}</bard-sidenav>`
+      : `${toggleMarkup}<bard-sidenav class="collapsed"></bard-sidenav>`;
+
+    const sidebar = document.querySelector<HTMLElement>('bard-sidenav')!;
+    const expandBtn = document.querySelector<HTMLButtonElement>('.expand-toggle')!;
+    const collapseBtn = document.querySelector<HTMLButtonElement>('.collapse-toggle')!;
+
+    const viewportWidth = window.innerWidth || 1024;
+    const visibleRect = (
+      options.insideSidenav
+        ? { width: 40, height: 40, x: 500, y: 200, left: 500, top: 200, right: 540, bottom: 240 }
+        : dir === 'rtl'
+          ? {
+              width: 40,
+              height: 40,
+              x: viewportWidth - 50,
+              y: 12,
+              left: viewportWidth - 50,
+              top: 12,
+              right: viewportWidth - 10,
+              bottom: 52,
+            }
+          : { width: 40, height: 40, x: 12, y: 12, left: 12, top: 12, right: 52, bottom: 52 }
+    ) as DOMRect;
+    const hiddenRect = {
+      width: 0,
+      height: 0,
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+    } as DOMRect;
+
+    let expanded = false;
+    let closeVisible = false;
+    const mountCloseOnExpand = options.mountCloseOnExpand ?? true;
+
+    sidebar.getBoundingClientRect = () =>
+      ({ width: expanded ? 280 : 52, height: 600, top: 0, left: 0 }) as DOMRect;
+    expandBtn.getBoundingClientRect = () => (expanded ? hiddenRect : visibleRect);
+    collapseBtn.getBoundingClientRect = () => (expanded && closeVisible ? visibleRect : hiddenRect);
+
+    expandBtn.addEventListener('click', () => {
+      expanded = true;
+      closeVisible = mountCloseOnExpand;
+      sidebar.classList.remove('collapsed');
+      options.onExpand?.(sidebar);
+    });
+    collapseBtn.addEventListener('click', () => {
+      expanded = false;
+      closeVisible = false;
+      sidebar.classList.add('collapsed');
+    });
+
+    return {
+      sidebar,
+      expandBtn,
+      collapseBtn,
+      setExpanded: (value: boolean) => {
+        expanded = value;
+        sidebar.classList.toggle('collapsed', !value);
+      },
+      setCloseVisible: (value: boolean) => {
+        closeVisible = value;
+      },
+    };
+  }
+
+  it('deduplicates concurrent collectLiveSummaries calls so one reveal click populates both callers', async () => {
+    vi.useFakeTimers();
+    setPath('/app');
+    const expandClicks = vi.fn();
+    const collapseClicks = vi.fn();
+
+    const { expandBtn, collapseBtn } = setupCollapsedShell({
+      onExpand: (sidebar) => {
+        window.setTimeout(() => {
+          sidebar.insertAdjacentHTML(
+            'beforeend',
+            `<div class="conversation" jslog='["c_concurrent111111"]'>
+              <span class="conversation-title">Shared reveal chat</span>
+            </div>`,
+          );
+        }, 80);
+      },
+    });
+    expandBtn.addEventListener('click', expandClicks);
+    collapseBtn.addEventListener('click', collapseClicks);
+
+    const first = listConversationPage();
+    const second = searchConversationPage('shared');
+
+    await vi.advanceTimersByTimeAsync(300);
+    const [page, search] = await Promise.all([first, second]);
+
+    expect(expandClicks).toHaveBeenCalledTimes(1);
+    expect(collapseClicks).toHaveBeenCalledTimes(1);
+    expect(page.items.map((item) => item.id)).toEqual(['concurrent111111']);
+    expect(search.items.map((item) => item.id)).toEqual(['concurrent111111']);
+  });
+
+  it('clears revealInFlight in finally so later calls retry after the shell becomes ready', async () => {
+    vi.useFakeTimers();
+    setPath('/app');
+    // First attempt: sidebar shell exists but no visible expand toggle yet.
+    document.body.innerHTML = '<bard-sidenav class="collapsed"></bard-sidenav>';
+    const bareSidebar = document.querySelector<HTMLElement>('bard-sidenav')!;
+    bareSidebar.getBoundingClientRect = () =>
+      ({ width: 52, height: 600, top: 0, left: 0 }) as DOMRect;
+
+    const firstPage = await listConversationPage();
+    expect(firstPage.items).toEqual([]);
+
+    // Second attempt: expand toggle mounts and populates rows.
+    setupCollapsedShell({
+      onExpand: (sidebar) => {
+        sidebar.insertAdjacentHTML(
+          'beforeend',
+          `<div class="conversation" jslog='["c_retry22222222222"]'>
+            <span class="conversation-title">Retried chat</span>
+          </div>`,
+        );
+      },
+    });
+
+    const retryPending = listConversationPage();
+    await vi.advanceTimersByTimeAsync(300);
+    const retryPage = await retryPending;
+    expect(retryPage.items.map((item) => item.id)).toEqual(['retry22222222222']);
+  });
+
+  it('keeps railExpandedByAnexo until a visible close button is clicked and collapses on later restore', async () => {
+    vi.useFakeTimers();
+    setPath('/app');
+    const collapseClicks = vi.fn();
+
+    const { collapseBtn, sidebar, setCloseVisible } = setupCollapsedShell({
+      mountCloseOnExpand: false,
+      onExpand: (sidenav) => {
+        sidenav.insertAdjacentHTML(
+          'beforeend',
+          `<div class="conversation" jslog='["c_delayedclose1111"]'>
+            <span class="conversation-title">Delayed close chat</span>
+          </div>`,
+        );
+      },
+    });
+    collapseBtn.addEventListener('click', collapseClicks);
+
+    const pending = listConversationPage();
+    await vi.advanceTimersByTimeAsync(300);
+    const page = await pending;
+
+    expect(page.items.map((item) => item.id)).toEqual(['delayedclose1111']);
+    // Close button was not visible yet, so the rail could not be collapsed yet.
+    expect(collapseClicks).not.toHaveBeenCalled();
+    expect(sidebar.classList.contains('collapsed')).toBe(false);
+
+    // Once the close button mounts, a subsequent restore collapses the rail.
+    setCloseVisible(true);
+    resetHistoryReveal();
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(collapseClicks).toHaveBeenCalledTimes(1);
+    expect(sidebar.classList.contains('collapsed')).toBe(true);
+  });
+
+  it('clears railExpandedByAnexo without clicking unrelated buttons when the user manually collapses the sidebar', async () => {
+    vi.useFakeTimers();
+    setPath('/app');
+    const unrelatedClick = vi.fn();
+
+    const { sidebar, setExpanded } = setupCollapsedShell({
+      mountCloseOnExpand: false,
+      onExpand: (sidenav) => {
+        window.setTimeout(() => {
+          sidenav.insertAdjacentHTML(
+            'beforeend',
+            `<div class="conversation" jslog='["c_manualcollapse11"]'>
+              <span class="conversation-title">Manual collapse chat</span>
+            </div>`,
+          );
+          // User manually collapses the sidebar before restoreRailNow runs.
+          setExpanded(false);
+        }, 50);
+      },
+    });
+
+    // Mount an unrelated top-left button with aria-expanded="true".
+    const unrelated = document.createElement('button');
+    unrelated.setAttribute('aria-expanded', 'true');
+    unrelated.getBoundingClientRect = () =>
+      ({
+        width: 40,
+        height: 40,
+        x: 10,
+        y: 10,
+        left: 10,
+        top: 10,
+        right: 50,
+        bottom: 50,
+      }) as DOMRect;
+    unrelated.addEventListener('click', unrelatedClick);
+    document.body.prepend(unrelated);
+
+    const pending = listConversationPage();
+    await vi.advanceTimersByTimeAsync(300);
+    const page = await pending;
+
+    expect(page.items.map((item) => item.id)).toEqual(['manualcollapse11']);
+    expect(sidebar.classList.contains('collapsed')).toBe(true);
+    expect(unrelatedClick).not.toHaveBeenCalled();
+  });
+
+  it('matches right-edge header toggles in RTL layouts and ignores unrelated top-left expanders', async () => {
+    vi.useFakeTimers();
+    setPath('/app');
+    const unrelatedLeftClick = vi.fn();
+
+    const { expandBtn, collapseBtn } = setupCollapsedShell({
+      dir: 'rtl',
+      onExpand: (sidebar) => {
+        sidebar.insertAdjacentHTML(
+          'beforeend',
+          `<div class="conversation" jslog='["c_rtlchat111111111"]'>
+            <span class="conversation-title">محادثة عربية</span>
+          </div>`,
+        );
+      },
+    });
+
+    const unrelatedLeft = document.createElement('button');
+    unrelatedLeft.setAttribute('aria-expanded', 'false');
+    unrelatedLeft.getBoundingClientRect = () =>
+      ({
+        width: 40,
+        height: 40,
+        x: 10,
+        y: 12,
+        left: 10,
+        top: 12,
+        right: 50,
+        bottom: 52,
+      }) as DOMRect;
+    unrelatedLeft.addEventListener('click', unrelatedLeftClick);
+    document.body.prepend(unrelatedLeft);
+
+    const rtlExpandSpy = vi.fn();
+    const rtlCollapseSpy = vi.fn();
+    expandBtn.addEventListener('click', rtlExpandSpy);
+    collapseBtn.addEventListener('click', rtlCollapseSpy);
+
+    const pending = listConversationPage();
+    await vi.advanceTimersByTimeAsync(300);
+    const page = await pending;
+
+    expect(unrelatedLeftClick).not.toHaveBeenCalled();
+    expect(rtlExpandSpy).toHaveBeenCalledTimes(1);
+    expect(rtlCollapseSpy).toHaveBeenCalledTimes(1);
+    expect(page.items.map((item) => item.id)).toEqual(['rtlchat111111111']);
+  });
+
+  it('prefers sidenav-scoped aria-expanded toggles regardless of viewport coordinates', async () => {
+    vi.useFakeTimers();
+    setPath('/app');
+    const expandSpy = vi.fn();
+
+    const { expandBtn } = setupCollapsedShell({
+      insideSidenav: true,
+      onExpand: (sidebar) => {
+        sidebar.insertAdjacentHTML(
+          'beforeend',
+          `<div class="conversation" jslog='["c_scopedtoggle1111"]'>
+            <span class="conversation-title">Scoped toggle chat</span>
+          </div>`,
+        );
+      },
+    });
+    expandBtn.addEventListener('click', expandSpy);
+
+    const pending = listConversationPage();
+    await vi.advanceTimersByTimeAsync(300);
+    const page = await pending;
+
+    expect(expandSpy).toHaveBeenCalledTimes(1);
+    expect(page.items.map((item) => item.id)).toEqual(['scopedtoggle1111']);
   });
 });

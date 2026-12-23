@@ -1,26 +1,102 @@
 import { getParsedHistoryRows } from './history-status';
 
+const COMPOSER_REGION_SELECTORS = [
+  'input-area-v2',
+  '[data-test-id="input-area"]',
+  '[data-testid="input-area"]',
+  '[data-test-id="composer"]',
+  '[data-testid="composer"]',
+  '[data-test-id="prompt-input"]',
+  '[data-testid="prompt-input"]',
+  'form',
+  'footer',
+] as const;
+
+const COMPOSER_REGION_SELECTOR = COMPOSER_REGION_SELECTORS.join(', ');
+
 const COMPOSER_SELECTORS = [
   'rich-textarea .ql-editor[contenteditable="true"][role="textbox"]',
   'rich-textarea [contenteditable="true"][role="textbox"]',
   '.ql-editor[contenteditable="true"][role="textbox"]',
+  'input-area-v2 [contenteditable="true"][role="textbox"]',
+  '[data-test-id="input-area"] [contenteditable="true"][role="textbox"]',
+  '[data-testid="input-area"] [contenteditable="true"][role="textbox"]',
+  '[data-test-id="composer"] [contenteditable="true"][role="textbox"]',
+  '[data-testid="composer"] [contenteditable="true"][role="textbox"]',
+  '[data-test-id="prompt-input"] [contenteditable="true"][role="textbox"]',
+  '[data-testid="prompt-input"] [contenteditable="true"][role="textbox"]',
+  'form [contenteditable="true"][role="textbox"]',
+  'footer [contenteditable="true"][role="textbox"]',
+  '[data-lexical-editor="true"][contenteditable="true"]',
   '[contenteditable="true"][role="textbox"]',
 ];
 
-const SEND_SELECTORS = [
+const PRIMARY_SEND_SELECTORS = [
   'input-area-v2 button.send-button',
   'button.send-button',
   'button:has(mat-icon[fonticon="send"])',
+];
+
+const SCOPED_SEND_SELECTORS = [
+  'button[data-test-id="send-button"]',
+  'button[data-testid="send-button"]',
+  'button[data-test-id="submit-button"]',
+  'button[data-testid="submit-button"]',
+  'button[data-test-id*="send" i]',
+  'button[data-testid*="send" i]',
+  'button[type="submit"]',
+  'button.submit',
+  'button:has([data-icon="send"])',
+  'button:has([data-mat-icon-name="send"])',
+];
+
+const FALLBACK_SEND_SELECTORS = [
+  'button[data-test-id="send-button"]',
+  'button[data-testid="send-button"]',
   'button[aria-label="Send message"]',
   'button[aria-label*="Send message" i]',
 ];
 
-const STOP_SELECTORS = [
+const PRIMARY_STOP_SELECTORS = [
   'input-area-v2 button.stop',
   'button:has(mat-icon[fonticon="stop"])',
+];
+
+const SCOPED_STOP_SELECTORS = [
+  'button.stop',
+  'button.stop-button',
+  'button[data-test-id="stop-button"]',
+  'button[data-testid="stop-button"]',
+  'button[data-test-id="stop-response"]',
+  'button[data-testid="stop-response"]',
+  'button[data-test-id*="stop" i]',
+  'button[data-testid*="stop" i]',
+  'button[data-action="stop"]',
+  'button:has([data-icon="stop"])',
+  'button:has([data-mat-icon-name="stop"])',
+  'button:has(.stop-icon)',
+];
+
+const FALLBACK_STOP_SELECTORS = [
+  'button[data-test-id="stop-button"]',
+  'button[data-testid="stop-button"]',
+  'button[data-test-id="stop-response"]',
+  'button[data-testid="stop-response"]',
   'button[aria-label="Stop response"]',
   'button[aria-label*="Stop response" i]',
 ];
+
+const STOP_BUTTON_HINT_SELECTOR = [
+  'button.stop',
+  'button.stop-button',
+  'button[data-test-id*="stop" i]',
+  'button[data-testid*="stop" i]',
+  'button[data-action="stop"]',
+  'button:has(mat-icon[fonticon="stop"])',
+  'button:has([data-icon="stop"])',
+  'button:has([data-mat-icon-name="stop"])',
+  'button:has(.stop-icon)',
+].join(', ');
 
 export const USER_MESSAGE_SELECTOR =
   'user-query, [data-test-id="user-query"], [data-testid="user-query"]';
@@ -33,14 +109,23 @@ export function isVisible(element: Element): boolean {
   return rect.width > 0 && rect.height > 0;
 }
 
+function isInsideMessage(element: Element): boolean {
+  return element.closest(MESSAGE_SELECTOR) !== null;
+}
+
 /**
  * First matching element, preferring one that is laid out. jsdom has no layout,
  * so a present-but-zero-rect element is still returned as a fallback.
  */
-function firstVisible(selectors: string[], root: ParentNode = document): HTMLElement | null {
+function firstVisible(
+  selectors: readonly string[],
+  root: ParentNode = document,
+  accept: (element: HTMLElement) => boolean = () => true,
+): HTMLElement | null {
   let first: HTMLElement | null = null;
   for (const selector of selectors) {
     for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+      if (!accept(element)) continue;
       if (!first) first = element;
       if (isVisible(element)) return element;
     }
@@ -48,16 +133,62 @@ function firstVisible(selectors: string[], root: ParentNode = document): HTMLEle
   return first;
 }
 
+const COMPOSER_CONTAINER_STOP_TAGS = new Set([
+  'BODY',
+  'HTML',
+  'MAIN',
+  'DECLARED-ROUTE-ISLAND-PAGE',
+]);
+
+function getComposerContainer(composer: HTMLElement | null): HTMLElement | null {
+  if (!composer) return null;
+  const explicit = composer.closest<HTMLElement>(COMPOSER_REGION_SELECTOR);
+  if (explicit && !isInsideMessage(explicit)) return explicit;
+
+  let current = composer.parentElement;
+  for (let depth = 0; current && depth < 4; depth += 1) {
+    if (
+      COMPOSER_CONTAINER_STOP_TAGS.has(current.tagName) ||
+      current.querySelector(MESSAGE_SELECTOR) !== null
+    ) {
+      break;
+    }
+    if (current.querySelector('button') !== null) {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return null;
+}
+
 export function getComposer(): HTMLElement | null {
-  return firstVisible(COMPOSER_SELECTORS);
+  return firstVisible(COMPOSER_SELECTORS, document, (element) => !isInsideMessage(element));
 }
 
 export function getSendButton(): HTMLElement | null {
-  return firstVisible(SEND_SELECTORS);
+  const primary = firstVisible(PRIMARY_SEND_SELECTORS);
+  if (primary) return primary;
+  const container = getComposerContainer(getComposer());
+  if (container) {
+    const scoped = firstVisible(
+      SCOPED_SEND_SELECTORS,
+      container,
+      (element) => !element.matches(STOP_BUTTON_HINT_SELECTOR),
+    );
+    if (scoped) return scoped;
+  }
+  return firstVisible(FALLBACK_SEND_SELECTORS);
 }
 
 export function getStopButton(): HTMLElement | null {
-  return firstVisible(STOP_SELECTORS);
+  const primary = firstVisible(PRIMARY_STOP_SELECTORS);
+  if (primary) return primary;
+  const container = getComposerContainer(getComposer());
+  if (container) {
+    const scoped = firstVisible(SCOPED_STOP_SELECTORS, container);
+    if (scoped) return scoped;
+  }
+  return firstVisible(FALLBACK_STOP_SELECTORS);
 }
 
 export type SidebarDock = 'history' | 'nav';

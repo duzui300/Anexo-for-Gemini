@@ -114,6 +114,83 @@ describe('composer and action buttons', () => {
     expect(getSendButton()).toBeNull();
     expect(getStopButton()).toBeNull();
   });
+
+  it('excludes inline message edit boxes inside user or model messages when resolving the composer', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-test-id="user-query">
+          <div contenteditable="true" role="textbox" id="inline-user-edit">Editing prompt</div>
+        </section>
+        <section data-testid="model-response">
+          <div contenteditable="true" role="textbox" id="inline-model-edit">Editing response</div>
+        </section>
+      </declared-route-island-page>
+    `;
+    expect(getComposer()).toBeNull();
+
+    document.querySelector('declared-route-island-page')!.insertAdjacentHTML(
+      'beforeend',
+      `
+        <footer data-testid="composer">
+          <div contenteditable="true" role="textbox" data-lexical-editor="true" id="main-composer"></div>
+        </footer>
+      `,
+    );
+    expect(getComposer()?.id).toBe('main-composer');
+  });
+
+  it('resolves non-English Island UI composer, send, and stop controls relative to the composer container', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-test-id="user-query">
+          <div data-testid="user-prompt-content"><p>こんにちは</p></div>
+          <div contenteditable="true" role="textbox" id="inline-edit">編集中</div>
+        </section>
+        <div data-testid="input-area">
+          <div contenteditable="true" role="textbox" data-lexical-editor="true" id="island-composer"></div>
+          <button type="submit" aria-label="プロンプトを送信" id="island-send"></button>
+        </div>
+      </declared-route-island-page>
+    `;
+
+    expect(getComposer()?.id).toBe('island-composer');
+    expect(getSendButton()?.id).toBe('island-send');
+    expect(getStopButton()).toBeNull();
+    expect(probeCapabilities()).toMatchObject({ composer: true, streaming: false });
+
+    document.getElementById('island-send')!.remove();
+    document
+      .querySelector('[data-testid="input-area"]')!
+      .insertAdjacentHTML(
+        'beforeend',
+        `<button data-testid="stop-button" aria-label="回答を停止" id="island-stop"></button>`,
+      );
+
+    expect(getSendButton()).toBeNull();
+    expect(getStopButton()?.id).toBe('island-stop');
+    expect(probeCapabilities()).toMatchObject({ composer: true, streaming: true });
+  });
+
+  it('keeps legacy Angular selectors as first-priority matches over Island fallbacks', () => {
+    document.body.innerHTML = `
+      <footer data-testid="composer">
+        <div contenteditable="true" role="textbox" id="island-fallback"></div>
+        <button type="submit" aria-label="送信" id="island-submit"></button>
+        <button data-testid="stop-button" aria-label="停止" id="island-stop"></button>
+      </footer>
+      <input-area-v2>
+        <rich-textarea>
+          <div class="ql-editor" contenteditable="true" role="textbox" id="angular-composer"></div>
+        </rich-textarea>
+        <button class="send-button" aria-label="发送" id="angular-send"></button>
+        <button class="stop" aria-label="停止" id="angular-stop"></button>
+      </input-area-v2>
+    `;
+
+    expect(getComposer()?.id).toBe('angular-composer');
+    expect(getSendButton()?.id).toBe('angular-send');
+    expect(getStopButton()?.id).toBe('angular-stop');
+  });
 });
 
 describe('message helpers', () => {

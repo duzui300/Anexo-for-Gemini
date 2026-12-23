@@ -348,4 +348,51 @@ describe('listConversationPage live paging, timeouts, and confirmed exhaustion',
     expect(second.cursor).toBeNull();
     expect(second.status).toBe('exhausted');
   });
+
+  it('validates computed overflowY on fallback scrollers and inspects all bard-sidenav containers', async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <bard-sidenav id="nav-first">
+        <div class="non-scrollable-wrapper" style="overflow-y: hidden">
+          <div class="chat-history">
+            ${rowHtml('live_overflow_1', 'First row')}
+          </div>
+        </div>
+      </bard-sidenav>
+      <bard-sidenav id="nav-second">
+        <div class="fallback-scroller" style="overflow-y: auto"></div>
+      </bard-sidenav>
+    `;
+
+    const firstNav = document.getElementById('nav-first')!;
+    const secondNav = document.getElementById('nav-second')!;
+    for (const nav of [firstNav, secondNav]) {
+      nav.getBoundingClientRect = () =>
+        ({ width: 280, height: 600, top: 0, left: 0, right: 280, bottom: 600 }) as DOMRect;
+    }
+
+    const hiddenWrapper = document.querySelector<HTMLElement>('.non-scrollable-wrapper')!;
+    Object.defineProperty(hiddenWrapper, 'clientHeight', { value: 200, configurable: true });
+    Object.defineProperty(hiddenWrapper, 'scrollHeight', { value: 600, configurable: true });
+    const hiddenScrollSpy = vi.fn();
+    hiddenWrapper.addEventListener('scroll', hiddenScrollSpy);
+
+    const fallbackScroller = document.querySelector<HTMLElement>('.fallback-scroller')!;
+    Object.defineProperty(fallbackScroller, 'clientHeight', { value: 200, configurable: true });
+    Object.defineProperty(fallbackScroller, 'scrollHeight', { value: 500, configurable: true });
+    const list = document.querySelector<HTMLElement>('.chat-history')!;
+    const fallbackScrollSpy = vi.fn(() => {
+      list.insertAdjacentHTML('beforeend', rowHtml('live_overflow_2', 'Second row'));
+    });
+    fallbackScroller.addEventListener('scroll', fallbackScrollSpy, { once: true });
+
+    const pending = listConversationPage({ cursor: 'live_overflow_1', limit: 20, account: 'u/0' });
+    await vi.advanceTimersByTimeAsync(150);
+    const page = await pending;
+
+    expect(hiddenScrollSpy).not.toHaveBeenCalled();
+    expect(fallbackScrollSpy).toHaveBeenCalledTimes(1);
+    expect(page.status).toBe('ok');
+    expect(page.items.map((item) => item.id)).toEqual(['live_overflow_2']);
+  });
 });
