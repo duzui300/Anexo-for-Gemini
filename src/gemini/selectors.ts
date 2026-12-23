@@ -134,20 +134,36 @@ export function getMessageRole(element: Element): string | null {
   return null;
 }
 
+const THINKING_STEPS_SELECTOR =
+  '[data-test-id="spark-thinking-steps"], [data-testid="spark-thinking-steps"]';
+
+const USER_PROMPT_CONTENT_SELECTOR =
+  '[data-test-id="user-prompt-content"], [data-testid="user-prompt-content"]';
+
+function isInsideThinkingSteps(element: Element): boolean {
+  return element.closest(THINKING_STEPS_SELECTOR) !== null;
+}
+
+function queryNonThinkingMarkdown(root: Element, selector = '.markdown'): HTMLElement | null {
+  for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+    if (!isInsideThinkingSteps(element)) return element;
+  }
+  return null;
+}
+
 /** The rendered assistant Markdown for a `model-response` (or its descendants). */
 export function getAssistantContent(node: Element): HTMLElement | null {
   if (node.matches('message-content')) {
-    return node.querySelector<HTMLElement>('.markdown') ?? (node as HTMLElement);
+    return queryNonThinkingMarkdown(node) ?? (node as HTMLElement);
   }
-  const scoped = node.querySelector<HTMLElement>('message-content .markdown');
+  const scoped = queryNonThinkingMarkdown(node, 'message-content .markdown');
   if (scoped) return scoped;
-  if (node.matches('.markdown')) return node as HTMLElement;
+  if (node.matches('.markdown') && !isInsideThinkingSteps(node)) return node as HTMLElement;
   const fallback =
-    node.querySelector<HTMLElement>('.markdown') ??
-    node.querySelector<HTMLElement>('message-content');
+    queryNonThinkingMarkdown(node) ?? node.querySelector<HTMLElement>('message-content');
   if (fallback) return fallback;
   if (node.matches('[data-test-id="model-response"], [data-testid="model-response"]')) {
-    return node as HTMLElement;
+    return extractBlockText(node).length > 0 ? (node as HTMLElement) : null;
   }
   return null;
 }
@@ -172,9 +188,12 @@ const SKIP_TEXT_SELECTOR = [
   '.screen-reader-user-query-label',
   '.screen-reader-model-response-label',
   'button',
-  '[data-testid="spark-thinking-steps"]',
+  THINKING_STEPS_SELECTOR,
+  '[data-test-id="chat-response-action-bar"]',
   '[data-testid="chat-response-action-bar"]',
+  '[data-test-id="user-turn-actions"]',
   '[data-testid="user-turn-actions"]',
+  '[data-test-id="user-prompt-collapse-pill"]',
   '[data-testid="user-prompt-collapse-pill"]',
 ].join(', ');
 
@@ -213,8 +232,8 @@ function extractBlockText(root: Element): string {
 
 /**
  * User text lives in `.query-text-line` paragraphs (legacy Angular) or
- * `[data-testid="user-prompt-content"]` (Island UI). Screen-reader labels and
- * turn action controls are always stripped.
+ * `[data-test-id="user-prompt-content"]` / `[data-testid="user-prompt-content"]`
+ * (Island UI). Screen-reader labels and turn action controls are always stripped.
  */
 export function getMessageText(node: Element): string {
   const role = getMessageRole(node);
@@ -230,7 +249,7 @@ export function getMessageText(node: Element): string {
       .filter((text) => text.length > 0);
     if (lines.length > 0) return lines.join('\n');
 
-    const islandPrompt = node.querySelector<HTMLElement>('[data-testid="user-prompt-content"]');
+    const islandPrompt = node.querySelector<HTMLElement>(USER_PROMPT_CONTENT_SELECTOR);
     if (islandPrompt) return extractBlockText(islandPrompt);
 
     const queryText = node.querySelector<HTMLElement>('.query-text') ?? node;

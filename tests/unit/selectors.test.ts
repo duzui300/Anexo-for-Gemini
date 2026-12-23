@@ -428,6 +428,108 @@ describe('probeCapabilities', () => {
     expect(probeCapabilities().assistantContent).toBe(true);
   });
 
+  it('ignores .markdown inside spark-thinking-steps when extracting Island UI answers', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-test-id="model-response" id="resp-markdown">
+          <div data-test-id="spark-thinking-steps">
+            <div class="markdown"><p>Hidden thought markdown</p></div>
+          </div>
+          <div class="markdown"><p>Visible markdown answer</p></div>
+          <div data-test-id="chat-response-action-bar"><span>Copy action</span></div>
+        </section>
+        <section data-testid="model-response" id="resp-plain">
+          <div data-testid="spark-thinking-steps">
+            <div class="markdown"><p>Hidden thought before plain text</p></div>
+          </div>
+          <div><p>Visible plain answer</p></div>
+          <div data-testid="chat-response-action-bar"><span>Share action</span></div>
+        </section>
+      </declared-route-island-page>
+    `;
+
+    const respMarkdown = document.getElementById('resp-markdown')!;
+    const respPlain = document.getElementById('resp-plain')!;
+    const thinkingMarkdown = respMarkdown.querySelector(
+      '[data-test-id="spark-thinking-steps"] .markdown',
+    )!;
+
+    expect(getAssistantContent(thinkingMarkdown)).toBeNull();
+    expect(getAssistantContent(respMarkdown)?.textContent).toBe('Visible markdown answer');
+    expect(getMessageText(respMarkdown)).toBe('Visible markdown answer');
+
+    expect(getAssistantContent(respPlain)).toBe(respPlain);
+    expect(getMessageText(respPlain)).toBe('Visible plain answer');
+    expect(probeCapabilities().assistantContent).toBe(true);
+  });
+
+  it('supports data-test-id and mixed data-test-id/data-testid chrome and user prompts on Island UI', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-test-id="user-query" id="user-data-test-id">
+          <div data-test-id="user-prompt-content">
+            <p>Prompt with data-test-id</p>
+            <span data-test-id="user-prompt-collapse-pill">Show less</span>
+          </div>
+          <div data-test-id="user-turn-actions"><span>Edit prompt</span></div>
+        </section>
+        <section data-testid="user-query" id="user-mixed">
+          <div>
+            <p>Mixed prompt text</p>
+            <span data-testid="user-prompt-collapse-pill">Collapse pill</span>
+            <div data-test-id="user-turn-actions"><span>Copy prompt</span></div>
+          </div>
+        </section>
+        <section data-test-id="model-response" id="model-mixed">
+          <div data-test-id="spark-thinking-steps"><p>Thinking with hyphen</p></div>
+          <div data-testid="spark-thinking-steps"><p>Thinking without hyphen</p></div>
+          <div><p>Clean mixed answer</p></div>
+          <div data-test-id="chat-response-action-bar"><span>Response actions</span></div>
+        </section>
+      </declared-route-island-page>
+    `;
+
+    const userDataTestId = document.getElementById('user-data-test-id')!;
+    const userMixed = document.getElementById('user-mixed')!;
+    const modelMixed = document.getElementById('model-mixed')!;
+
+    expect(getMessageText(userDataTestId)).toBe('Prompt with data-test-id');
+    expect(getMessageText(userMixed)).toBe('Mixed prompt text');
+    expect(getMessageText(modelMixed)).toBe('Clean mixed answer');
+  });
+
+  it('returns null and false assistantContent for empty or thinking-only Island turns', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-test-id="user-query">
+          <div data-test-id="user-prompt-content"><p>Streaming question</p></div>
+        </section>
+        <section data-test-id="model-response" id="resp-empty"></section>
+        <section data-test-id="model-response" id="resp-thinking-only">
+          <div data-test-id="spark-thinking-steps">
+            <div class="markdown"><p>Still thinking...</p></div>
+          </div>
+          <div data-test-id="chat-response-action-bar"><span>Copy</span></div>
+        </section>
+        <section data-testid="model-response" id="resp-thinking-testid">
+          <div data-testid="spark-thinking-steps"><p>Also still thinking...</p></div>
+        </section>
+      </declared-route-island-page>
+    `;
+
+    const emptyResp = document.getElementById('resp-empty')!;
+    const thinkingOnly = document.getElementById('resp-thinking-only')!;
+    const thinkingTestId = document.getElementById('resp-thinking-testid')!;
+
+    expect(getAssistantContent(emptyResp)).toBeNull();
+    expect(getMessageText(emptyResp)).toBe('');
+    expect(getAssistantContent(thinkingOnly)).toBeNull();
+    expect(getMessageText(thinkingOnly)).toBe('');
+    expect(getAssistantContent(thinkingTestId)).toBeNull();
+    expect(getMessageText(thinkingTestId)).toBe('');
+    expect(probeCapabilities().assistantContent).toBe(false);
+  });
+
   it('reports everything unavailable on a bare page', () => {
     const capabilities = probeCapabilities();
     expect(capabilities.sidebar).toBe(false);
