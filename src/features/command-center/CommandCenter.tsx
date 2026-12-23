@@ -21,7 +21,7 @@ import { conversationIndexQueryOptions } from '@/features/conversations/hooks';
 import { setLocale, t, type MessageKey } from '@/i18n';
 import { request } from '@/platform/messaging';
 import { getLocalBytesInUse } from '@/platform/storage';
-import { resetData, updateSettings } from '@/stores/actions';
+import { updateSettings } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
 import { Segmented } from '@/ui/primitives/Segmented';
@@ -86,7 +86,6 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
-  const [confirmReset, setConfirmReset] = useState(false);
   const [bytes, setBytes] = useState<number | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [backendStatus, setBackendStatus] = useState<string | null>(null);
@@ -147,20 +146,6 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
       setError(importError instanceof Error ? importError.message : String(importError));
     } finally {
       event.target.value = '';
-    }
-  };
-
-  const onReset = async () => {
-    if (!confirmReset) {
-      setConfirmReset(true);
-      return;
-    }
-    try {
-      setError(null);
-      await resetData();
-      setConfirmReset(false);
-    } catch (resetError) {
-      setError(resetError instanceof Error ? resetError.message : String(resetError));
     }
   };
 
@@ -419,34 +404,10 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
                         className="ax-visually-hidden"
                         onChange={(event) => void onImport(event)}
                       />
-                      {confirmReset ? (
-                        <>
-                          <button
-                            type="button"
-                            className="ax-btn ax-btn--danger"
-                            onClick={() => void onReset()}
-                          >
-                            <Trash2 size={14} />
-                            {t('common.confirm')}
-                          </button>
-                          <button
-                            type="button"
-                            className="ax-btn"
-                            onClick={() => setConfirmReset(false)}
-                          >
-                            {t('common.cancel')}
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="ax-btn ax-btn--danger"
-                          onClick={() => void onReset()}
-                        >
-                          <Trash2 size={14} />
-                          {t('settings.resetData')}
-                        </button>
-                      )}
+                      <button type="button" className="ax-btn ax-btn--danger" onClick={openOptions}>
+                        <Trash2 size={14} />
+                        {t('settings.resetData')}
+                      </button>
                     </div>
                     <p className="ax-settings-storage">
                       {t('settings.storage')}: <strong>{formatBytes(bytes)}</strong>

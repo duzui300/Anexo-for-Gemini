@@ -2,7 +2,11 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   handler: null as
-    ((message: unknown, sender: { id?: string; url?: string }) => Promise<unknown>) | null,
+    | ((
+        message: unknown,
+        sender: { id?: string; url?: string; frameId?: number },
+      ) => Promise<unknown>)
+    | null,
   dispatchCommand: vi.fn(async () => ({ ok: true })),
 }));
 
@@ -39,7 +43,10 @@ vi.mock('@/data/db-service', () => ({
 
 vi.mock('@/platform/messaging', () => ({
   registerRequestHandler: (
-    handler: (message: unknown, sender: { id?: string; url?: string }) => Promise<unknown>,
+    handler: (
+      message: unknown,
+      sender: { id?: string; url?: string; frameId?: number },
+    ) => Promise<unknown>,
   ) => {
     mocks.handler = handler;
   },
@@ -51,7 +58,7 @@ vi.mock('@/platform/logger', () => ({
 
 import backgroundEntry from '../../src/entrypoints/background';
 
-const contentSender = { id: 'ext-id', url: 'https://gemini.google.com/app/abc' };
+const contentSender = { id: 'ext-id', url: 'https://gemini.google.com/app/abc', frameId: 0 };
 const extensionSender = { id: 'ext-id', url: 'chrome-extension://ext-id/options.html' };
 
 beforeAll(() => {
@@ -103,6 +110,45 @@ describe('background AI settings guard', () => {
     await expect(
       mocks.handler!({ type: 'db:command', command: ai }, extensionSender),
     ).resolves.toBeDefined();
+    expect(mocks.dispatchCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects direct db/reset from content scripts', async () => {
+    await expect(
+      mocks.handler!({ type: 'db:command', command: { kind: 'db/reset' } }, contentSender),
+    ).rejects.toThrow(/reset/i);
+    expect(mocks.dispatchCommand).not.toHaveBeenCalled();
+  });
+
+  it('rejects db/reset nested in batch/apply from content scripts', async () => {
+    const command = {
+      kind: 'batch/apply',
+      commands: [
+        {
+          kind: 'batch/apply',
+          commands: [{ kind: 'db/reset' }],
+        },
+      ],
+    };
+
+    await expect(mocks.handler!({ type: 'db:command', command }, contentSender)).rejects.toThrow(
+      /reset/i,
+    );
+    expect(mocks.dispatchCommand).not.toHaveBeenCalled();
+  });
+
+  it('allows db/reset from extension pages and db/replace from content scripts', async () => {
+    await expect(
+      mocks.handler!({ type: 'db:command', command: { kind: 'db/reset' } }, extensionSender),
+    ).resolves.toBeDefined();
+
+    await expect(
+      mocks.handler!(
+        { type: 'db:command', command: { kind: 'db/replace', db: {} } },
+        contentSender,
+      ),
+    ).resolves.toBeDefined();
+
     expect(mocks.dispatchCommand).toHaveBeenCalledTimes(2);
   });
 });

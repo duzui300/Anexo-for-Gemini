@@ -12,5 +12,6 @@ export type RuntimeResult<T> = { ok: true; data: T } | { ok: false; error: strin
 export interface SenderInfo {
   id?: string;
   url?: string;
+  frameId?: number;
   tab?: { url?: string };
 }
