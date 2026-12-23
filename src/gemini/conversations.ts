@@ -250,17 +250,61 @@ function collapsedSidebar(): HTMLElement | null {
   );
 }
 
+const SCROLLABLE_OVERFLOW_Y = new Set(['auto', 'scroll', 'overlay']);
+
+function isRtlDirection(element?: Element | null): boolean {
+  const dirAttr = (
+    element?.closest('[dir]')?.getAttribute('dir') ||
+    document.dir ||
+    document.documentElement.getAttribute('dir') ||
+    document.body?.getAttribute('dir') ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  if (dirAttr === 'rtl') return true;
+  if (dirAttr === 'ltr') return false;
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const candidates = [element, document.body, document.documentElement];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      const computed = window.getComputedStyle(candidate).direction?.toLowerCase();
+      if (computed === 'rtl') return true;
+      if (computed === 'ltr') return false;
+    }
+  }
+  return false;
+}
+
 /**
- * Gemini's header toggle carries `aria-expanded` in every locale we have seen;
- * the top-left bound keeps menus and other expanders out.
+ * Gemini's header toggle carries `aria-expanded` in every locale we have seen.
+ * Prefer sidenav-scoped toggles first, then fall back to a direction-aware
+ * leading-edge header check so menus and other expanders are ignored in both
+ * LTR and RTL layouts.
  */
 function headerToggle(expanded: boolean): HTMLElement | null {
   const state = String(expanded);
+  for (const sidebar of document.querySelectorAll<HTMLElement>('bard-sidenav')) {
+    for (const toggle of sidebar.querySelectorAll<HTMLElement>('button[aria-expanded]')) {
+      if (toggle.getAttribute('aria-expanded') === state && isVisibleElement(toggle)) {
+        return toggle;
+      }
+    }
+  }
+  const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 1024;
   const toggles = Array.from(document.querySelectorAll<HTMLElement>('button[aria-expanded]'));
   for (const toggle of toggles) {
     if (toggle.getAttribute('aria-expanded') !== state || !isVisibleElement(toggle)) continue;
     const rect = toggle.getBoundingClientRect();
-    if (rect.x < 320 && rect.y < 80) return toggle;
+    const left = Number.isFinite(rect.left) ? rect.left : rect.x;
+    const top = Number.isFinite(rect.top) ? rect.top : rect.y;
+    const right = Number.isFinite(rect.right) ? rect.right : left + rect.width;
+    if (top >= 80) continue;
+    if (isRtlDirection(toggle)) {
+      if (viewportWidth - right < 320) return toggle;
+    } else if (left < 320) {
+      return toggle;
+    }
   }
   return null;
 }
@@ -329,6 +373,7 @@ function waitForHistoryRows(guard?: ReadGuard): Promise<boolean> {
 
 let railRestoreTimer: number | null = null;
 let railExpandedByAnexo = false;
+let revealInFlight: Promise<boolean> | null = null;
 
 function expandRailForHistory(): boolean {
   if (!collapsedSidebar()) return false;
@@ -349,8 +394,15 @@ function restoreRailNow(): void {
     railRestoreTimer = null;
   }
   if (!railExpandedByAnexo) return;
+  const hasSidebar = document.querySelector('bard-sidenav') !== null;
+  if (!hasSidebar || collapsedSidebar() !== null) {
+    railExpandedByAnexo = false;
+    return;
+  }
+  const collapse = sidebarCollapseButton();
+  if (!collapse) return;
   railExpandedByAnexo = false;
-  sidebarCollapseButton()?.click();
+  collapse.click();
 }
 
 function restoreRailSoon(delayMs: number): void {
@@ -362,14 +414,7 @@ function restoreRailSoon(delayMs: number): void {
   }, delayMs);
 }
 
-/**
- * Gemini drops every history row while the native sidebar is collapsed, so the
- * organizer would show nothing on a fresh load. Expand the sidebar just long
- * enough to read the rows, then put it back the way the user had it. Rows stay
- * mounted after the collapse, so one successful attempt per page load is enough.
- * Returns false only when the shell is not ready, letting a later query retry.
- */
-async function revealSidebarHistory(guard?: ReadGuard): Promise<boolean> {
+async function runRevealSidebarHistory(guard?: ReadGuard): Promise<boolean> {
   if (guard && !isReadValid(guard)) return false;
   const sidebars = Array.from(document.querySelectorAll<HTMLElement>('bard-sidenav'));
   if (sidebars.length === 0) return false;
@@ -388,21 +433,61 @@ async function revealSidebarHistory(guard?: ReadGuard): Promise<boolean> {
   }
   if (found) {
     // Let the expansion finish so the close control is mounted.
-    await new Promise((resolve) => window.setTimeout(resolve, 120));
+    await waitWithGuard(120, guard);
   }
   restoreRailNow();
   return !guard || isReadValid(guard);
 }
 
+/**
+ * Gemini drops every history row while the native sidebar is collapsed, so the
+ * organizer would show nothing on a fresh load. Expand the sidebar just long
+ * enough to read the rows, then put it back the way the user had it. Rows stay
+ * mounted after the collapse, so one successful attempt per page load is enough.
+ * Concurrent callers share a single in-flight reveal promise; returns false only
+ * when the shell is not ready, letting a later query retry.
+ */
+async function revealSidebarHistory(guard?: ReadGuard): Promise<boolean> {
+  if (guard && !isReadValid(guard)) return false;
+  if (revealInFlight) {
+    const result = await revealInFlight;
+    return result && (!guard || isReadValid(guard));
+  }
+  const promise = runRevealSidebarHistory(guard).finally(() => {
+    if (revealInFlight === promise) {
+      revealInFlight = null;
+    }
+  });
+  revealInFlight = promise;
+  return promise;
+}
+
+function hasScrollableOverflowY(element: HTMLElement): boolean {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return false;
+  }
+  const overflowY = window.getComputedStyle(element).overflowY?.toLowerCase();
+  return SCROLLABLE_OVERFLOW_Y.has(overflowY);
+}
+
 /** The native history list Gemini scrolls to render older rows. */
 function nativeHistoryScroller(): HTMLElement | null {
-  const sidebar = document.querySelector<HTMLElement>('bard-sidenav');
-  if (!sidebar) return null;
-  const direct = sidebar.querySelector<HTMLElement>('infinite-scroller');
-  if (direct && direct.scrollHeight > direct.clientHeight + 20) return direct;
-  for (const element of sidebar.querySelectorAll<HTMLElement>('*')) {
-    if (element.clientHeight > 80 && element.scrollHeight > element.clientHeight + 20) {
-      return element;
+  const sidebars = Array.from(document.querySelectorAll<HTMLElement>('bard-sidenav'));
+  if (sidebars.length === 0) return null;
+  for (const sidebar of sidebars) {
+    for (const direct of sidebar.querySelectorAll<HTMLElement>('infinite-scroller')) {
+      if (direct.scrollHeight > direct.clientHeight + 20) return direct;
+    }
+  }
+  for (const sidebar of sidebars) {
+    for (const element of sidebar.querySelectorAll<HTMLElement>('*')) {
+      if (
+        element.clientHeight > 80 &&
+        element.scrollHeight > element.clientHeight + 20 &&
+        hasScrollableOverflowY(element)
+      ) {
+        return element;
+      }
     }
   }
   return null;
@@ -776,6 +861,7 @@ export function isNativeHistoryGrowing(): boolean {
 /** Let the next index read try Gemini's native sidebar again. */
 export function resetHistoryReveal(): void {
   revealAttempted = false;
+  revealInFlight = null;
   restoreRailSoon(0);
 }
 
