@@ -1,5 +1,6 @@
 import { mergeDeep } from '@/domain/deep-merge';
 import { createDefaultDb } from './defaults';
+import { repairIntegrity } from './migrations';
 import type {
   AnexoDb,
   Bookmark,
@@ -88,11 +89,27 @@ function wouldCreateCycle(db: AnexoDb, folderId: string, nextParentId: string | 
   return descendantIds(db, folderId).has(nextParentId);
 }
 
+export const MAX_BATCH_DEPTH = 4;
+export const MAX_BATCH_COMMANDS = 200;
+
+interface BatchCounter {
+  count: number;
+}
+
 /**
  * Pure reducer. Does not bump revision or updatedAt; the background writer owns those.
  * Throws on invalid references so the caller can surface a real error instead of corrupting state.
  */
 export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
+  return applyCommandInternal(current, command, 0, { count: 0 });
+}
+
+function applyCommandInternal(
+  current: AnexoDb,
+  command: DbCommand,
+  depth: number,
+  counter: BatchCounter,
+): AnexoDb {
   const db = structuredClone(current);
 
   switch (command.kind) {
@@ -250,12 +267,19 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
     }
 
     case 'batch/apply': {
+      if (depth >= MAX_BATCH_DEPTH) {
+        throw new Error(`Batch nesting depth exceeds limit (${MAX_BATCH_DEPTH})`);
+      }
       let next = db;
       for (const subcommand of command.commands) {
+        counter.count += 1;
+        if (counter.count > MAX_BATCH_COMMANDS) {
+          throw new Error(`Batch command count exceeds limit (${MAX_BATCH_COMMANDS})`);
+        }
         if (subcommand.kind === 'db/reset' || subcommand.kind === 'db/replace') {
           throw new Error(`Disallowed command in batch/apply: ${subcommand.kind}`);
         }
-        next = applyCommand(next, subcommand);
+        next = applyCommandInternal(next, subcommand, depth + 1, counter);
       }
       return next;
     }
@@ -263,10 +287,7 @@ export function applyCommand(current: AnexoDb, command: DbCommand): AnexoDb {
     case 'organization/restore': {
       db.folders = structuredClone(command.folders);
       db.conversationFolders = structuredClone(command.conversationFolders);
-      db.settings.ui.collapsedFolderIds = db.settings.ui.collapsedFolderIds.filter((id) =>
-        Object.hasOwn(db.folders, id),
-      );
-      return db;
+      return repairIntegrity(db);
     }
 
     case 'db/replace': {

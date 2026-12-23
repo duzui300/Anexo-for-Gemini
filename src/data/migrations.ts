@@ -103,7 +103,7 @@ function rekeyRecord<T extends { id: string }>(record: Record<string, T>): Recor
  * Enforce key/id parity, drop dangling references, and break parent cycles so
  * imported or migrated snapshots satisfy the same invariants as live commands.
  */
-function repairIntegrity(db: AnexoDb): AnexoDb {
+export function repairIntegrity(db: AnexoDb): AnexoDb {
   const folders = rekeyRecord(db.folders);
   for (const folder of Object.values(folders)) {
     if (

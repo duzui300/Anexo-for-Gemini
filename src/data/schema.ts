@@ -115,7 +115,7 @@ export const UiSettingsSchema = z.object({
   minimapDepth: z.enum(['prompts', 'all']),
   minimapCodeOnly: z.boolean(),
   sidebarShowCounts: z.boolean(),
-  collapsedFolderIds: z.array(z.string()),
+  collapsedFolderIds: z.array(idSchema),
 });
 export type UiSettings = z.infer<typeof UiSettingsSchema>;
 
@@ -157,16 +157,26 @@ export const LocalFlagsSchema = z.object({
 });
 export type LocalFlags = z.infer<typeof LocalFlagsSchema>;
 
+function idRecord<T extends z.ZodType>(valueSchema: T) {
+  return z
+    .unknown()
+    .refine(
+      (value) => value === null || typeof value !== 'object' || !Object.hasOwn(value, '__proto__'),
+      'Reserved identifier',
+    )
+    .pipe(z.record(idSchema, valueSchema));
+}
+
 export const DbSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
   revision: z.number().int().nonnegative(),
   updatedAt: timestampSchema,
-  folders: z.record(z.string(), FolderSchema),
-  conversationFolders: z.record(z.string(), idSchema),
-  bookmarks: z.record(z.string(), BookmarkSchema),
-  notes: z.record(z.string(), NoteSchema),
-  prompts: z.record(z.string(), PromptSchema),
-  installedPacks: z.record(z.string(), InstalledPackSchema),
+  folders: idRecord(FolderSchema),
+  conversationFolders: idRecord(idSchema),
+  bookmarks: idRecord(BookmarkSchema),
+  notes: idRecord(NoteSchema),
+  prompts: idRecord(PromptSchema),
+  installedPacks: idRecord(InstalledPackSchema),
   settings: SettingsSchema,
   flags: LocalFlagsSchema,
 });

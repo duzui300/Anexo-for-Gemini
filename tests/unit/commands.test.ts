@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { applyCommand } from '../../src/data/commands';
+import {
+  applyCommand,
+  MAX_BATCH_COMMANDS,
+  MAX_BATCH_DEPTH,
+  type DbCommand,
+} from '../../src/data/commands';
 import { createDefaultDb } from '../../src/data/defaults';
-import type { Bookmark, Folder, Note, Prompt } from '../../src/data/schema';
+import {
+  DbSchema,
+  type Bookmark,
+  type Folder,
+  type Note,
+  type Prompt,
+} from '../../src/data/schema';
 
 function folder(id: string, parentId: string | null = null, order = 100): Folder {
   return { id, name: id, color: null, parentId, order, createdAt: 1, updatedAt: 1 };
@@ -209,5 +220,126 @@ describe('settings commands', () => {
     const next = applyCommand(db, { kind: 'db/replace', db: imported });
     expect(next.settings.ai.baseUrl).toBe('https://api.openai.com/v1');
     expect(next.settings.ai.model).toBe('gpt-5');
+  });
+});
+
+describe('organization/restore hardening', () => {
+  it('enforces key parity, breaks parent cycles, and drops dangling references', () => {
+    let db = createDefaultDb(1000);
+    db = applyCommand(db, {
+      kind: 'settings/patch',
+      patch: { ui: { collapsedFolderIds: ['a', 'stale'] } },
+    });
+
+    const inputFolders: Record<string, Folder> = {
+      mismatchedKey: folder('a', 'b', 100),
+      b: folder('b', 'a', 200),
+      selfCycle: folder('selfCycle', 'selfCycle', 300),
+      danglingParent: folder('danglingParent', 'ghost', 400),
+    };
+    const inputConversationFolders: Record<string, string> = {
+      convValid: 'a',
+      convDangling: 'ghost',
+    };
+
+    const next = applyCommand(db, {
+      kind: 'organization/restore',
+      folders: inputFolders,
+      conversationFolders: inputConversationFolders,
+    });
+
+    expect(Object.keys(next.folders).sort()).toEqual(['a', 'b', 'danglingParent', 'selfCycle']);
+    expect(next.folders.mismatchedKey).toBeUndefined();
+    expect(next.folders.selfCycle?.parentId).toBeNull();
+    expect(next.folders.danglingParent?.parentId).toBeNull();
+    expect(next.folders.a?.parentId === null || next.folders.b?.parentId === null).toBe(true);
+    expect(next.conversationFolders).toEqual({ convValid: 'a' });
+    expect(next.settings.ui.collapsedFolderIds).toEqual(['a']);
+    // Input objects remain unmutated.
+    expect(inputFolders.mismatchedKey?.parentId).toBe('b');
+    expect(inputFolders.selfCycle?.parentId).toBe('selfCycle');
+  });
+});
+
+describe('conversation/move key validation', () => {
+  it('fails DbSchema.parse for reserved, empty, or oversized conversationId keys', () => {
+    let db = createDefaultDb(1000);
+    db = applyCommand(db, { kind: 'folder/create', folder: folder('f1') });
+
+    for (const badId of ['constructor', 'prototype', '', 'c'.repeat(129)]) {
+      const next = applyCommand(db, {
+        kind: 'conversation/move',
+        conversationId: badId,
+        folderId: 'f1',
+      });
+      expect(() => DbSchema.parse(next)).toThrow();
+    }
+  });
+});
+
+describe('batch/apply limits and guards', () => {
+  function wrapBatch(inner: DbCommand, depth: number): DbCommand {
+    let cmd = inner;
+    for (let i = 0; i < depth; i += 1) {
+      cmd = { kind: 'batch/apply', commands: [cmd] };
+    }
+    return cmd;
+  }
+
+  it('allows nesting up to MAX_BATCH_DEPTH and rejects deeper batches', () => {
+    const db = createDefaultDb(1000);
+    const leaf: DbCommand = { kind: 'folder/create', folder: folder('deep') };
+
+    const allowed = applyCommand(db, wrapBatch(leaf, MAX_BATCH_DEPTH));
+    expect(allowed.folders.deep?.name).toBe('deep');
+
+    expect(() => applyCommand(db, wrapBatch(leaf, MAX_BATCH_DEPTH + 1))).toThrow(/depth/i);
+  });
+
+  it('enforces MAX_BATCH_COMMANDS for flat and nested batches', () => {
+    const db = createDefaultDb(1000);
+    const makeFlagsPatch = (i: number): DbCommand => ({
+      kind: 'flags/patch',
+      patch: { lastVersion: `0.0.${i}` },
+    });
+
+    const atLimit = applyCommand(db, {
+      kind: 'batch/apply',
+      commands: Array.from({ length: MAX_BATCH_COMMANDS }, (_, i) => makeFlagsPatch(i)),
+    });
+    expect(atLimit.flags.lastVersion).toBe(`0.0.${MAX_BATCH_COMMANDS - 1}`);
+
+    expect(() =>
+      applyCommand(db, {
+        kind: 'batch/apply',
+        commands: Array.from({ length: MAX_BATCH_COMMANDS + 1 }, (_, i) => makeFlagsPatch(i)),
+      }),
+    ).toThrow(/count/i);
+
+    const nestedOverLimit: DbCommand = {
+      kind: 'batch/apply',
+      commands: [
+        {
+          kind: 'batch/apply',
+          commands: Array.from({ length: 100 }, (_, i) => makeFlagsPatch(i)),
+        },
+        {
+          kind: 'batch/apply',
+          commands: Array.from({ length: 100 }, (_, i) => makeFlagsPatch(i + 100)),
+        },
+      ],
+    };
+    expect(() => applyCommand(db, nestedOverLimit)).toThrow(/count/i);
+  });
+
+  it('rejects nested db/reset and db/replace at any allowed depth', () => {
+    const db = createDefaultDb(1000);
+
+    expect(() => applyCommand(db, wrapBatch({ kind: 'db/reset' }, 2))).toThrow(
+      /Disallowed command in batch\/apply: db\/reset/,
+    );
+    expect(() => applyCommand(db, wrapBatch({ kind: 'db/replace', db }, MAX_BATCH_DEPTH))).toThrow(
+      /Disallowed command in batch\/apply: db\/replace/,
+    );
   });
 });

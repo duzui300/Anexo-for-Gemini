@@ -1,21 +1,24 @@
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { registerAiPort, testAiConnection } from '@/ai/background';
-import type { DbCommand } from '@/data/commands';
+import { MAX_BATCH_DEPTH, type DbCommand } from '@/data/commands';
 import { dispatchCommand, getDb, initDb } from '@/data/db-service';
 import { log } from '@/platform/logger';
 import { registerRequestHandler } from '@/platform/messaging';
 
-function changesAiSettings(command: DbCommand | null | undefined): boolean {
+function changesAiSettings(command: DbCommand | null | undefined, depth = 0): boolean {
   if (!command || typeof command !== 'object') return false;
   if (command.kind === 'settings/patch') {
     const patch = command.patch as Record<string, unknown> | undefined;
     return Boolean(patch && typeof patch === 'object' && 'ai' in patch);
   }
   if (command.kind === 'batch/apply') {
+    if (depth >= MAX_BATCH_DEPTH) {
+      throw new Error(`Batch nesting depth exceeds limit (${MAX_BATCH_DEPTH})`);
+    }
     return (
       Array.isArray(command.commands) &&
-      command.commands.some((subcommand) => changesAiSettings(subcommand))
+      command.commands.some((subcommand) => changesAiSettings(subcommand, depth + 1))
     );
   }
   return false;
