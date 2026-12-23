@@ -488,7 +488,7 @@ test('feature toggles remove their tools from the surface', async () => {
   await currentRow.locator('.ax-conv-row__menu-btn').click();
   const menu = page.locator('#anexo-sidebar-host .ax-conv-menu');
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('button', { name: /Export Markdown/ })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: /Export Markdown/ })).toHaveCount(0);
   await currentRow.locator('.ax-conv-row__menu-btn').click();
 
   await openCommandCenter(page);
@@ -502,7 +502,7 @@ test('feature toggles remove their tools from the surface', async () => {
 
   await currentRow.hover();
   await currentRow.locator('.ax-conv-row__menu-btn').click();
-  await expect(menu.getByRole('button', { name: /Export Markdown/ })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /Export Markdown/ })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
 
@@ -635,7 +635,7 @@ test('exports the open conversation and hides export for other rows', async () =
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    menu.getByRole('button', { name: /Export Markdown/ }).click(),
+    menu.getByRole('menuitem', { name: /Export Markdown/ }).click(),
   ]);
   const downloadPath = await download.path();
   expect(downloadPath).toBeTruthy();
@@ -651,8 +651,8 @@ test('exports the open conversation and hides export for other rows', async () =
   await otherRow.hover();
   await otherRow.locator('.ax-conv-row__menu-btn').click();
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('button', { name: /Export Markdown/ })).toHaveCount(0);
-  await expect(menu.getByRole('button', { name: /Export HTML/ })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: /Export Markdown/ })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: /Export HTML/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
 
   await page.close();
@@ -688,7 +688,7 @@ test('opens the session board, filters, files and drags chats', async () => {
     path: resolve(process.cwd(), 'test-results/session-move-menu.png'),
   });
   await moveMenu.locator('input').fill('Board');
-  await moveMenu.getByRole('button', { name: /Board Folder/ }).click();
+  await moveMenu.getByRole('menuitem', { name: /Board Folder/ }).click();
   await expect(moveMenu).toBeHidden();
   await expect(chromeCard.locator('.ax-board-card__folder')).toContainText('Board Folder');
 
@@ -1006,8 +1006,8 @@ test('has no timestamps or native conversation mutation controls', async () => {
   await row.locator('.ax-conv-row__menu-btn').click();
   const menu = sidebar.locator('.ax-conv-menu');
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('button', { name: NATIVE_MUTATION })).toHaveCount(0);
-  await expect(menu.getByRole('button', { name: 'Copy link' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: NATIVE_MUTATION })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: 'Copy link' })).toBeVisible();
   await page.keyboard.press('Escape');
 
   // The adapter is read-only: no injected surface offers native mutations.
