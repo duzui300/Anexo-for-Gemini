@@ -1,4 +1,10 @@
-import { useEffect } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import {
   Bookmark,
   Lightbulb,
@@ -25,6 +31,7 @@ import { NotesPanel } from './NotesPanel';
 import { SideChatPanel } from './SideChatPanel';
 
 const PENDING_JUMP = 'anexo:pendingJump';
+const RAIL_PANEL_ID = 'ax-rail-panel';
 
 interface PendingJump {
   conversationId: string;
@@ -35,6 +42,24 @@ interface PendingJump {
 }
 
 type RailTab = UiSettings['railTab'];
+
+function tabElementId(tab: RailTab): string {
+  return `ax-rail-tab-${tab}`;
+}
+
+function isFocusInsideHost(host: HTMLElement, railEl: HTMLElement | null): boolean {
+  if (host.shadowRoot?.activeElement) {
+    return true;
+  }
+  const active = document.activeElement;
+  if (!active) return false;
+  if (active === host) {
+    return host.shadowRoot ? host.shadowRoot.activeElement !== null : true;
+  }
+  if (host.contains(active)) return true;
+  if (railEl && railEl.contains(active)) return true;
+  return false;
+}
 
 const TABS: { id: RailTab; label: MessageKey; icon: LucideIcon }[] = [
   { id: 'minimap', label: 'rail.minimap', icon: Map },
@@ -57,6 +82,12 @@ export function RailApp({ host }: { host: HTMLElement }) {
   const openCommandCenter = useUiStore((state) => state.openCommandCenter);
   const conversationId = useCurrentConversationId();
   const { railOpen, railTab, railWidth } = settings.ui;
+  const railRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Partial<Record<RailTab, HTMLButtonElement | null>>>({});
+  const [focusOverride, setFocusOverride] = useState<{
+    forActiveId: RailTab;
+    tabId: RailTab;
+  } | null>(null);
 
   let hasPendingJump = false;
   if (conversationId) {
@@ -104,6 +135,15 @@ export function RailApp({ host }: { host: HTMLElement }) {
   });
   const active = availableTabs.find((tab) => tab.id === railTab) ?? availableTabs[0] ?? null;
   const hasTools = active !== null;
+  const activeId = active?.id ?? null;
+
+  const closeAndReturnFocus = useCallback(() => {
+    setFocusOverride(null);
+    if (activeId) {
+      tabRefs.current[activeId]?.focus();
+    }
+    void updateSettings({ ui: { railOpen: false } }).catch(() => {});
+  }, [activeId]);
 
   useEffect(() => {
     host.style.width = railOpen ? `${railWidth}px` : '44px';
@@ -130,37 +170,109 @@ export function RailApp({ host }: { host: HTMLElement }) {
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, [host, railOpen]);
 
+  useEffect(() => {
+    if (!railOpen || !activeId) return;
+    const onKeyDown = (event: Event) => {
+      if (!(event instanceof KeyboardEvent)) return;
+      if (event.key !== 'Escape') return;
+      if (event.isComposing || event.defaultPrevented) return;
+      if (!isFocusInsideHost(host, railRef.current)) return;
+      event.preventDefault();
+      closeAndReturnFocus();
+    };
+    const shadow = host.shadowRoot;
+    shadow?.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      shadow?.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [host, railOpen, activeId, closeAndReturnFocus]);
+
   if (!settings.features.rightRail || !active) return null;
 
+  const orientation = railOpen ? 'horizontal' : 'vertical';
+  const tabstopId =
+    focusOverride &&
+    focusOverride.forActiveId === active.id &&
+    availableTabs.some((tab) => tab.id === focusOverride.tabId)
+      ? focusOverride.tabId
+      : active.id;
+
   const selectTab = (tab: RailTab) => {
+    setFocusOverride(null);
     const nextOpen = railTab === tab ? !railOpen : true;
     void updateSettings({ ui: { railTab: tab, railOpen: nextOpen } }).catch(() => {});
   };
 
-  const close = () => {
-    void updateSettings({ ui: { railOpen: false } }).catch(() => {});
+  const onTabListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (availableTabs.length === 0) return;
+
+    const targetTab =
+      event.target instanceof HTMLElement
+        ? (event.target.closest<HTMLElement>('[role="tab"]')?.dataset.tabId as RailTab | undefined)
+        : undefined;
+    const currentIndex = availableTabs.findIndex((tab) => tab.id === (targetTab ?? tabstopId));
+    const startIndex = currentIndex >= 0 ? currentIndex : 0;
+
+    let nextIndex: number | null = null;
+    if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = availableTabs.length - 1;
+    } else if (orientation === 'horizontal') {
+      if (event.key === 'ArrowRight') {
+        nextIndex = (startIndex + 1) % availableTabs.length;
+      } else if (event.key === 'ArrowLeft') {
+        nextIndex = (startIndex - 1 + availableTabs.length) % availableTabs.length;
+      }
+    } else {
+      if (event.key === 'ArrowDown') {
+        nextIndex = (startIndex + 1) % availableTabs.length;
+      } else if (event.key === 'ArrowUp') {
+        nextIndex = (startIndex - 1 + availableTabs.length) % availableTabs.length;
+      }
+    }
+
+    if (nextIndex === null) return;
+    const nextTab = availableTabs[nextIndex];
+    if (!nextTab) return;
+    event.preventDefault();
+    setFocusOverride({ forActiveId: active.id, tabId: nextTab.id });
+    tabRefs.current[nextTab.id]?.focus();
   };
 
   return (
-    <div className={`ax-rail${railOpen ? ' ax-rail--open' : ''}`}>
+    <div ref={railRef} className={`ax-rail${railOpen ? ' ax-rail--open' : ''}`}>
       <div
         className="ax-rail__whisker"
         role="tablist"
-        aria-orientation={railOpen ? 'horizontal' : 'vertical'}
+        aria-orientation={orientation}
         aria-label="Anexo tools"
+        onKeyDown={onTabListKeyDown}
       >
         {availableTabs.map((tab) => {
           const Icon = tab.icon;
+          const isTabstop = tab.id === tabstopId;
           return (
             <button
               key={tab.id}
+              ref={(node) => {
+                tabRefs.current[tab.id] = node;
+              }}
+              id={tabElementId(tab.id)}
               type="button"
               role="tab"
+              tabIndex={isTabstop ? 0 : -1}
               aria-selected={railOpen && active.id === tab.id}
+              aria-controls={RAIL_PANEL_ID}
               aria-label={t(tab.label)}
               title={t(tab.label)}
               className="ax-whisker-tab"
+              data-tab-id={tab.id}
               data-active={railOpen && active.id === tab.id}
+              onFocus={() => setFocusOverride({ forActiveId: active.id, tabId: tab.id })}
               onClick={() => selectTab(tab.id)}
             >
               <Icon size={15} />
@@ -170,7 +282,13 @@ export function RailApp({ host }: { host: HTMLElement }) {
       </div>
 
       {railOpen ? (
-        <section className="ax-rail__panel" data-tab={active.id} aria-label={t(active.label)}>
+        <section
+          id={RAIL_PANEL_ID}
+          role="tabpanel"
+          aria-labelledby={tabElementId(active.id)}
+          className="ax-rail__panel"
+          data-tab={active.id}
+        >
           <div className="ax-rail__header">
             <span className="ax-rail__title">{t(active.label)}</span>
             <button
@@ -178,7 +296,7 @@ export function RailApp({ host }: { host: HTMLElement }) {
               className="ax-icon-btn"
               title={t('rail.close')}
               aria-label={t('rail.close')}
-              onClick={close}
+              onClick={closeAndReturnFocus}
             >
               <X size={15} />
             </button>

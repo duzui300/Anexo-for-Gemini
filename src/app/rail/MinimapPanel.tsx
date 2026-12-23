@@ -11,6 +11,12 @@ import { useUiStore } from '@/stores/ui-store';
 import { jumpToMessage } from './jump';
 import { hasPromptMessages, resolveMinimapDepth } from './minimap-depth';
 
+const MINIMAP_LIST_ID = 'ax-minimap-list';
+
+function minimapOptionId(pos: number): string {
+  return `ax-minimap-option-${pos}`;
+}
+
 function preview(text: string, length = 140): string {
   return text
     .replace(/```[a-z]*\n?/gi, '')
@@ -146,41 +152,42 @@ export function MinimapPanel() {
     void updateSettings({ ui: { minimapDepth: 'all', minimapCodeOnly: false } }).catch(() => {});
   };
 
+  const safeFocusedIndex = filtered.length === 0 ? 0 : Math.min(focusedIndex, filtered.length - 1);
+
   const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (filtered.length === 0) return;
     const isInput = event.target instanceof HTMLInputElement;
-    if (event.key === 'ArrowDown' || (!isInput && event.key === 'j')) {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const isInList =
+      target !== null && listRef.current !== null && listRef.current.contains(target);
+    const hasModifier = event.altKey || event.ctrlKey || event.metaKey;
+
+    if (event.key === 'ArrowDown' || (!isInput && !hasModifier && event.key === 'j')) {
       event.preventDefault();
-      setFocusedIndex((current) => {
-        const next = Math.min(filtered.length - 1, current + 1);
-        listRef.current
-          ?.querySelector<HTMLElement>(`[data-minimap-pos="${next}"]`)
-          ?.scrollIntoView({ block: 'nearest' });
-        return next;
-      });
+      const next = Math.min(filtered.length - 1, safeFocusedIndex + 1);
+      setFocusedIndex(next);
+      const row = listRef.current?.querySelector<HTMLElement>(`[data-minimap-pos="${next}"]`);
+      row?.scrollIntoView({ block: 'nearest' });
+      if (isInList) {
+        row?.querySelector<HTMLButtonElement>('.ax-outline-row__main')?.focus();
+      }
       return;
     }
-    if (event.key === 'ArrowUp' || (!isInput && event.key === 'k')) {
+    if (event.key === 'ArrowUp' || (!isInput && !hasModifier && event.key === 'k')) {
       event.preventDefault();
-      setFocusedIndex((current) => {
-        const next = Math.max(0, current - 1);
-        listRef.current
-          ?.querySelector<HTMLElement>(`[data-minimap-pos="${next}"]`)
-          ?.scrollIntoView({ block: 'nearest' });
-        return next;
-      });
+      const next = Math.max(0, safeFocusedIndex - 1);
+      setFocusedIndex(next);
+      const row = listRef.current?.querySelector<HTMLElement>(`[data-minimap-pos="${next}"]`);
+      row?.scrollIntoView({ block: 'nearest' });
+      if (isInList) {
+        row?.querySelector<HTMLButtonElement>('.ax-outline-row__main')?.focus();
+      }
       return;
     }
     if (event.key === 'Enter') {
       if (event.nativeEvent.isComposing) return;
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const inOtherControl =
-        target !== null &&
-        !isInput &&
-        target !== event.currentTarget &&
-        target.closest('.ax-outline-row__actions, .ax-subtab') !== null;
-      if (inOtherControl) return;
-      const item = filtered[focusedIndex];
+      if (!isInput && event.target !== event.currentTarget) return;
+      const item = filtered[safeFocusedIndex];
       if (!item) return;
       event.preventDefault();
       void jumpToMessage({
@@ -192,8 +199,13 @@ export function MinimapPanel() {
       });
       return;
     }
-    if (!isInput && event.key.toLowerCase() === 'b' && settings.features.bookmarks) {
-      const item = filtered[focusedIndex];
+    if (
+      !isInput &&
+      !hasModifier &&
+      event.key.toLowerCase() === 'b' &&
+      settings.features.bookmarks
+    ) {
+      const item = filtered[safeFocusedIndex];
       if (!item) return;
       event.preventDefault();
       void toggleBookmark(item.message, item.index);
@@ -213,6 +225,10 @@ export function MinimapPanel() {
           onChange={(event) => setQuery(event.target.value)}
           placeholder={t('rail.filter')}
           aria-label={t('rail.filter')}
+          aria-controls={MINIMAP_LIST_ID}
+          aria-activedescendant={
+            filtered[safeFocusedIndex] ? minimapOptionId(safeFocusedIndex) : undefined
+          }
         />
       </div>
 
@@ -276,7 +292,7 @@ export function MinimapPanel() {
         </div>
       ) : null}
 
-      <div ref={listRef} className="ax-outline">
+      <div ref={listRef} id={MINIMAP_LIST_ID} className="ax-outline">
         {filtered.map(({ message, index }, pos) => {
           const key = bookmarkKey(message, index);
           const bookmarked = bookmarksByKey.has(key) || bookmarksByKey.has(`index:${index}`);
@@ -284,16 +300,18 @@ export function MinimapPanel() {
           return (
             <div
               key={`${message.id || index}`}
+              id={minimapOptionId(pos)}
               className="ax-outline-row"
               data-role={role}
               data-minimap-pos={pos}
-              data-focused={pos === focusedIndex}
+              data-focused={pos === safeFocusedIndex}
               onMouseEnter={() => setFocusedIndex(pos)}
             >
               <button
                 type="button"
                 className="ax-outline-row__main"
                 title={previews[index]?.title ?? ''}
+                onFocus={() => setFocusedIndex(pos)}
                 onClick={() =>
                   void jumpToMessage({
                     messageId: message.id,
@@ -315,6 +333,7 @@ export function MinimapPanel() {
                       className="ax-icon-btn"
                       title={bookmarked ? t('rail.removeBookmark') : t('rail.addBookmark')}
                       aria-label={bookmarked ? t('rail.removeBookmark') : t('rail.addBookmark')}
+                      onFocus={() => setFocusedIndex(pos)}
                       onClick={() => void toggleBookmark(message, index)}
                     >
                       {bookmarked ? <BookmarkCheck size={13} /> : <Bookmark size={13} />}
@@ -326,6 +345,7 @@ export function MinimapPanel() {
                       className="ax-icon-btn"
                       title={t('rail.addNote')}
                       aria-label={t('rail.addNote')}
+                      onFocus={() => setFocusedIndex(pos)}
                       onClick={() => addNote(message, index)}
                     >
                       <StickyNote size={13} />
