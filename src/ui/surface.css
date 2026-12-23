@@ -682,6 +682,20 @@ textarea.ax-input {
   color: var(--ax-warning);
 }
 
+.ax-match-hint {
+  flex: 0 0 auto;
+  border: 1px solid var(--ax-border);
+  border-radius: var(--ax-radius-pill);
+  background: var(--ax-surface-2);
+  padding: 1px 6px;
+  color: var(--ax-text-subtle);
+  font-family: var(--ax-font-sans);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
 .ax-conv-row__menu-btn {
   width: 24px;
   height: 24px;
@@ -3514,6 +3528,35 @@ textarea.ax-input {
 .ax-rail__toolbar .ax-input {
   flex: 1 1 130px;
   min-width: 0;
+}
+
+.ax-rail__search-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+}
+
+.ax-rail__search {
+  width: 100%;
+  border-radius: var(--ax-radius-pill);
+  padding-left: 28px;
+  padding-right: 26px;
+}
+
+.ax-rail__search-icon {
+  position: absolute;
+  left: 9px;
+  color: var(--ax-text-subtle);
+  pointer-events: none;
+}
+
+.ax-rail__search-clear {
+  position: absolute;
+  right: 2px;
+  width: 24px;
+  height: 24px;
 }
 
 .ax-minimap,

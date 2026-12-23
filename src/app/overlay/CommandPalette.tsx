@@ -25,6 +25,10 @@ import { parseConversationRoute } from '@/gemini/selectors';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { UiSettings } from '@/data/schema';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
+import {
+  buildConversationSearchIndex,
+  searchConversationsWithIndex,
+} from '@/domain/conversation-search';
 import { rankByQuery } from '@/domain/command-search';
 import { buildFolderTree, flattenFolderTree } from '@/domain/folder-tree';
 import {
@@ -40,6 +44,7 @@ import { useDbStore, useSettings } from '@/stores/db-store';
 import { showToast } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
 import { useDialogFocus } from '@/ui/use-dialog-focus';
+import { MATCH_SOURCE_KEYS } from '../sidebar/ConversationSection';
 
 type PaletteGroupKey = 'action' | 'conversation' | 'folder' | 'prompt';
 
@@ -226,25 +231,36 @@ export function CommandPalette() {
     settings.ui.railOpen,
   ]);
 
+  const searchIndex = useMemo(
+    () =>
+      buildConversationSearchIndex({
+        folders: db.folders,
+        conversationFolders: db.conversationFolders,
+        notes: db.notes,
+        bookmarks: db.bookmarks,
+      }),
+    [db.folders, db.conversationFolders, db.notes, db.bookmarks],
+  );
+
   const chatEntries = useMemo(() => {
     const immediate = query.trim();
     const pending = immediate !== debouncedQuery;
     const needle = (pending ? immediate : debouncedQuery).toLowerCase();
-    const localMatches = needle
-      ? indexItems.filter((conversation) => conversation.title.toLowerCase().includes(needle))
-      : indexItems.slice(0, 6);
-    // While the query is still settling, show local title matches immediately.
-    // Server results can match message content, not the title, so once they
-    // arrive they are kept without title filtering.
-    const source = pending
-      ? localMatches
-      : needle
-        ? mergeConversationSummaries(serverItems, localMatches)
-        : localMatches;
-    return source.map<PaletteEntry>((conversation) => ({
+    const hits = needle
+      ? searchConversationsWithIndex(
+          pending ? indexItems : mergeConversationSummaries(serverItems, indexItems),
+          needle,
+          searchIndex,
+        )
+      : indexItems.slice(0, 6).map((conversation) => ({
+          conversation,
+          source: 'title' as const,
+        }));
+    return hits.map<PaletteEntry>(({ conversation, source }) => ({
       id: `chat:${conversation.id}`,
       group: 'conversation',
       label: conversation.title,
+      hint: source !== 'title' ? t(MATCH_SOURCE_KEYS[source]) : undefined,
       icon: MessageSquare,
       run: () => {
         if (conversation.id === currentConversationId) return;
@@ -256,7 +272,7 @@ export function CommandPalette() {
         );
       },
     }));
-  }, [currentConversationId, debouncedQuery, indexItems, query, serverItems]);
+  }, [currentConversationId, debouncedQuery, indexItems, query, searchIndex, serverItems]);
 
   const folderEntries = useMemo(() => {
     if (!settings.features.sidebar) return [];

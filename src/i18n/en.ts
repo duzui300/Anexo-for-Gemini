@@ -100,6 +100,13 @@ export const en = {
   'time.previousWeek': 'Previous 7 days',
   'time.previousMonth': 'Previous 30 days',
   'time.older': 'Older',
+  'time.localActivityTooltip':
+    'Grouped by local seen and annotation activity (Gemini does not expose server timestamps).',
+  'time.localActivityAt': 'Last local activity: {time}',
+
+  'search.matchFolder': 'Folder',
+  'search.matchNote': 'Note',
+  'search.matchBookmark': 'Bookmark',
 
   'rail.minimap': 'Minimap',
   'rail.bookmarks': 'Bookmarks',
@@ -121,6 +128,11 @@ export const en = {
   'rail.minimapLoading': 'Loading messages…',
   'rail.minimapKeys': 'navigate · Enter jump · B bookmark',
   'rail.clearFilters': 'Clear filters',
+  'rail.clearFilter': 'Clear filter',
+  'rail.notesFilter': 'Filter notes…',
+  'rail.notesNoMatch': 'No notes match your filter.',
+  'rail.bookmarksFilter': 'Filter bookmarks…',
+  'rail.bookmarksNoMatch': 'No bookmarks match your filter.',
   'rail.openMinimap': 'Open minimap',
   'rail.viewAllBookmarks': 'View all ({count})',
   'rail.viewAllNotes': 'View all ({count})',

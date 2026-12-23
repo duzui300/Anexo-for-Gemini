@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { FolderPlus, Search, X } from 'lucide-react';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
+import {
+  applyLocalActivityTimestamps,
+  buildConversationSearchIndex,
+  searchConversationsWithIndex,
+  type ConversationMatchSource,
+} from '@/domain/conversation-search';
 import { newId } from '@/domain/id';
 import { FOLDER_COLORS, folderColor } from '@/domain/folder-colors';
 import { folderDescendantIds, nextFolderOrder } from '@/domain/folder-tree';
@@ -49,19 +55,40 @@ export function SidebarBody({ open }: { open: boolean }) {
   const folderFormOpenerRef = useRef<HTMLElement | null>(null);
 
   const index = useConversationIndex(open);
-  const items = useMemo(() => conversationItems(index.data), [index.data]);
+  const rawItems = useMemo(() => conversationItems(index.data), [index.data]);
+  const searchIndex = useMemo(
+    () =>
+      buildConversationSearchIndex({
+        folders: db.folders,
+        conversationFolders: db.conversationFolders,
+        notes: db.notes,
+        bookmarks: db.bookmarks,
+      }),
+    [db.folders, db.conversationFolders, db.notes, db.bookmarks],
+  );
+  const items = useMemo(
+    () => applyLocalActivityTimestamps(rawItems, searchIndex),
+    [rawItems, searchIndex],
+  );
   const total = index.data?.pages.at(-1)?.total ?? null;
   const serverSearch = useConversationSearch(open ? query : '');
   const searchItems = useMemo(() => conversationItems(serverSearch.data), [serverSearch.data]);
-  const localMatches = useMemo(() => {
-    const needle = query.toLowerCase();
-    if (!needle) return items;
-    return items.filter((conversation) => conversation.title.toLowerCase().includes(needle));
-  }, [items, query]);
-  const sourceItems = useMemo(
-    () => (query ? mergeConversationSummaries(searchItems, localMatches) : items),
-    [items, localMatches, query, searchItems],
-  );
+  const searchResult = useMemo(() => {
+    if (!query) {
+      return { items, matchSources: new Map<string, ConversationMatchSource>() };
+    }
+    const combined = applyLocalActivityTimestamps(
+      mergeConversationSummaries(searchItems, items),
+      searchIndex,
+    );
+    const hits = searchConversationsWithIndex(combined, query, searchIndex);
+    const matchSources = new Map<string, ConversationMatchSource>();
+    for (const hit of hits) {
+      matchSources.set(hit.conversation.id, hit.source);
+    }
+    return { items: hits.map((hit) => hit.conversation), matchSources };
+  }, [items, query, searchIndex, searchItems]);
+  const sourceItems = searchResult.items;
   const knownConversationIds = useMemo(() => items.map((item) => item.id), [items]);
 
   useEffect(() => {
@@ -315,6 +342,7 @@ export function SidebarBody({ open }: { open: boolean }) {
           onLoadMore={loadMore}
           onRetry={retry}
           searchQuery={query}
+          matchSources={query ? searchResult.matchSources : undefined}
           selected={selected}
           knownConversationIds={knownConversationIds}
           folders={db.folders}

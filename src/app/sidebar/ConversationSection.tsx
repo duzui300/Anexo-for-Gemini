@@ -11,6 +11,7 @@ import { getConversationId } from '@/gemini/selectors';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { Folder } from '@/data/schema';
 import { downloadText } from '@/data/import-export';
+import type { ConversationMatchSource } from '@/domain/conversation-search';
 import { folderColor } from '@/domain/folder-colors';
 import { buildFolderTree, flattenFolderTree } from '@/domain/folder-tree';
 import {
@@ -41,6 +42,12 @@ export const TIME_KEYS: Record<TimeBucket, MessageKey> = {
   older: 'time.older',
 };
 
+export const MATCH_SOURCE_KEYS: Record<Exclude<ConversationMatchSource, 'title'>, MessageKey> = {
+  folder: 'search.matchFolder',
+  note: 'search.matchNote',
+  bookmark: 'search.matchBookmark',
+};
+
 function errorMessage(error: unknown): string {
   if (error instanceof GeminiApiError) {
     if (error.status === 401) return t('sidebar.signIn');
@@ -60,6 +67,7 @@ interface ConversationSectionProps {
   onLoadMore: () => void;
   onRetry: () => void;
   searchQuery: string;
+  matchSources?: ReadonlyMap<string, ConversationMatchSource>;
   selected: FolderSelection;
   knownConversationIds: string[];
   folders: Record<string, Folder>;
@@ -79,6 +87,7 @@ export function ConversationSection({
   onLoadMore,
   onRetry,
   searchQuery,
+  matchSources,
   selected,
   knownConversationIds,
   folders,
@@ -414,10 +423,13 @@ export function ConversationSection({
 
       {groups.map((group) => (
         <div key={group.bucket} className="ax-conv-group">
-          <div className="ax-conv-group__title">{t(TIME_KEYS[group.bucket])}</div>
+          <div className="ax-conv-group__title" title={t('time.localActivityTooltip')}>
+            {t(TIME_KEYS[group.bucket])}
+          </div>
           {group.items.map((conversation) => {
             const assignedId = assignments[conversation.id] ?? null;
             const assigned = assignedId ? folders[assignedId] : null;
+            const matchSource = matchSources?.get(conversation.id);
             const open = menuId === conversation.id;
 
             return (
@@ -449,6 +461,9 @@ export function ConversationSection({
                       />
                     ) : null}
                     <span className="ax-row-label">{conversation.title}</span>
+                    {matchSource && matchSource !== 'title' ? (
+                      <span className="ax-match-hint">{t(MATCH_SOURCE_KEYS[matchSource])}</span>
+                    ) : null}
                   </a>
 
                   <button
