@@ -1753,6 +1753,113 @@ textarea.ax-input {
   line-height: 1.4;
 }
 
+/* Variable fill modal ----------------------------------------------------- */
+
+.ax-var-modal-backdrop {
+  z-index: 1060;
+}
+
+.ax-var-modal {
+  display: flex;
+  width: min(560px, 92vw);
+  max-height: min(84vh, 700px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--ax-border);
+  border-radius: var(--ax-radius-lg);
+  background-color: var(--ax-surface);
+  box-shadow: var(--ax-shadow-lg);
+  pointer-events: auto;
+}
+
+.ax-var-modal__header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--ax-border);
+  padding: 13px 16px;
+  color: var(--ax-accent-strong);
+}
+
+.ax-var-modal__heading {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ax-var-modal__heading strong {
+  color: var(--ax-text);
+  font-family: var(--ax-font-serif);
+  font-size: var(--ax-text-md);
+  font-weight: 600;
+}
+
+.ax-var-modal__heading span {
+  color: var(--ax-text-muted);
+  font-size: 11px;
+}
+
+.ax-var-modal__form {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+
+.ax-var-modal__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ax-var-modal__preview-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ax-var-modal__preview-label {
+  color: var(--ax-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ax-var-modal__preview {
+  margin: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--ax-border);
+  border-radius: var(--ax-radius-sm);
+  background: var(--ax-surface-sunken);
+  padding: 10px 12px;
+  color: var(--ax-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ax-var-modal__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--ax-border);
+  padding-top: 12px;
+}
+
+.ax-var-modal__hint {
+  color: var(--ax-text-subtle);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 /* Quick switch ------------------------------------------------------------ */
 
 .ax-palette-backdrop {
@@ -3293,6 +3400,107 @@ textarea.ax-input {
 .ax-prompt-row__actions {
   flex-wrap: wrap;
   gap: 5px;
+}
+
+.ax-prompt-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 4px;
+  border: 1px solid var(--ax-border);
+  border-radius: var(--ax-radius-pill);
+  background: var(--ax-surface-sunken);
+  padding: 3px;
+}
+
+.ax-prompt-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--ax-radius-pill);
+  background: transparent;
+  padding: 5px 12px;
+  color: var(--ax-text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--ax-transition),
+    color var(--ax-transition);
+}
+
+.ax-prompt-tab[data-active='true'] {
+  background: var(--ax-surface);
+  color: var(--ax-text);
+  box-shadow: var(--ax-shadow-sm);
+}
+
+.ax-prompt-tab__count {
+  border-radius: var(--ax-radius-pill);
+  background: var(--ax-brand-100);
+  padding: 1px 6px;
+  color: var(--ax-brand-700);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.ax-prompt-row__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ax-prompt-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--ax-border);
+  border-radius: var(--ax-radius-pill);
+  background: var(--ax-surface-sunken);
+  padding: 1px 7px;
+  color: var(--ax-text-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.ax-pack-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--ax-border);
+  border-radius: var(--ax-radius-md);
+  background: var(--ax-surface);
+  padding: 11px 13px;
+}
+
+.ax-pack-card__main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ax-pack-card__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ax-pack-card__title strong {
+  color: var(--ax-text);
+  font-family: var(--ax-font-serif);
+  font-size: var(--ax-text-md);
+  font-weight: 600;
+}
+
+.ax-pack-card__meta {
+  color: var(--ax-text-muted);
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 /* Outline / minimap / bookmarks / notes ---------------------------------- */

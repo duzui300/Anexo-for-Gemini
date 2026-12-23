@@ -19,7 +19,7 @@ import {
   StickyNote,
   type LucideIcon,
 } from 'lucide-react';
-import { setComposerText } from '@/gemini/composer';
+import { requestPromptInsert } from '@/features/prompts/insert-prompt';
 import { buildConversationUrl, buildConversationUrlForAccount } from '@/gemini/navigation';
 import { parseConversationRoute } from '@/gemini/selectors';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
@@ -325,7 +325,8 @@ export function CommandPalette() {
       hint: prompt.content.replace(/\s+/g, ' ').slice(0, 90),
       icon: Sparkles,
       run: () => {
-        if (setComposerText(prompt.content)) {
+        const result = requestPromptInsert(prompt);
+        if (result === 'inserted' || result === 'modal') {
           focusLayer.skipNextRestore();
           return;
         }

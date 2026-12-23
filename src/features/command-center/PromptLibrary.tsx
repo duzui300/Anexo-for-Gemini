@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { Download, Pencil, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
+import { Download, Package, Pencil, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import { extractEnhanced } from '@/ai/prompts/optimizer';
 import { useAiStream } from '@/ai/use-ai-stream';
-import { setComposerText } from '@/gemini/composer';
+import type { DbCommand } from '@/data/commands';
 import { downloadText } from '@/data/import-export';
 import type { Prompt } from '@/data/schema';
 import { newId } from '@/domain/id';
+import {
+  BUILTIN_PROMPT_PACKS,
+  buildInstallPackBatch,
+  buildRemovePackBatch,
+  packSource,
+  parsePackIdFromSource,
+  parsePromptImport,
+  type PromptPackManifest,
+} from '@/domain/prompt-packs';
+import { requestPromptInsert } from '@/features/prompts/insert-prompt';
 import { t } from '@/i18n';
 import { request } from '@/platform/messaging';
 import { dispatchAndCommit } from '@/stores/actions';
@@ -13,22 +23,7 @@ import { useDbStore, useSettings } from '@/stores/db-store';
 import { showUndoToast } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
 
-interface ImportedPrompt {
-  label?: unknown;
-  content?: unknown;
-}
-
-function readImport(text: string): ImportedPrompt[] {
-  const parsed = JSON.parse(text) as unknown;
-  const list = Array.isArray(parsed)
-    ? parsed
-    : parsed &&
-        typeof parsed === 'object' &&
-        Array.isArray((parsed as { prompts?: unknown }).prompts)
-      ? (parsed as { prompts: unknown[] }).prompts
-      : [];
-  return list.filter((item): item is ImportedPrompt => item !== null && typeof item === 'object');
-}
+type LibraryTab = 'prompts' | 'packs';
 
 function preview(text: string, length = 180): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, length);
@@ -41,6 +36,7 @@ function needsAiSettings(code: string | undefined): boolean {
 export function PromptLibrary() {
   const db = useDbStore((state) => state.db);
   const settings = useSettings();
+  const [tab, setTab] = useState<LibraryTab>('prompts');
   const [label, setLabel] = useState('');
   const [content, setContent] = useState('');
   const [query, setQuery] = useState('');
@@ -75,6 +71,7 @@ export function PromptLibrary() {
 
   useEffect(() => {
     if (!promptDraft) return;
+    setTab('prompts');
     setLabel(promptDraft.label);
     setContent(promptDraft.content);
     setEditingId(null);
@@ -106,6 +103,24 @@ export function PromptLibrary() {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [db.prompts, query]);
 
+  const installedPacks = useMemo(
+    () => Object.values(db.installedPacks).sort((a, b) => b.installedAt - a.installedAt),
+    [db.installedPacks],
+  );
+
+  const packPromptCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const prompt of Object.values(db.prompts)) {
+      const packId = parsePackIdFromSource(prompt.source);
+      if (!packId) continue;
+      counts.set(packId, (counts.get(packId) ?? 0) + 1);
+    }
+    return counts;
+  }, [db.prompts]);
+
+  const editingPrompt = editingId ? db.prompts[editingId] : undefined;
+  const editingPackPrompt = Boolean(editingPrompt && parsePackIdFromSource(editingPrompt.source));
+
   const resetForm = () => {
     cancelAi();
     setAiNotice(null);
@@ -122,10 +137,15 @@ export function PromptLibrary() {
     try {
       setError(null);
       if (editingId) {
+        const existing = db.prompts[editingId];
         await dispatchAndCommit({
           kind: 'prompt/update',
           id: editingId,
-          patch: { label: nextLabel, content: nextContent },
+          patch: {
+            label: nextLabel,
+            content: nextContent,
+            ...(existing && parsePackIdFromSource(existing.source) ? { source: 'manual' } : {}),
+          },
         });
       } else {
         await dispatchAndCommit({
@@ -150,6 +170,7 @@ export function PromptLibrary() {
   const edit = (prompt: Prompt) => {
     cancelAi();
     setAiNotice(null);
+    setTab('prompts');
     setEditingId(prompt.id);
     setLabel(prompt.label);
     setContent(prompt.content);
@@ -171,9 +192,38 @@ export function PromptLibrary() {
   };
 
   const insert = (prompt: Prompt) => {
-    if (setComposerText(prompt.content)) {
-      setInsertedId(prompt.id);
-      window.setTimeout(() => setInsertedId(null), 1_800);
+    requestPromptInsert(prompt, {
+      onInserted: () => {
+        setInsertedId(prompt.id);
+        window.setTimeout(() => setInsertedId(null), 1_800);
+      },
+    });
+  };
+
+  const installPack = async (manifest: PromptPackManifest) => {
+    try {
+      setError(null);
+      const batch = buildInstallPackBatch(manifest, db);
+      await dispatchAndCommit(batch);
+    } catch (installError) {
+      setError(installError instanceof Error ? installError.message : String(installError));
+    }
+  };
+
+  const removePack = async (packId: string) => {
+    const removal = buildRemovePackBatch(packId, db);
+    if (!removal) return;
+    try {
+      setError(null);
+      await dispatchAndCommit(removal.removeCommand);
+      if (editingId && removal.removedPrompts.some((prompt) => prompt.id === editingId)) {
+        resetForm();
+      }
+      showUndoToast(t('toast.packRemoved', { name: removal.pack.name }), () =>
+        dispatchAndCommit(removal.restoreCommand).then(() => {}),
+      );
+    } catch (removeError) {
+      setError(removeError instanceof Error ? removeError.message : String(removeError));
     }
   };
 
@@ -194,28 +244,39 @@ export function PromptLibrary() {
     if (!file) return;
     try {
       setError(null);
-      const items = readImport(await file.text());
-      if (items.length === 0) throw new Error(t('prompts.importFailed'));
+      const parsed = parsePromptImport(await file.text());
 
-      for (const item of items) {
-        const nextLabel = typeof item.label === 'string' ? item.label.trim() : '';
-        const nextContent = typeof item.content === 'string' ? item.content.trim() : '';
-        if (!nextLabel || !nextContent) continue;
-        await dispatchAndCommit({
-          kind: 'prompt/add',
-          prompt: {
-            id: newId('prompt'),
-            label: nextLabel.slice(0, 128),
-            content: nextContent.slice(0, 20_000),
-            source: 'import',
-            sourceMessageId: null,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-          },
-        });
+      if (parsed.kind === 'pack') {
+        await dispatchAndCommit(buildInstallPackBatch(parsed.pack, db));
+        setTab('packs');
+        return;
+      }
+
+      const now = Date.now();
+      const commands: DbCommand[] = parsed.prompts.map((item, index) => ({
+        kind: 'prompt/add',
+        prompt: {
+          id: newId('prompt'),
+          label: item.label,
+          content: item.content,
+          source: 'import',
+          sourceMessageId: null,
+          createdAt: now + index,
+          updatedAt: now + index,
+        },
+      }));
+
+      if (commands.length === 1) {
+        await dispatchAndCommit(commands[0]!);
+      } else if (commands.length > 1) {
+        await dispatchAndCommit({ kind: 'batch/apply', commands });
       }
     } catch (importError) {
-      setError(importError instanceof Error ? importError.message : String(importError));
+      setError(
+        importError instanceof Error && importError.message
+          ? importError.message
+          : t('prompts.importFailed'),
+      );
     } finally {
       event.target.value = '';
     }
@@ -226,6 +287,42 @@ export function PromptLibrary() {
       {!settings.features.promptLibrary ? (
         <div className="ax-empty">{t('prompts.disabled')}</div>
       ) : null}
+
+      <div className="ax-prompt-tabs" role="tablist" aria-label={t('prompts.title')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'prompts'}
+          className="ax-prompt-tab"
+          data-active={tab === 'prompts'}
+          onClick={() => setTab('prompts')}
+        >
+          {t('prompts.tabPrompts')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'packs'}
+          className="ax-prompt-tab"
+          data-active={tab === 'packs'}
+          onClick={() => setTab('packs')}
+        >
+          <Package size={13} />
+          {t('prompts.tabPacks')}
+          {installedPacks.length > 0 ? (
+            <span className="ax-prompt-tab__count">{installedPacks.length}</span>
+          ) : null}
+        </button>
+      </div>
+
+      <input
+        ref={importRef}
+        type="file"
+        accept="application/json"
+        tabIndex={-1}
+        className="ax-visually-hidden"
+        onChange={(event) => void onImport(event)}
+      />
 
       {error ? <div className="ax-error">{error}</div> : null}
       {aiError ? (
@@ -257,133 +354,231 @@ export function PromptLibrary() {
         </div>
       ) : null}
 
-      <div className="ax-card">
-        <h3 className="ax-inline">
-          {editingId ? <Pencil size={15} /> : <Plus size={15} />}
-          {editingId ? t('prompts.edit') : t('prompts.new')}
-        </h3>
-        <div className="ax-stack">
-          <label className="ax-field">
-            <span>{t('prompts.label')}</span>
+      {tab === 'prompts' ? (
+        <>
+          <div className="ax-card">
+            <h3 className="ax-inline">
+              {editingId ? <Pencil size={15} /> : <Plus size={15} />}
+              {editingId ? t('prompts.edit') : t('prompts.new')}
+            </h3>
+            <div className="ax-stack">
+              {editingPackPrompt ? (
+                <div className="ax-note">{t('prompts.packEditDetachHint')}</div>
+              ) : null}
+              <label className="ax-field">
+                <span>{t('prompts.label')}</span>
+                <input
+                  className="ax-input"
+                  value={label}
+                  maxLength={128}
+                  onChange={(event) => setLabel(event.target.value)}
+                  placeholder={t('prompts.labelPlaceholder')}
+                />
+              </label>
+              <label className="ax-field">
+                <span>{t('prompts.content')}</span>
+                <textarea
+                  className="ax-input"
+                  rows={4}
+                  value={content}
+                  maxLength={20_000}
+                  readOnly={optimizing}
+                  onChange={(event) => {
+                    setContent(event.target.value);
+                    setAiNotice(null);
+                  }}
+                  placeholder={t('prompts.contentPlaceholder')}
+                />
+              </label>
+              <div className="ax-inline">
+                <button
+                  type="button"
+                  className="ax-btn ax-btn--primary"
+                  disabled={!label.trim() || !content.trim() || optimizing}
+                  onClick={() => void save()}
+                >
+                  {editingId ? t('common.save') : t('prompts.add')}
+                </button>
+                {settings.features.promptOptimizer ? (
+                  <button
+                    type="button"
+                    className="ax-btn"
+                    disabled={!content.trim() || optimizing}
+                    onClick={optimize}
+                  >
+                    <Sparkles size={13} />
+                    {optimizing ? t('prompts.aiOptimizing') : t('prompts.aiOptimize')}
+                  </button>
+                ) : null}
+                {editingId ? (
+                  <button type="button" className="ax-btn" onClick={resetForm}>
+                    {t('common.cancel')}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          <div className="ax-inline ax-prompt-library__tools">
             <input
               className="ax-input"
-              value={label}
-              maxLength={128}
-              onChange={(event) => setLabel(event.target.value)}
-              placeholder={t('prompts.labelPlaceholder')}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('prompts.search')}
+              aria-label={t('prompts.search')}
             />
-          </label>
-          <label className="ax-field">
-            <span>{t('prompts.content')}</span>
-            <textarea
-              className="ax-input"
-              rows={4}
-              value={content}
-              maxLength={20_000}
-              readOnly={optimizing}
-              onChange={(event) => {
-                setContent(event.target.value);
-                setAiNotice(null);
-              }}
-              placeholder={t('prompts.contentPlaceholder')}
-            />
-          </label>
-          <div className="ax-inline">
-            <button
-              type="button"
-              className="ax-btn ax-btn--primary"
-              disabled={!label.trim() || !content.trim() || optimizing}
-              onClick={() => void save()}
-            >
-              {editingId ? t('common.save') : t('prompts.add')}
+            <button type="button" className="ax-btn" onClick={exportPrompts}>
+              <Download size={13} />
+              {t('prompts.export')}
             </button>
-            {settings.features.promptOptimizer ? (
-              <button
-                type="button"
-                className="ax-btn"
-                disabled={!content.trim() || optimizing}
-                onClick={optimize}
-              >
-                <Sparkles size={13} />
-                {optimizing ? t('prompts.aiOptimizing') : t('prompts.aiOptimize')}
-              </button>
-            ) : null}
-            {editingId ? (
-              <button type="button" className="ax-btn" onClick={resetForm}>
-                {t('common.cancel')}
-              </button>
-            ) : null}
+            <button type="button" className="ax-btn" onClick={() => importRef.current?.click()}>
+              <Upload size={13} />
+              {t('prompts.import')}
+            </button>
+          </div>
+
+          <p className="ax-prompt-library__hint">{t('prompts.paletteHint')}</p>
+
+          {prompts.length === 0 ? <div className="ax-empty">{t('prompts.noResults')}</div> : null}
+
+          <div className="ax-prompt-list">
+            {prompts.map((prompt) => {
+              const packId = parsePackIdFromSource(prompt.source);
+              const packName = packId ? (db.installedPacks[packId]?.name ?? packId) : null;
+              return (
+                <div key={prompt.id} className="ax-prompt-row">
+                  <div className="ax-prompt-row__main">
+                    <div className="ax-prompt-row__title">
+                      <strong>{prompt.label}</strong>
+                      {packName ? (
+                        <span className="ax-prompt-badge">
+                          {t('prompts.packBadge', { name: packName })}
+                        </span>
+                      ) : null}
+                    </div>
+                    <span>{preview(prompt.content)}</span>
+                  </div>
+                  <div className="ax-inline ax-prompt-row__actions">
+                    <button
+                      type="button"
+                      className="ax-btn ax-btn--primary"
+                      onClick={() => insert(prompt)}
+                    >
+                      {insertedId === prompt.id ? t('prompts.inserted') : t('prompts.insert')}
+                    </button>
+                    <button
+                      type="button"
+                      className="ax-icon-btn"
+                      title={t('prompts.edit')}
+                      aria-label={t('prompts.edit')}
+                      onClick={() => edit(prompt)}
+                    >
+                      <Pencil size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="ax-icon-btn"
+                      title={t('common.delete')}
+                      aria-label={t('common.delete')}
+                      onClick={() => void remove(prompt.id)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      ) : (
+        <div className="ax-stack">
+          <div className="ax-inline ax-prompt-library__tools">
+            <h3 className="ax-inline" style={{ margin: 0 }}>
+              <Package size={15} />
+              {t('prompts.packsInstalled')}
+            </h3>
+            <span className="ax-spacer" />
+            <button type="button" className="ax-btn" onClick={() => importRef.current?.click()}>
+              <Upload size={13} />
+              {t('prompts.packImport')}
+            </button>
+          </div>
+
+          {installedPacks.length === 0 ? (
+            <div className="ax-empty">{t('prompts.packsEmpty')}</div>
+          ) : (
+            <div className="ax-prompt-list">
+              {installedPacks.map((pack) => {
+                const count = packPromptCounts.get(pack.id) ?? 0;
+                return (
+                  <div key={pack.id} className="ax-pack-card">
+                    <div className="ax-pack-card__main">
+                      <div className="ax-pack-card__title">
+                        <strong>{pack.name}</strong>
+                        <span className="ax-prompt-badge">
+                          {t('prompts.packVersion', { version: pack.version })}
+                        </span>
+                      </div>
+                      <span className="ax-pack-card__meta">
+                        {t('prompts.packPromptsCount', { count })}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ax-btn"
+                      onClick={() => void removePack(pack.id)}
+                    >
+                      <Trash2 size={13} />
+                      {t('prompts.packRemove')}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="ax-card">
+            <h3 className="ax-inline">{t('prompts.packsStarter')}</h3>
+            <div className="ax-prompt-list">
+              {BUILTIN_PROMPT_PACKS.map((starter) => {
+                const installed = db.installedPacks[starter.id];
+                const hasUnmodified = Object.values(db.prompts).some(
+                  (prompt) => prompt.source === packSource(starter.id),
+                );
+                const alreadyInstalled = Boolean(
+                  installed && installed.version === starter.version && hasUnmodified,
+                );
+                return (
+                  <div key={starter.id} className="ax-pack-card">
+                    <div className="ax-pack-card__main">
+                      <div className="ax-pack-card__title">
+                        <strong>{starter.name}</strong>
+                        <span className="ax-prompt-badge">
+                          {t('prompts.packVersion', { version: starter.version })}
+                        </span>
+                      </div>
+                      {starter.description ? (
+                        <span className="ax-pack-card__meta">{starter.description}</span>
+                      ) : null}
+                      <span className="ax-pack-card__meta">
+                        {t('prompts.packPromptsCount', { count: starter.prompts.length })}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className={alreadyInstalled ? 'ax-btn' : 'ax-btn ax-btn--primary'}
+                      disabled={alreadyInstalled}
+                      onClick={() => void installPack(starter)}
+                    >
+                      {alreadyInstalled ? t('prompts.packInstalled') : t('prompts.packInstall')}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
-      </div>
-
-      <div className="ax-inline ax-prompt-library__tools">
-        <input
-          className="ax-input"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={t('prompts.search')}
-          aria-label={t('prompts.search')}
-        />
-        <button type="button" className="ax-btn" onClick={exportPrompts}>
-          <Download size={13} />
-          {t('prompts.export')}
-        </button>
-        <button type="button" className="ax-btn" onClick={() => importRef.current?.click()}>
-          <Upload size={13} />
-          {t('prompts.import')}
-        </button>
-        <input
-          ref={importRef}
-          type="file"
-          accept="application/json"
-          tabIndex={-1}
-          className="ax-visually-hidden"
-          onChange={(event) => void onImport(event)}
-        />
-      </div>
-
-      <p className="ax-prompt-library__hint">{t('prompts.paletteHint')}</p>
-
-      {prompts.length === 0 ? <div className="ax-empty">{t('prompts.noResults')}</div> : null}
-
-      <div className="ax-prompt-list">
-        {prompts.map((prompt) => (
-          <div key={prompt.id} className="ax-prompt-row">
-            <div className="ax-prompt-row__main">
-              <strong>{prompt.label}</strong>
-              <span>{preview(prompt.content)}</span>
-            </div>
-            <div className="ax-inline ax-prompt-row__actions">
-              <button
-                type="button"
-                className="ax-btn ax-btn--primary"
-                onClick={() => insert(prompt)}
-              >
-                {insertedId === prompt.id ? t('prompts.inserted') : t('prompts.insert')}
-              </button>
-              <button
-                type="button"
-                className="ax-icon-btn"
-                title={t('prompts.edit')}
-                aria-label={t('prompts.edit')}
-                onClick={() => edit(prompt)}
-              >
-                <Pencil size={13} />
-              </button>
-              <button
-                type="button"
-                className="ax-icon-btn"
-                title={t('common.delete')}
-                aria-label={t('common.delete')}
-                onClick={() => void remove(prompt.id)}
-              >
-                <Trash2 size={13} />
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
+      )}
     </div>
   );
 }

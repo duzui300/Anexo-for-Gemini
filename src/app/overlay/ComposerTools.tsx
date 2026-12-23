@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
-import { getComposerText } from '@/gemini/composer';
+import { detectComposerSlashTrigger, getComposerText } from '@/gemini/composer';
 import { getComposer } from '@/gemini/selectors';
 import { t } from '@/i18n';
 import { useSettings } from '@/stores/db-store';
@@ -82,7 +82,8 @@ export function ComposerTools() {
       if (!composer) return;
       const target = event.target;
       if (target !== composer && !(target instanceof Node && composer.contains(target))) return;
-      if (getComposerText().trim() === '//') openPromptPalette();
+      const span = detectComposerSlashTrigger();
+      if (span) openPromptPalette(span);
     };
 
     window.addEventListener('input', onInput, true);

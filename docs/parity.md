@@ -16,7 +16,7 @@ surfaces are intentionally absent.
 | Right rail: minimap, bookmarks, notes                                   | Ships   | Tabs hide when their feature setting is off; no inbox                                                                    |
 | Minimap outline/search/prompt/code filters/jump                         | Ships   | Reads the rendered conversation detail; no separate cache                                                                |
 | Side Chat grounded in the rendered conversation                         | Ships   | BYOK required; no rating backend                                                                                         |
-| Prompt library, `//` palette, click-to-insert, JSON import/export       | Partial | Library and palette ship; `{{variable}}` substitution and prompt packs are not implemented                               |
+| Prompt library, `//` palette, click-to-insert, JSON import/export       | Ships   | Supports `{{variable}}` / `{{variable:default}}` fill modal, mid-draft `//` insertion, and local prompt packs            |
 | Quick switch (`Ctrl/Cmd+Shift+K`)                                       | Ships   | Searches chats, folders, prompts, and commands from one keyboard palette                                                 |
 | Exports: Markdown/HTML for the open conversation                        | Partial | PDF and bulk ZIP are not offered; bulk ZIP would require navigating every selected chat                                  |
 | Follow-up suggestions                                                   | Ships   | Local heuristic fallback; AI suggestions require BYOK                                                                    |

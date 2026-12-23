@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { MessageRole } from '@/data/schema';
+import type { MessageRole, Prompt } from '@/data/schema';
+import type { ComposerReplacementSpan } from '@/gemini/composer';
 
 export type CommandCenterSection = 'general' | 'library' | 'about';
 
@@ -17,6 +18,12 @@ export interface PromptDraft {
   content: string;
 }
 
+export interface PromptVariableRequest {
+  prompt: Prompt;
+  span?: ComposerReplacementSpan | null;
+  onInserted?: () => void;
+}
+
 interface UiState {
   commandCenterOpen: boolean;
   commandCenterSection: CommandCenterSection;
@@ -25,6 +32,8 @@ interface UiState {
   optimizerOpen: boolean;
   optimizerInput: string;
   promptPaletteOpen: boolean;
+  promptPaletteSpan: ComposerReplacementSpan | null;
+  promptVariableRequest: PromptVariableRequest | null;
   paletteOpen: boolean;
   organizerRequest: { folderId: string; nonce: number } | null;
   noteTarget: NoteTarget | null;
@@ -36,8 +45,10 @@ interface UiState {
   closeBoard: () => void;
   openOptimizer: (input: string) => void;
   closeOptimizer: () => void;
-  openPromptPalette: () => void;
+  openPromptPalette: (span?: ComposerReplacementSpan | null) => void;
   closePromptPalette: () => void;
+  openPromptVariableModal: (request: PromptVariableRequest) => void;
+  closePromptVariableModal: () => void;
   openPalette: () => void;
   closePalette: () => void;
   requestOrganizer: (folderId?: string) => void;
@@ -57,6 +68,8 @@ export const useUiStore = create<UiState>((set) => ({
   optimizerOpen: false,
   optimizerInput: '',
   promptPaletteOpen: false,
+  promptPaletteSpan: null,
+  promptVariableRequest: null,
   paletteOpen: false,
   organizerRequest: null,
   noteTarget: null,
@@ -68,8 +81,10 @@ export const useUiStore = create<UiState>((set) => ({
   closeBoard: () => set({ boardOpen: false }),
   openOptimizer: (input) => set({ optimizerOpen: true, optimizerInput: input }),
   closeOptimizer: () => set({ optimizerOpen: false }),
-  openPromptPalette: () => set({ promptPaletteOpen: true }),
-  closePromptPalette: () => set({ promptPaletteOpen: false }),
+  openPromptPalette: (span = null) => set({ promptPaletteOpen: true, promptPaletteSpan: span }),
+  closePromptPalette: () => set({ promptPaletteOpen: false, promptPaletteSpan: null }),
+  openPromptVariableModal: (request) => set({ promptVariableRequest: request }),
+  closePromptVariableModal: () => set({ promptVariableRequest: null }),
   openPalette: () => set({ paletteOpen: true }),
   closePalette: () => set({ paletteOpen: false }),
   setOrganizerOpen: (open) => set({ organizerOpen: open }),
