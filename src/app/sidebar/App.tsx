@@ -175,9 +175,15 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
       const path = event.composedPath();
       if (panelRef.current && path.includes(panelRef.current)) return;
       if (launcherRef.current && path.includes(launcherRef.current)) return;
-      // The row menu is portaled out of the drawer to keep viewport
-      // positioning, so its clicks must not count as outside clicks.
-      if (path.some((node) => node instanceof Element && node.classList.contains('ax-conv-menu'))) {
+      // Row menus are portaled out of the drawer to keep viewport positioning,
+      // so clicks inside them must not count as outside clicks.
+      if (
+        path.some(
+          (node) =>
+            node instanceof Element &&
+            (node.classList.contains('ax-conv-menu') || node.classList.contains('ax-folder-menu')),
+        )
+      ) {
         return;
       }
       drawerFocus.skipNextRestore();

@@ -511,24 +511,43 @@ textarea.ax-input {
   flex-basis: 8px;
 }
 
-.ax-folder-row__actions {
-  display: none;
+.ax-folder-tree {
+  display: flex;
+  flex-direction: column;
   gap: 1px;
 }
 
-.ax-folder-row:hover .ax-folder-row__actions,
-.ax-folder-row:focus-within .ax-folder-row__actions {
+.ax-folder-row__main,
+.ax-folder-row__rename {
   display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  align-items: center;
+  gap: 7px;
+  border-radius: var(--ax-radius-pill);
 }
 
-.ax-folder-row:hover .ax-row-badge,
-.ax-folder-row:focus-within .ax-row-badge {
-  display: none;
+.ax-folder-row__main {
+  cursor: pointer;
 }
 
-.ax-folder-row__actions .ax-icon-btn {
+.ax-folder-row__main:focus-visible {
+  outline: 2px solid var(--ax-accent-strong);
+  outline-offset: 1px;
+}
+
+.ax-folder-row__menu-btn {
   width: 22px;
   height: 22px;
+  flex: 0 0 22px;
+  opacity: 0;
+}
+
+.ax-folder-row:hover .ax-folder-row__menu-btn,
+.ax-folder-row[data-open='true'] .ax-folder-row__menu-btn,
+.ax-folder-row:focus-within .ax-folder-row__menu-btn {
+  opacity: 1;
 }
 
 .ax-folder-rename {
@@ -686,7 +705,8 @@ textarea.ax-input {
   position: relative;
 }
 
-.ax-conv-menu {
+.ax-conv-menu,
+.ax-folder-menu {
   position: fixed;
   z-index: 6;
   display: flex;
@@ -707,11 +727,17 @@ textarea.ax-input {
   font-size: var(--ax-text-sm);
 }
 
-.ax-conv-menu[data-placement='above'] {
+.ax-folder-menu {
+  width: 220px;
+}
+
+.ax-conv-menu[data-placement='above'],
+.ax-folder-menu[data-placement='above'] {
   transform: translateY(-100%);
 }
 
-.ax-conv-menu button {
+.ax-conv-menu button,
+.ax-folder-menu button {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -727,12 +753,20 @@ textarea.ax-input {
     color var(--ax-transition);
 }
 
-.ax-conv-menu button:hover {
+.ax-conv-menu button:hover:not(:disabled),
+.ax-folder-menu button:hover:not(:disabled) {
   background: var(--ax-active);
   color: var(--ax-brand-700);
 }
 
-.ax-conv-menu button[data-active='true'] {
+.ax-conv-menu button:disabled,
+.ax-folder-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ax-conv-menu button[data-active='true'],
+.ax-folder-menu button[data-active='true'] {
   background: var(--ax-active);
 }
 

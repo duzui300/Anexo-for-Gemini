@@ -5,9 +5,10 @@ import { newId } from '@/domain/id';
 import { FOLDER_COLORS, folderColor } from '@/domain/folder-colors';
 import { folderDescendantIds, nextFolderOrder } from '@/domain/folder-tree';
 import { t, type MessageKey } from '@/i18n';
-import { dispatchAndCommit } from '@/stores/actions';
+import { dispatchAndCommit, updateSettings } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
+import { getDeepActiveElement, isValidReturnTarget } from '@/ui/use-dialog-focus';
 import {
   conversationItems,
   useConversationIndex,
@@ -15,7 +16,7 @@ import {
 } from '@/features/conversations/hooks';
 import { useDebouncedValue } from '@/features/conversations/use-debounced-value';
 import { ConversationSection } from './ConversationSection';
-import { FolderSection, type FolderSelection } from './FolderSection';
+import { FolderSection, type FolderFocusRequest, type FolderSelection } from './FolderSection';
 
 const COLOR_NAME_KEYS: Record<(typeof FOLDER_COLORS)[number], MessageKey> = {
   '#1a73e8': 'sidebar.colorBlue',
@@ -43,6 +44,9 @@ export function SidebarBody({ open }: { open: boolean }) {
   const [folderName, setFolderName] = useState('');
   const [folderColorDraft, setFolderColorDraft] = useState<string>(FOLDER_COLORS[0]);
   const [creating, setCreating] = useState(false);
+  const [focusFolderRequest, setFocusFolderRequest] = useState<FolderFocusRequest | null>(null);
+  const focusSeqRef = useRef(0);
+  const folderFormOpenerRef = useRef<HTMLElement | null>(null);
 
   const index = useConversationIndex(open);
   const items = useMemo(() => conversationItems(index.data), [index.data]);
@@ -88,7 +92,8 @@ export function SidebarBody({ open }: { open: boolean }) {
     [items, db.conversationFolders],
   );
 
-  const openFolderForm = (parentId: string | null) => {
+  const openFolderForm = (parentId: string | null, opener?: HTMLElement | null) => {
+    folderFormOpenerRef.current = opener ?? getDeepActiveElement();
     setFolderForm({ parentId });
     setFolderName('');
     const inherited =
@@ -96,6 +101,16 @@ export function SidebarBody({ open }: { open: boolean }) {
     setFolderColorDraft(
       (FOLDER_COLORS as readonly string[]).includes(inherited) ? inherited : FOLDER_COLORS[0],
     );
+  };
+
+  const closeFolderForm = (restoreFocus: boolean) => {
+    setFolderForm(null);
+    setFolderName('');
+    const opener = folderFormOpenerRef.current;
+    folderFormOpenerRef.current = null;
+    if (restoreFocus && isValidReturnTarget(opener)) {
+      opener.focus();
+    }
   };
 
   const createFolder = async () => {
@@ -118,9 +133,14 @@ export function SidebarBody({ open }: { open: boolean }) {
     setCreating(true);
     try {
       await dispatchAndCommit({ kind: 'folder/create', folder });
+      if (parentId && settings.ui.collapsedFolderIds.includes(parentId)) {
+        const nextCollapsed = settings.ui.collapsedFolderIds.filter((id) => id !== parentId);
+        await updateSettings({ ui: { collapsedFolderIds: nextCollapsed } }).catch(() => {});
+      }
       setSelected(folder.id);
-      setFolderForm(null);
-      setFolderName('');
+      closeFolderForm(false);
+      focusSeqRef.current += 1;
+      setFocusFolderRequest({ id: folder.id, seq: focusSeqRef.current });
     } finally {
       setCreating(false);
     }
@@ -207,7 +227,7 @@ export function SidebarBody({ open }: { open: boolean }) {
           className="ax-icon-btn ax-sidebar__new"
           title={t('sidebar.newFolder')}
           aria-label={t('sidebar.newFolder')}
-          onClick={() => openFolderForm(null)}
+          onClick={(event) => openFolderForm(null, event.currentTarget)}
         >
           <FolderPlus size={15} />
         </button>
@@ -219,6 +239,14 @@ export function SidebarBody({ open }: { open: boolean }) {
           onSubmit={(event) => {
             event.preventDefault();
             void createFolder();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              if (event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeFolderForm(true);
+            }
           }}
         >
           <div className="ax-folder-form__label">
@@ -232,13 +260,6 @@ export function SidebarBody({ open }: { open: boolean }) {
             aria-label={t('sidebar.folderName')}
             placeholder={t('sidebar.folderName')}
             onChange={(event) => setFolderName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                setFolderForm(null);
-                setFolderName('');
-              }
-            }}
           />
           <div className="ax-folder-form__colors">
             <span className="ax-folder-form__label">{t('sidebar.folderColor')}</span>
@@ -266,14 +287,7 @@ export function SidebarBody({ open }: { open: boolean }) {
             >
               {t('common.save')}
             </button>
-            <button
-              type="button"
-              className="ax-btn"
-              onClick={() => {
-                setFolderForm(null);
-                setFolderName('');
-              }}
-            >
+            <button type="button" className="ax-btn" onClick={() => closeFolderForm(true)}>
               {t('common.cancel')}
             </button>
           </div>
@@ -284,10 +298,11 @@ export function SidebarBody({ open }: { open: boolean }) {
         <FolderSection
           selected={selected}
           onSelect={setSelected}
-          onNewFolder={() => openFolderForm(null)}
+          onNewFolder={(opener) => openFolderForm(null, opener)}
           onNewSubfolder={openFolderForm}
           unfiledCount={unfiledCount}
           allCount={total}
+          focusRequest={focusFolderRequest}
         />
 
         <ConversationSection
