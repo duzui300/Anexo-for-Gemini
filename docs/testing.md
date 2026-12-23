@@ -36,6 +36,8 @@ and DOM parsing:
 - export builders for Markdown, HTML, and the ZIP utility
 - schema validation, migrations, deep merge, import parsing
 - database commands
+- focus-layer manager: layer stacking, Shadow DOM focus return, inert/hidden/tabindex=-1 filtering,
+  organizer drawer focus handoffs, and composer focus preservation
 
 ## End-to-end tests (Playwright)
 

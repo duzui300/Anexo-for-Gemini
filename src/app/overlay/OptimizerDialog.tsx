@@ -31,7 +31,7 @@ function OptimizerDialogInner({ initial, onClose }: { initial: string; onClose: 
     onClose();
   };
 
-  useDialogFocus(dialogRef, handleClose, textareaRef);
+  const focusLayer = useDialogFocus(dialogRef, handleClose, textareaRef);
 
   useEffect(
     () => () => {
@@ -73,7 +73,10 @@ function OptimizerDialogInner({ initial, onClose }: { initial: string; onClose: 
 
   const usePrompt = () => {
     if (!canUse) return;
-    if (setComposerText(display)) handleClose();
+    if (setComposerText(display)) {
+      focusLayer.skipNextRestore();
+      handleClose();
+    }
   };
 
   return (
