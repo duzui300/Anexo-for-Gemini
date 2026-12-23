@@ -821,6 +821,7 @@ test('surfaces provider authentication and rate-limit errors', async () => {
       timeout: 10_000,
     },
   );
+  await expect(dialog.locator('.ax-optimizer__error')).not.toContainText('Invalid API key');
   await dialog.locator('.ax-optimizer__header .ax-icon-btn').click();
   await expect(dialog).toBeHidden();
 
