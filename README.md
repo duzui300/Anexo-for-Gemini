@@ -55,8 +55,9 @@ two-column ledger.
 ## Features
 
 - **Conversation organizer** — nested folders with a twelve-color Google Material palette,
-  drag-to-nest and sibling ordering, search over the Gemini chats already loaded in the sidebar,
-  time buckets, infinite scroll, multi-select, and bulk moves.
+  drag-to-nest and sibling ordering, search over the Gemini chats already loaded in the sidebar
+  plus local folder paths, note text and anchors, and bookmark previews, local recency time
+  buckets, infinite scroll, multi-select, and bulk moves.
 - **Session board** — a full-screen workspace with a flat folder rail, notes/bookmark filters,
   time-grouped cards, folder pills, drag-and-drop moves, title search, and a collapsible BYOK
   **AI Organize** copilot for batch folder categorization with one-click undo.
@@ -64,13 +65,17 @@ two-column ledger.
   commands.
 - **Command Center** — workspace, conversation tools, appearance, privacy, AI provider, prompt
   library, data import/export/reset, keyboard shortcuts, and live Gemini adapter diagnostics.
-- **Right rail** — minimap with search and jump-to-message, bookmarks, notes anchored to messages
-  and selections, Side Chat grounded in the rendered conversation, and follow-up suggestions
-  (local heuristic or BYOK AI).
+- **Right rail** — minimap with search and jump-to-message, bookmarks and notes with local text
+  filters, notes anchored to messages and selections, Side Chat grounded in the rendered
+  conversation, follow-up suggestions (local heuristic or BYOK AI), and an export menu for the
+  open chat.
 - **Selection actions** — selecting text in a Gemini reply offers Note, Save prompt, and Copy.
-- **Prompt library** — local prompts, a `//` composer trigger, JSON import/export, click-to-insert,
-  and optional BYOK prompt polishing.
-- **Exports** — Markdown and self-contained HTML for the conversation currently open in Gemini.
+- **Prompt library** — local prompts, `{{variable}}` / `{{variable:default}}` fill-in fields,
+  local prompt packs, a `//` composer trigger that also works mid-draft, JSON import/export,
+  click-to-insert, and optional BYOK prompt polishing.
+- **Exports** — Markdown, self-contained HTML, and print-to-PDF for the conversation currently
+  open in Gemini, with an optional notes and bookmarks appendix. Export from the sidebar row
+  menu, the right rail header, or Quick Switch.
 - **BYOK AI** — any OpenAI-compatible endpoint, with presets for OpenAI, Anthropic, OpenRouter,
   Groq, Ollama, and LM Studio. Reasoning effort, thinking budget, temperature, output limit,
   streaming, and connection testing are available. The API key stays in extension-only storage.
@@ -82,17 +87,20 @@ two-column ledger.
 
 Anexo reads Gemini's rendered page. It does not call Gemini's internal API.
 
-- **History and search** cover the conversation rows Gemini has rendered in its sidebar, plus the
-  open conversation. When Gemini loads its sidebar collapsed, Anexo briefly expands it to read the
-  rows, restores the collapsed state, and keeps the titles in local extension storage so known
+- **History and search** cover the conversation rows Gemini has rendered in its sidebar, the open
+  conversation, and Anexo's per-account local cache. Search indexes titles along with local folder
+  paths, note text and anchors, and bookmark previews; time buckets reflect local seen or
+  annotation activity. When Gemini loads its sidebar collapsed, Anexo briefly expands it to read
+  the rows, restores the collapsed state, and keeps the titles in local extension storage so known
   history survives reloads and browser restarts. Reaching the bottom of the organizer or session
-  board asks Gemini's own history list for another batch of older chats. Signed-out pages render no
-  history, so only the open chat is indexed.
+  board asks Gemini's own history list for another batch of older chats. Signed-out pages render
+  no history, so only the open chat is indexed.
 - **Native rename, star, archive, and delete are not available**, so those controls are not shown.
   Folder assignments, bookmarks, and notes are Anexo-local.
-- **Export and detailed message reads cover the open conversation only.** Both classic Angular and
-  Gemini's newer Island UI (`declared-route-island-page`) transcript layouts are supported.
-  Off-screen chats would require navigating Gemini.
+- **Export and detailed message reads cover the open conversation only.** Markdown, HTML, and
+  print-to-PDF append the open conversation's notes and bookmarks when present. Both classic
+  Angular and Gemini's newer Island UI (`declared-route-island-page`) transcript layouts are
+  supported. Off-screen chats would require navigating Gemini.
 - **Message timestamps are not available** in Gemini's DOM, so the timestamp feature is omitted.
 - **Projects/Gems** are not mirrored.
 - The page adapter is unofficial and may break when Gemini changes its DOM.
@@ -151,7 +159,7 @@ The archive is written to `.output/anexo-for-gemini-<version>-chrome.zip`.
 npm run typecheck
 npm run lint
 npm run test
-npm run check        # typecheck + lint + unit tests + build + forbidden-string scan
+npm run check        # format check + typecheck + lint + coverage + build + forbidden-string scan
 npm run format:check
 ```
 
@@ -193,7 +201,9 @@ Anonymous Gemini has a prompt quota, so the live test may need a retry after a p
   that it has cached from an earlier visit. Signed-out sessions have no saved history; the open
   conversation is still indexed. If the native sidebar is collapsed, Anexo expands it briefly
   behind the organizer and restores it.
-- **Export is missing on a row.** Export is offered only for the conversation currently open.
+- **Export is missing on a row.** Export is offered only for the conversation currently open, via
+  that row's menu, the open right rail header, or Quick Switch (`Ctrl/Cmd+Shift+K`). Open the chat
+  first, then reload the Gemini tab if the rebuilt extension still shows the old UI.
 - **AI requests fail.** Open Options, grant host access to the provider, and use Test connection.
   Local providers such as Ollama and LM Studio do not require an API key.
 - **The page adapter breaks.** Gemini changes its DOM regularly. Open Command Center > About and
