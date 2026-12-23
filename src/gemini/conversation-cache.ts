@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser';
-import type { ConversationSummary } from '@/types/conversation';
+import type { ConversationRouteKind, ConversationSummary } from '@/types/conversation';
 import { currentAccountKey } from './navigation';
 
 /**
@@ -13,12 +13,22 @@ const FLUSH_DELAY_MS = 800;
 const TOUCH_INTERVAL_MS = 60_000;
 const ACCOUNT_KEY = /^(?:default|[ub]\/\d+)$/;
 
+export interface CachedConversationRoute {
+  account?: string;
+  routeKind?: ConversationRouteKind;
+  gemId?: string;
+}
+
 interface CachedConversation {
   id: string;
   title: string;
   lastSeen: number;
   /** Absent on entries written before account scoping was introduced. */
   account?: string;
+  /** Absent on legacy entries written before route metadata was tracked. */
+  routeKind?: ConversationRouteKind;
+  /** Gem identifier when `routeKind === 'gem'`. */
+  gemId?: string;
 }
 
 type ConversationCache = Record<string, CachedConversation>;
@@ -46,12 +56,24 @@ function isCachedConversation(value: unknown): value is CachedConversation {
     typeof entry.title === 'string' &&
     typeof entry.lastSeen === 'number' &&
     Number.isFinite(entry.lastSeen) &&
-    (entry.account === undefined || typeof entry.account === 'string')
+    (entry.account === undefined || typeof entry.account === 'string') &&
+    (entry.routeKind === undefined || typeof entry.routeKind === 'string') &&
+    (entry.gemId === undefined || typeof entry.gemId === 'string')
   );
 }
 
 function normalizeAccount(account: unknown): string | undefined {
   return typeof account === 'string' && ACCOUNT_KEY.test(account) ? account : undefined;
+}
+
+function normalizeRouteKind(routeKind: unknown): ConversationRouteKind | undefined {
+  return routeKind === 'app' || routeKind === 'gem' || routeKind === 'share'
+    ? routeKind
+    : undefined;
+}
+
+function normalizeGemId(gemId: unknown): string | undefined {
+  return typeof gemId === 'string' && gemId.length > 0 ? gemId : undefined;
 }
 
 function readRecord(raw: unknown): ConversationCache {
@@ -60,9 +82,16 @@ function readRecord(raw: unknown): ConversationCache {
   for (const [id, value] of Object.entries(raw)) {
     if (!isCachedConversation(value) || value.id !== id) continue;
     const account = normalizeAccount(value.account);
-    entries[id] = account
-      ? { id: value.id, title: value.title, lastSeen: value.lastSeen, account }
-      : { id: value.id, title: value.title, lastSeen: value.lastSeen };
+    const routeKind = normalizeRouteKind(value.routeKind);
+    const gemId = routeKind === 'gem' ? normalizeGemId(value.gemId) : undefined;
+    entries[id] = {
+      id: value.id,
+      title: value.title,
+      lastSeen: value.lastSeen,
+      ...(account ? { account } : {}),
+      ...(routeKind ? { routeKind } : {}),
+      ...(gemId ? { gemId } : {}),
+    };
   }
   return entries;
 }
@@ -166,13 +195,26 @@ export async function rememberConversations(
     if (!nextTitle) continue;
     // Seeing an entry live proves which account owns it, including legacy rows
     // written before accounts were tracked.
+    const itemRouteKind = normalizeRouteKind(item.routeKind);
+    const itemGemId = normalizeGemId(item.gizmoId);
+    const nextRouteKind = itemRouteKind ?? (itemGemId ? 'gem' : existing?.routeKind);
+    const nextGemId = nextRouteKind === 'gem' ? (itemGemId ?? existing?.gemId) : undefined;
     if (
       !existing ||
       existing.title !== nextTitle ||
       existing.account !== account ||
+      existing.routeKind !== nextRouteKind ||
+      existing.gemId !== nextGemId ||
       now - existing.lastSeen >= TOUCH_INTERVAL_MS
     ) {
-      entries[item.id] = { id: item.id, title: nextTitle, lastSeen: now, account };
+      entries[item.id] = {
+        id: item.id,
+        title: nextTitle,
+        lastSeen: now,
+        account,
+        ...(nextRouteKind ? { routeKind: nextRouteKind } : {}),
+        ...(nextGemId ? { gemId: nextGemId } : {}),
+      };
       changed = true;
     }
   }
@@ -196,8 +238,9 @@ export async function cachedConversationSummaries(
       updateTime: null,
       isArchived: false,
       isStarred: false,
-      gizmoId: null,
+      gizmoId: entry.gemId ?? null,
       ...(entry.account ? { account: entry.account } : {}),
+      ...(entry.routeKind ? { routeKind: entry.routeKind } : {}),
     }));
 }
 
@@ -208,6 +251,21 @@ export async function cachedConversationAccount(id: string): Promise<string | un
   return entries[id]?.account;
 }
 
+/** Account and route metadata for a cached conversation; undefined for unknown rows. */
+export async function cachedConversationRoute(
+  id: string,
+): Promise<CachedConversationRoute | undefined> {
+  if (!id) return undefined;
+  const entries = await loadCache();
+  const entry = entries[id];
+  if (!entry) return undefined;
+  return {
+    ...(entry.account ? { account: entry.account } : {}),
+    ...(entry.routeKind ? { routeKind: entry.routeKind } : {}),
+    ...(entry.gemId ? { gemId: entry.gemId } : {}),
+  };
+}
+
 export function splitLiveAndCachedSummaries(
   live: readonly ConversationSummary[],
   cached: readonly ConversationSummary[],
@@ -216,9 +274,26 @@ export function splitLiveAndCachedSummaries(
   const seen = new Set<string>();
   const hydratedLive = live.map((item) => {
     seen.add(item.id);
-    if (item.title) return item;
     const fallback = cachedById.get(item.id);
-    return fallback?.title ? { ...item, title: fallback.title } : item;
+    if (!fallback) return item;
+    const nextTitle = item.title || fallback.title;
+    const nextRouteKind = item.routeKind ?? fallback.routeKind;
+    const nextGizmoId =
+      item.gizmoId ??
+      (nextRouteKind && nextRouteKind !== 'gem' ? null : (fallback.gizmoId ?? null));
+    if (
+      nextTitle === item.title &&
+      nextRouteKind === item.routeKind &&
+      nextGizmoId === item.gizmoId
+    ) {
+      return item;
+    }
+    return {
+      ...item,
+      title: nextTitle,
+      gizmoId: nextGizmoId,
+      ...(nextRouteKind ? { routeKind: nextRouteKind } : {}),
+    };
   });
   const cachedOnly: ConversationSummary[] = [];
   for (const item of cached) {

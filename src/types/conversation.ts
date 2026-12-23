@@ -1,5 +1,7 @@
 import type { MessageRole } from '@/data/schema';
 
+export type ConversationRouteKind = 'app' | 'gem' | 'share';
+
 export interface ConversationSummary {
   id: string;
   title: string;
@@ -8,6 +10,8 @@ export interface ConversationSummary {
   isArchived: boolean;
   isStarred: boolean;
   gizmoId: string | null;
+  /** Route kind (`app`, `gem`, or `share`); absent on legacy cache rows or jslog-only rows. */
+  routeKind?: ConversationRouteKind;
   /** Gemini account key (`default`, `u/<n>`, or `b/<n>`); absent on legacy cache rows. */
   account?: string;
 }

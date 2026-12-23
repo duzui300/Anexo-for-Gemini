@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { setComposerText } from '@/gemini/composer';
 import { buildConversationUrl, buildConversationUrlForAccount } from '@/gemini/navigation';
+import { parseConversationRoute } from '@/gemini/selectors';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { UiSettings } from '@/data/schema';
 import { mergeConversationSummaries } from '@/domain/conversation-list';
@@ -152,8 +153,15 @@ export function CommandPalette() {
         label: t('palette.copyLink'),
         icon: Link2,
         run: () => {
+          const activeRoute = parseConversationRoute(location.pathname);
+          const route = activeRoute?.id === currentConversationId ? activeRoute : undefined;
           void navigator.clipboard
-            .writeText(new URL(buildConversationUrl(currentConversationId), location.origin).href)
+            .writeText(
+              new URL(
+                buildConversationUrl(currentConversationId, location.pathname, route),
+                location.origin,
+              ).href,
+            )
             .then(() =>
               showToast({ message: t('toast.linkCopied'), tone: 'success', durationMs: 2200 }),
             )
@@ -248,7 +256,10 @@ export function CommandPalette() {
       run: () => {
         if (conversation.id === currentConversationId) return;
         window.location.assign(
-          buildConversationUrlForAccount(conversation.id, conversation.account),
+          buildConversationUrlForAccount(conversation.id, conversation.account, {
+            routeKind: conversation.routeKind,
+            gemId: conversation.gizmoId,
+          }),
         );
       },
     }));

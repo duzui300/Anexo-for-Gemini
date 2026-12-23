@@ -267,7 +267,10 @@ export function ConversationSection({
     try {
       await navigator.clipboard.writeText(
         new URL(
-          buildConversationUrlForAccount(conversation.id, conversation.account),
+          buildConversationUrlForAccount(conversation.id, conversation.account, {
+            routeKind: conversation.routeKind,
+            gemId: conversation.gizmoId,
+          }),
           location.origin,
         ).href,
       );
@@ -419,7 +422,10 @@ export function ConversationSection({
                   ) : null}
                   <a
                     className="ax-conv-row__link"
-                    href={buildConversationUrlForAccount(conversation.id, conversation.account)}
+                    href={buildConversationUrlForAccount(conversation.id, conversation.account, {
+                      routeKind: conversation.routeKind,
+                      gemId: conversation.gizmoId,
+                    })}
                   >
                     {assigned ? (
                       <span

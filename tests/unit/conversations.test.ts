@@ -327,6 +327,88 @@ describe('listConversationPage', () => {
     const items = await listConversations();
     expect(items[0]?.title).toBe('Gemini page title');
   });
+
+  it('scrapes /gem/<gemId>/<id> and /share/<id> sidebar anchors with route metadata', async () => {
+    setPath('/u/1/app/cccccccccccccccc');
+    document.body.innerHTML = `
+      <bard-sidenav>
+        <div class="chat-history">
+          <a href="/u/1/gem/writer-gem/gemchat111111111">Gem anchor chat</a>
+          <a href="/u/1/share/sharechat2222222">Shared anchor chat</a>
+          <div class="conversation" jslog='["c_gemrow3333333333"]'>
+            <a href="/u/1/gem/coder-gem/gemrow3333333333">
+              <span class="conversation-title">Gem row with anchor</span>
+            </a>
+          </div>
+          <div class="conversation" jslog='["c_jslogonly4444444"]'>
+            <span class="conversation-title">Jslog only row</span>
+          </div>
+        </div>
+      </bard-sidenav>
+    `;
+
+    const items = await listConversations();
+    expect(items.find((item) => item.id === 'gemchat111111111')).toMatchObject({
+      title: 'Gem anchor chat',
+      routeKind: 'gem',
+      gizmoId: 'writer-gem',
+      account: 'u/1',
+    });
+    expect(items.find((item) => item.id === 'sharechat2222222')).toMatchObject({
+      title: 'Shared anchor chat',
+      routeKind: 'share',
+      gizmoId: null,
+      account: 'u/1',
+    });
+    expect(items.find((item) => item.id === 'gemrow3333333333')).toMatchObject({
+      title: 'Gem row with anchor',
+      routeKind: 'gem',
+      gizmoId: 'coder-gem',
+      account: 'u/1',
+    });
+    const jslogOnly = items.find((item) => item.id === 'jslogonly4444444');
+    expect(jslogOnly?.routeKind).toBeUndefined();
+    expect(jslogOnly?.gizmoId).toBeNull();
+  });
+
+  it('captures routeKind and gizmoId from the active Gem or Share page URL', async () => {
+    setPath('/u/1/gem/research-gem/activegem1111111');
+    renderCurrentSidebar();
+    renderTurn('activegem1111111', 'Gem prompt', 'Gem answer');
+
+    const gemItems = await listConversations();
+    expect(gemItems[0]).toMatchObject({
+      id: 'activegem1111111',
+      title: 'Gem prompt',
+      routeKind: 'gem',
+      gizmoId: 'research-gem',
+      account: 'u/1',
+    });
+
+    // Also enriches a matching jslog-only sidebar row with the active page route.
+    document.body.innerHTML = '';
+    setPath('/b/0/gem/brand-gem/aaaaaaaaaaaaaaaa');
+    renderCurrentSidebar();
+    const enriched = await listConversations();
+    expect(enriched.find((item) => item.id === 'aaaaaaaaaaaaaaaa')).toMatchObject({
+      title: 'First chat',
+      routeKind: 'gem',
+      gizmoId: 'brand-gem',
+      account: 'b/0',
+    });
+
+    document.body.innerHTML = '';
+    setPath('/share/activeshare22222');
+    renderTurn('activeshare22222', 'Shared prompt', 'Shared answer');
+    const shareItems = await listConversations();
+    expect(shareItems[0]).toMatchObject({
+      id: 'activeshare22222',
+      title: 'Shared prompt',
+      routeKind: 'share',
+      gizmoId: null,
+      account: 'default',
+    });
+  });
 });
 
 describe('searchConversationPage', () => {

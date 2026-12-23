@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { cachedConversationAccount } from '@/gemini/conversation-cache';
+import { cachedConversationRoute } from '@/gemini/conversation-cache';
 import { buildConversationUrlForAccount } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { useConversationDetail } from '@/features/conversations/hooks';
@@ -201,11 +201,9 @@ export function NotesPanel() {
         role: note.role,
       } satisfies PendingJump),
     );
+    const cachedRoute = await cachedConversationRoute(note.conversationId);
     window.location.assign(
-      buildConversationUrlForAccount(
-        note.conversationId,
-        await cachedConversationAccount(note.conversationId),
-      ),
+      buildConversationUrlForAccount(note.conversationId, cachedRoute?.account, cachedRoute),
     );
   };
 

@@ -1,4 +1,11 @@
+import type { ConversationRouteKind } from '@/types/conversation';
+
 export type LocationChangeHandler = (next: URL, previous: URL) => void;
+
+export interface ConversationUrlRoute {
+  routeKind?: ConversationRouteKind;
+  gemId?: string | null;
+}
 
 /** Account key for the active Gemini path: `default`, `u/<n>`, or `b/<n>`. */
 export function accountKeyFromPath(pathname: string = location.pathname): string {
@@ -21,13 +28,25 @@ export function accountPrefix(pathname: string = location.pathname): string {
   return accountPrefixFor(accountKeyFromPath(pathname));
 }
 
+function conversationPath(id: string, route?: ConversationUrlRoute | null): string {
+  const encodedId = encodeURIComponent(id);
+  if (route?.routeKind === 'gem' && route.gemId) {
+    return `/gem/${encodeURIComponent(route.gemId)}/${encodedId}`;
+  }
+  if (route?.routeKind === 'share') {
+    return `/share/${encodedId}`;
+  }
+  return `/app/${encodedId}`;
+}
+
 export function buildConversationUrl(
   id?: string | null,
   pathname: string = location.pathname,
+  route?: ConversationUrlRoute | null,
 ): string {
   const prefix = accountPrefix(pathname);
   if (!id) return `${prefix}/app`;
-  return `${prefix}/app/${encodeURIComponent(id)}`;
+  return `${prefix}${conversationPath(id, route)}`;
 }
 
 /**
@@ -37,13 +56,14 @@ export function buildConversationUrl(
 export function buildConversationUrlForAccount(
   id?: string | null,
   account?: string | null,
+  route?: ConversationUrlRoute | null,
 ): string {
   const prefix =
     account === undefined || account === null
       ? accountPrefix(location.pathname)
       : accountPrefixFor(account);
   if (!id) return `${prefix}/app`;
-  return `${prefix}/app/${encodeURIComponent(id)}`;
+  return `${prefix}${conversationPath(id, route)}`;
 }
 
 const listeners = new Set<LocationChangeHandler>();

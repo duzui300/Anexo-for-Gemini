@@ -31,6 +31,7 @@ vi.mock('wxt/browser', () => ({
 
 import {
   cachedConversationAccount,
+  cachedConversationRoute,
   cachedConversationSummaries,
   clearConversationCache,
   forgetConversations,
@@ -80,6 +81,28 @@ describe('mergeCachedSummaries', () => {
     expect(merged.map((item) => item.id)).toEqual(['a', 'b']);
     expect(merged[0]?.title).toBe('Cached A');
     expect(merged[1]?.title).toBe('Live B');
+  });
+
+  it('preserves cached routeKind and gizmoId when live rows have only jslog', () => {
+    const live = [summary('gem-chat', 'Gem Live'), summary('share-chat', 'Share Live')];
+    const cached: ConversationSummary[] = [
+      { ...summary('gem-chat', 'Gem Cached'), routeKind: 'gem', gizmoId: 'my-gem' },
+      { ...summary('share-chat', 'Share Cached'), routeKind: 'share', gizmoId: null },
+    ];
+
+    const merged = mergeCachedSummaries(live, cached);
+    expect(merged[0]).toMatchObject({
+      id: 'gem-chat',
+      title: 'Gem Live',
+      routeKind: 'gem',
+      gizmoId: 'my-gem',
+    });
+    expect(merged[1]).toMatchObject({
+      id: 'share-chat',
+      title: 'Share Live',
+      routeKind: 'share',
+      gizmoId: null,
+    });
   });
 });
 
@@ -272,5 +295,78 @@ describe('account-scoped conversation cache', () => {
     }
     expect(accountCounts).toEqual({ 'u/0': 500, 'u/1': 1 });
     expect(stored.b0).toMatchObject({ id: 'b0', account: 'u/1' });
+  });
+
+  it('persists, validates, and preserves Gem and Share route metadata across jslog-only updates', async () => {
+    vi.useFakeTimers();
+    seedStorage({
+      'anexo:gemini-conversation-cache': {
+        legacy: { id: 'legacy', title: 'Legacy chat', lastSeen: 1000 },
+        invalid: {
+          id: 'invalid',
+          title: 'Invalid route',
+          lastSeen: 1500,
+          account: 'u/0',
+          routeKind: 'unknown',
+          gemId: 'ignored',
+        },
+        appWithGem: {
+          id: 'appWithGem',
+          title: 'App with stray gem',
+          lastSeen: 1600,
+          account: 'u/0',
+          routeKind: 'app',
+          gemId: 'stray',
+        },
+      },
+    });
+
+    expect(await cachedConversationRoute('legacy')).toEqual({});
+    expect(await cachedConversationRoute('missing')).toBeUndefined();
+    expect(await cachedConversationRoute('invalid')).toEqual({ account: 'u/0' });
+    expect(await cachedConversationRoute('appWithGem')).toEqual({
+      account: 'u/0',
+      routeKind: 'app',
+    });
+
+    await rememberConversations(
+      [
+        { ...summary('gem1', 'Gem Chat'), routeKind: 'gem', gizmoId: 'gem-alpha' },
+        { ...summary('share1', 'Shared Chat'), routeKind: 'share', gizmoId: null },
+      ],
+      'u/1',
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(await cachedConversationRoute('gem1')).toEqual({
+      account: 'u/1',
+      routeKind: 'gem',
+      gemId: 'gem-alpha',
+    });
+    expect(await cachedConversationRoute('share1')).toEqual({
+      account: 'u/1',
+      routeKind: 'share',
+    });
+
+    // A later jslog-only scrape (without routeKind or gizmoId) must not wipe cached route metadata.
+    await rememberConversations([summary('gem1', 'Gem Chat Renamed')], 'u/1');
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(await cachedConversationRoute('gem1')).toEqual({
+      account: 'u/1',
+      routeKind: 'gem',
+      gemId: 'gem-alpha',
+    });
+    const summaries = await cachedConversationSummaries('u/1');
+    expect(summaries.find((item) => item.id === 'gem1')).toMatchObject({
+      title: 'Gem Chat Renamed',
+      routeKind: 'gem',
+      gizmoId: 'gem-alpha',
+    });
+    expect(summaries.find((item) => item.id === 'share1')).toMatchObject({
+      title: 'Shared Chat',
+      routeKind: 'share',
+      gizmoId: null,
+    });
   });
 });

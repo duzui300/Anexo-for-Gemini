@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Map as MapIcon, Trash2 } from 'lucide-react';
-import { cachedConversationAccount } from '@/gemini/conversation-cache';
+import { cachedConversationRoute } from '@/gemini/conversation-cache';
 import { buildConversationUrlForAccount } from '@/gemini/navigation';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import { useConversationDetail } from '@/features/conversations/hooks';
@@ -78,11 +78,9 @@ export function BookmarksPanel() {
         role: bookmark.role,
       } satisfies PendingJump),
     );
+    const cachedRoute = await cachedConversationRoute(bookmark.conversationId);
     window.location.assign(
-      buildConversationUrlForAccount(
-        bookmark.conversationId,
-        await cachedConversationAccount(bookmark.conversationId),
-      ),
+      buildConversationUrlForAccount(bookmark.conversationId, cachedRoute?.account, cachedRoute),
     );
   };
 

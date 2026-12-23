@@ -1,3 +1,4 @@
+import type { ConversationRouteKind } from '@/types/conversation';
 import { getParsedHistoryRows } from './history-status';
 
 const COMPOSER_REGION_SELECTORS = [
@@ -225,22 +226,45 @@ function decodeId(raw: string): string | null {
   return id.length > 0 ? id : null;
 }
 
+export interface ConversationRoute {
+  id: string;
+  routeKind: ConversationRouteKind;
+  gemId?: string;
+}
+
 /**
  * Gemini conversation URLs are `/app/<id>`, `/u/<n>/app/<id>`, `/b/<n>/app/<id>`,
  * `/gem/<gemId>/<id>`, or `/share/<id>`. `/app` and `/app/` are new chats.
  */
-export function getConversationId(url: string = location.href): string | null {
+export function parseConversationRoute(url: string = location.href): ConversationRoute | null {
   try {
     const base = typeof location === 'undefined' ? 'https://gemini.google.com/' : location.href;
     const parsed = new URL(url, base);
     const match = parsed.pathname.match(
-      /^(?:\/[ub]\/\d+)?\/(?:app\/([^/]+)|gem\/[^/]+\/([^/]+)|share\/([^/]+))\/?$/,
+      /^(?:\/[ub]\/\d+)?\/(?:app\/([^/]+)|gem\/([^/]+)\/([^/]+)|share\/([^/]+))\/?$/,
     );
-    const raw = match?.[1] ?? match?.[2] ?? match?.[3];
-    return raw ? decodeId(raw) : null;
+    if (!match) return null;
+    if (match[1]) {
+      const id = decodeId(match[1]);
+      return id ? { id, routeKind: 'app' } : null;
+    }
+    if (match[2] && match[3]) {
+      const gemId = decodeId(match[2]);
+      const id = decodeId(match[3]);
+      return id && gemId ? { id, routeKind: 'gem', gemId } : null;
+    }
+    if (match[4]) {
+      const id = decodeId(match[4]);
+      return id ? { id, routeKind: 'share' } : null;
+    }
+    return null;
   } catch {
     return null;
   }
+}
+
+export function getConversationId(url: string = location.href): string | null {
+  return parseConversationRoute(url)?.id ?? null;
 }
 
 export function getMessageNodes(root: ParentNode = document): HTMLElement[] {

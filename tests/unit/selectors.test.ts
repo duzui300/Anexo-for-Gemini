@@ -14,6 +14,7 @@ import {
   getStopButton,
   getTurnIndex,
   hasNativeConversationActions,
+  parseConversationRoute,
   probeCapabilities,
 } from '../../src/gemini/selectors';
 
@@ -81,6 +82,32 @@ describe('getConversationId', () => {
     );
     expect(getConversationId('https://gemini.google.com/gem/my-gem/abc123')).toBe('abc123');
     expect(getConversationId('https://gemini.google.com/u/1/gem/my-gem/abc123/')).toBe('abc123');
+  });
+
+  it('parses route kind and gemId via parseConversationRoute', () => {
+    expect(parseConversationRoute('https://gemini.google.com/app/abc123')).toEqual({
+      id: 'abc123',
+      routeKind: 'app',
+    });
+    expect(parseConversationRoute('https://gemini.google.com/u/1/gem/my-gem/abc123/')).toEqual({
+      id: 'abc123',
+      routeKind: 'gem',
+      gemId: 'my-gem',
+    });
+    expect(parseConversationRoute('/b/0/gem/gem%2F1/chat%2F2')).toEqual({
+      id: 'chat/2',
+      routeKind: 'gem',
+      gemId: 'gem/1',
+    });
+    expect(parseConversationRoute('https://gemini.google.com/share/shared789')).toEqual({
+      id: 'shared789',
+      routeKind: 'share',
+    });
+    expect(parseConversationRoute('/u/2/share/shared%2F1/')).toEqual({
+      id: 'shared/1',
+      routeKind: 'share',
+    });
+    expect(parseConversationRoute('https://gemini.google.com/app')).toBeNull();
   });
 });
 
