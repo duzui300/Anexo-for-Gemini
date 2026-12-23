@@ -1,12 +1,21 @@
-import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-
-const EXTENSION_PATH = resolve(process.cwd(), '.output/chrome-mv3');
-const GEMINI_PAGE = 'https://gemini.google.com/app/conv-1?theme=dark&clean=1';
-const MOCK_PROVIDER = 'http://127.0.0.1:11435';
-// The fixture runs in Gemini's dark theme, so the jump uses the dark accent.
-const JUMP_FLASH = 'rgb(168, 199, 250)';
+import {
+  closeCommandCenter,
+  expectJumpFlash,
+  extensionId as getExtensionId,
+  GEMINI_PAGE,
+  lastMockRequest,
+  launchExtensionContext,
+  newGeminiPage as openGeminiPage,
+  openCommandCenter,
+  openRailTab,
+  openSidebar,
+  setProviderModel as setExtensionProviderModel,
+  settingToggle,
+  type NewGeminiPageOptions,
+} from './helpers';
 
 // Conversation menu items that Gemini's DOM adapter cannot provide. They must
 // never render, while folder rename/delete stay available as local folder tools.
@@ -18,176 +27,23 @@ const NATIVE_MUTATION_GLOBAL =
   /^\s*(star|unstar|star chat|archive|unarchive|archive chat|delete chat)\s*$/i;
 
 let context: BrowserContext;
-let fixtureHtml = '';
 
-async function installRoutes(target: BrowserContext): Promise<void> {
-  fixtureHtml = await readFile(resolve(process.cwd(), 'tests/fixtures/gemini/page.html'), 'utf8');
-
-  await target.route('https://gemini.google.com/**', async (route) => {
-    if (route.request().resourceType() === 'document') {
-      await route.fulfill({
-        status: 200,
-        contentType: 'text/html; charset=utf-8',
-        body: fixtureHtml,
-      });
-      return;
-    }
-    await route.fulfill({ status: 200, body: '' });
-  });
-}
-
-async function expectJumpFlash(page: Page, selector: string): Promise<void> {
-  await expect
-    .poll(
-      () =>
-        page.evaluate((target) => {
-          const node = document.querySelector(target);
-          if (!node) return null;
-          const turn = node.closest(
-            '.conversation-container, declared-route-island-page section, [data-test-id="user-query"], [data-testid="user-query"], [data-test-id="model-response"], [data-testid="model-response"]',
-          );
-          const candidates = [
-            node,
-            turn,
-            ...node.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table'),
-          ].filter((element): element is Element => element !== null);
-          const flashed = candidates.find((element) => {
-            const style = getComputedStyle(element);
-            return (
-              style.outlineStyle !== 'none' &&
-              style.outlineColor !== 'rgba(0, 0, 0, 0)' &&
-              style.outlineColor !== 'rgb(0, 0, 0)'
-            );
-          });
-          return flashed ? getComputedStyle(flashed).outlineColor : null;
-        }, selector),
-      { timeout: 3_000 },
-    )
-    .toBe(JUMP_FLASH);
-}
-
-async function openSidebar(page: Page): Promise<void> {
-  const panel = page.locator('#anexo-sidebar-host .ax-sidebar');
-  if (!(await panel.isVisible().catch(() => false))) {
-    await page.locator('#anexo-sidebar-host .ax-sidebar-launcher').click();
-  }
-  await expect(panel).toBeVisible({ timeout: 20_000 });
-}
-
-async function openRailTab(page: Page, index: number, tab: string): Promise<void> {
-  const panel = page.locator('#anexo-rail-host .ax-rail__panel');
-  const openSameTab =
-    (await panel.isVisible().catch(() => false)) &&
-    (await panel.getAttribute('data-tab').catch(() => null)) === tab;
-  if (openSameTab) return;
-  await page.locator('#anexo-rail-host .ax-whisker-tab').nth(index).click();
-  await expect(panel).toBeVisible();
-  await expect(panel).toHaveAttribute('data-tab', tab);
-}
-
-async function openCommandCenter(page: Page): Promise<void> {
-  const railPanel = page.locator('#anexo-rail-host .ax-rail__panel');
-  if (!(await railPanel.isVisible().catch(() => false))) {
-    await page.locator('#anexo-rail-host .ax-whisker-tab').first().click();
-  }
-  const railButton = page
-    .locator('#anexo-rail-host .ax-rail__footer')
-    .getByRole('button', { name: 'Open Command Center' });
-  if (await railButton.isVisible().catch(() => false)) {
-    await railButton.click();
-  } else {
-    await page
-      .locator('#anexo-sidebar-host .ax-sidebar')
-      .getByRole('button', { name: 'Open Command Center' })
-      .click();
-  }
-  await expect(page.locator('#anexo-overlay-host .ax-command')).toBeVisible();
-}
-
-async function closeCommandCenter(page: Page): Promise<void> {
-  await page
-    .locator('#anexo-overlay-host .ax-command__header')
-    .getByRole('button', { name: 'Close' })
-    .click();
-  await expect(page.locator('#anexo-overlay-host .ax-command')).toBeHidden();
-}
-
-function settingToggle(page: Page, label: string) {
-  return page
-    .locator('#anexo-overlay-host .ax-setting-row')
-    .filter({
-      has: page.locator('.ax-setting-label', { hasText: new RegExp(`^${label}$`) }),
-    })
-    .first()
-    .getByRole('switch');
-}
-
-async function clearConversationCache(): Promise<void> {
-  const [worker] = context.serviceWorkers();
-  if (!worker) return;
-  await worker
-    .evaluate(() => {
-      const api = (
-        globalThis as unknown as {
-          chrome: { storage: { local: { remove: (key: string) => Promise<void> } } };
-        }
-      ).chrome;
-      return api.storage.local.remove('anexo:gemini-conversation-cache');
-    })
-    .catch(() => {});
-}
-
-async function newGeminiPage(options: { openSidebar?: boolean; url?: string } = {}): Promise<Page> {
-  // Tests share one extension profile; drop cached titles from prior tests.
-  await clearConversationCache();
-  const page = await context.newPage();
-  await page.goto(options.url ?? GEMINI_PAGE, { waitUntil: 'domcontentloaded' });
-  if (options.openSidebar !== false) await openSidebar(page);
-  return page;
+function newGeminiPage(options: NewGeminiPageOptions = {}): Promise<Page> {
+  return openGeminiPage(context, options);
 }
 
 function extensionId(): string {
-  const [worker] = context.serviceWorkers();
-  expect(worker).toBeDefined();
-  return new URL(worker!.url()).host;
+  return getExtensionId(context);
 }
 
-async function setProviderModel(id: string, model: string): Promise<void> {
-  const options = await context.newPage();
-  await options.goto(`chrome-extension://${id}/options.html`, { waitUntil: 'load' });
-  await expect(options.getByRole('heading', { name: 'Anexo for Gemini settings' })).toBeVisible();
-  await options.getByPlaceholder('gpt-5', { exact: true }).fill(model);
-  await options.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(options.locator('.ax-badge').filter({ hasText: 'Saved' })).toBeVisible();
-  await options.close();
-}
-
-async function lastMockRequest(): Promise<Record<string, unknown>> {
-  const response = await fetch(`${MOCK_PROVIDER}/v1/_last`);
-  return (await response.json()) as Record<string, unknown>;
+function setProviderModel(id: string, model: string): Promise<void> {
+  return setExtensionProviderModel(context, id, model);
 }
 
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
-  const userDataDir = resolve(process.cwd(), 'test-results', `anexo-gemini-${Date.now()}`);
-  context = await chromium.launchPersistentContext(userDataDir, {
-    headless: false,
-    viewport: { width: 1440, height: 900 },
-    args: [
-      `--disable-extensions-except=${EXTENSION_PATH}`,
-      `--load-extension=${EXTENSION_PATH}`,
-      '--disable-features=DisableLoadExtensionCommandLineSwitch',
-      '--no-first-run',
-      '--no-default-browser-check',
-    ],
-  });
-
-  await installRoutes(context);
-
-  let [worker] = context.serviceWorkers();
-  if (!worker) worker = await context.waitForEvent('serviceworker', { timeout: 20_000 });
-  expect(worker.url()).toMatch(/^chrome-extension:\/\//);
+  context = await launchExtensionContext('anexo-gemini');
 });
 
 test.afterAll(async () => {
