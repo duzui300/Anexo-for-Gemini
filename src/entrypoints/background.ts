@@ -5,6 +5,7 @@ import { MAX_BATCH_DEPTH, type DbCommand } from '@/data/commands';
 import { dispatchCommand, getDb, initDb } from '@/data/db-service';
 import { log } from '@/platform/logger';
 import { registerRequestHandler } from '@/platform/messaging';
+import { restrictSessionSecretAccess } from '@/platform/secrets';
 
 function resetsDb(command: DbCommand | null | undefined, depth = 0): boolean {
   if (!command || typeof command !== 'object') return false;
@@ -40,6 +41,9 @@ function changesAiSettings(command: DbCommand | null | undefined, depth = 0): bo
 }
 
 export default defineBackground(() => {
+  void restrictSessionSecretAccess().catch((error) =>
+    log.error('Failed to restrict session secret access level', error),
+  );
   void initDb().catch((error) => log.error('Failed to initialize Anexo data', error));
   registerAiPort();
 

@@ -64,19 +64,39 @@ async function deleteDeviceKey(): Promise<void> {
 
 export type KeyStorage = 'device' | 'session';
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function restrictSessionSecretAccess(): Promise<void> {
+  await browser.storage?.session?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+}
+
 export async function saveApiKey(key: string, storage: KeyStorage): Promise<void> {
   const trimmed = key.trim();
   if (!trimmed) throw new Error('API key cannot be empty');
 
   if (storage === 'session') {
-    await browser.storage.session.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+    await restrictSessionSecretAccess();
     await browser.storage.session.set({ [SESSION_SECRET_KEY]: trimmed });
-    await deleteDeviceKey().catch(() => {});
+    const [cleanup] = await Promise.allSettled([deleteDeviceKey()]);
+    if (cleanup.status === 'rejected') {
+      throw new Error(
+        `Saved API key to session storage, but cleanup of previous device storage failed (${errorMessage(cleanup.reason)}). Retry clearing the key.`,
+      );
+    }
     return;
   }
 
   await writeDeviceKey(trimmed);
-  await browser.storage.session.remove(SESSION_SECRET_KEY).catch(() => {});
+  const [cleanup] = await Promise.allSettled([
+    Promise.resolve().then(() => browser.storage.session.remove(SESSION_SECRET_KEY)),
+  ]);
+  if (cleanup.status === 'rejected') {
+    throw new Error(
+      `Saved API key to device storage, but cleanup of previous session storage failed (${errorMessage(cleanup.reason)}). Retry clearing the key.`,
+    );
+  }
 }
 
 export async function getApiKey(storage: KeyStorage): Promise<string | null> {
@@ -97,8 +117,20 @@ export async function hasApiKey(storage: KeyStorage): Promise<boolean> {
 }
 
 export async function clearApiKey(): Promise<void> {
-  await deleteDeviceKey().catch(() => {});
-  await browser.storage.session.remove(SESSION_SECRET_KEY).catch(() => {});
+  const [deviceResult, sessionResult] = await Promise.allSettled([
+    deleteDeviceKey(),
+    Promise.resolve().then(() => browser.storage.session.remove(SESSION_SECRET_KEY)),
+  ]);
+  const failures: string[] = [];
+  if (deviceResult.status === 'rejected') {
+    failures.push(`device storage: ${errorMessage(deviceResult.reason)}`);
+  }
+  if (sessionResult.status === 'rejected') {
+    failures.push(`session storage: ${errorMessage(sessionResult.reason)}`);
+  }
+  if (failures.length > 0) {
+    throw new Error(`Failed to clear API key (${failures.join('; ')})`);
+  }
 }
 
 export function apiKeyHint(key: string): string {
