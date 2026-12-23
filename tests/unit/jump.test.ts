@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { jumpToMessage } from '@/app/rail/jump';
+import { findRange, findTarget, jumpToMessage } from '@/app/rail/jump';
 
 function makeRect(top: number, height: number, width = 400): DOMRect {
   return {
@@ -833,6 +833,116 @@ describe('jumpToMessage', () => {
       expect(immediateTarget.scrollIntoView).toHaveBeenCalled();
       expect(staleTarget.scrollIntoView).not.toHaveBeenCalled();
       expect(staleTarget.style.outline).toBe('');
+    });
+  });
+
+  describe('anchor jump precision and short quotes', () => {
+    it('preserves normalized anchor text in findTarget when findById matches messageId', async () => {
+      document.body.innerHTML = `
+        <chat-window>
+          <infinite-scroller class="chat-history">
+            <div class="conversation-container" id="turn-note">
+              <model-response>
+                <message-content id="message-content-id-r_turn-note">
+                  <div class="markdown">
+                    <p id="p-intro">Opening summary paragraph that should not be flashed.</p>
+                    <p id="p-target">Second paragraph containing the exact saved note passage.</p>
+                  </div>
+                </message-content>
+              </model-response>
+            </div>
+          </infinite-scroller>
+        </chat-window>
+      `;
+
+      const modelNode = document.querySelector<HTMLElement>('model-response')!;
+      const introParagraph = document.getElementById('p-intro')!;
+      const targetParagraph = document.getElementById('p-target')!;
+      const scroller = document.querySelector<HTMLElement>(
+        'chat-window infinite-scroller.chat-history',
+      )!;
+      const scrollToSpy = vi.fn();
+      scroller.scrollTop = 100;
+      mockLayout(scroller, {
+        clientHeight: 600,
+        scrollHeight: 2400,
+        top: 0,
+        height: 600,
+        scrollTo: scrollToSpy,
+      });
+      mockLayout(modelNode, { height: 220 });
+      mockLayout(introParagraph, { top: 120, height: 32 });
+      mockLayout(targetParagraph, { top: 480, height: 32 });
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(makeRect(480, 24));
+
+      const hit = findTarget({
+        messageId: 'turn-note:assistant',
+        index: 0,
+        total: 1,
+        preview: '  Exact   Saved Note Passage  ',
+        role: 'assistant',
+      });
+      expect(hit).toEqual({
+        element: modelNode,
+        text: 'exact saved note passage',
+      });
+
+      const ok = await jumpToMessage({
+        messageId: 'turn-note:assistant',
+        index: 0,
+        total: 1,
+        preview: 'exact saved note passage',
+        role: 'assistant',
+      });
+      expect(ok).toBe(true);
+      expect(scrollToSpy).toHaveBeenCalledWith({ top: 412, behavior: 'smooth' });
+      expect(targetParagraph.style.outline).toContain('2px solid');
+      expect(modelNode.style.outline).toBe('');
+      expect(introParagraph.style.outline).toBe('');
+    });
+
+    it('locates short saved quotes (< 16 chars) in findRange and scrolls to their block on jump', async () => {
+      document.body.innerHTML = `
+        <div class="conversation-container" id="turn-short">
+          <model-response>
+            <div class="markdown">
+              <p id="p-first">First paragraph without the keyword.</p>
+              <p id="p-short">Use <code>useEffect</code> or <span>OK</span> for short anchors.</p>
+            </div>
+          </model-response>
+        </div>
+      `;
+
+      const modelNode = document.querySelector<HTMLElement>('model-response')!;
+      const shortParagraph = document.getElementById('p-short')!;
+      mockLayout(modelNode, { height: 140 });
+      mockLayout(shortParagraph, { top: 260, height: 28 });
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(makeRect(260, 20));
+
+      const shortRange = findRange(modelNode, 'useEffect');
+      expect(shortRange).not.toBeNull();
+      expect(shortRange?.toString()).toBe('useEffect');
+
+      const tinyRange = findRange(modelNode, 'OK');
+      expect(tinyRange).not.toBeNull();
+      expect(tinyRange?.toString()).toBe('OK');
+
+      expect(findRange(modelNode, '   ')).toBeNull();
+
+      const ok = await jumpToMessage({
+        messageId: 'turn-short:assistant',
+        index: 0,
+        total: 1,
+        preview: 'useEffect',
+        role: 'assistant',
+      });
+      expect(ok).toBe(true);
+      expect(shortParagraph.scrollIntoView).toHaveBeenCalledWith({
+        block: 'center',
+        behavior: 'smooth',
+      });
+      expect(shortParagraph.style.outline).toContain('2px solid');
+      expect(modelNode.style.outline).toBe('');
     });
   });
 });

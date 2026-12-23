@@ -43,7 +43,7 @@ function searchable(text: string): string {
 /** A normalized needle that can still be located in the rendered text. */
 function plainNeedle(text: string): string | null {
   const plain = normalize(stripMarkdown(text).replace(/[>|]/g, ' '));
-  return plain.length >= 16 ? plain.slice(0, 100) : null;
+  return plain.length > 0 ? plain.slice(0, 100) : null;
 }
 
 function outermost(elements: HTMLElement[]): HTMLElement[] {
@@ -105,7 +105,7 @@ interface TextCandidate {
   user: boolean;
 }
 
-interface JumpHit {
+export interface JumpHit {
   element: HTMLElement;
   text?: string;
 }
@@ -221,11 +221,14 @@ function findByDirectDomId(messageId: string): HTMLElement | null {
   return document.getElementById(messageId);
 }
 
-function findTarget(target: JumpTarget): JumpHit | null {
+export function findTarget(target: JumpTarget): JumpHit | null {
   if (target.messageId) {
     if (!isSyntheticDomId(target.messageId)) {
       const byId = findById(target.messageId);
-      if (byId) return { element: byId };
+      if (byId) {
+        const text = target.preview ? normalize(target.preview) || undefined : undefined;
+        return { element: byId, text };
+      }
       // The id may have been dropped while the response stayed rendered; a
       // unique text match still lands on the right message.
       if (idAttributesInDom()) return findByText(target, true);
@@ -245,7 +248,10 @@ function findTarget(target: JumpTarget): JumpHit | null {
   return null;
 }
 
-function findRange(root: HTMLElement, needle: string): Range | null {
+export function findRange(root: HTMLElement, rawNeedle: string): Range | null {
+  const exactNeedle = normalize(rawNeedle);
+  if (!exactNeedle) return null;
+
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   let current = walker.nextNode();
@@ -277,15 +283,27 @@ function findRange(root: HTMLElement, needle: string): Range | null {
     }
   }
 
-  const start = haystack.indexOf(needle);
-  if (start < 0) return null;
-  const first = map[start];
-  const last = map[start + needle.length - 1];
-  if (!first || !last) return null;
-  const range = document.createRange();
-  range.setStart(first.node, first.offset);
-  range.setEnd(last.node, Math.min(last.offset + 1, (last.node.nodeValue ?? '').length));
-  return range;
+  const candidates: string[] = [exactNeedle];
+  const stripped = normalize(stripMarkdown(rawNeedle).replace(/[>|]/g, ' '));
+  if (stripped && stripped !== exactNeedle) candidates.push(stripped);
+  if (stripped.length > 100) {
+    const prefix = stripped.slice(0, 100);
+    if (!candidates.includes(prefix)) candidates.push(prefix);
+  }
+
+  for (const needle of candidates) {
+    const start = haystack.indexOf(needle);
+    if (start < 0) continue;
+    const first = map[start];
+    const last = map[start + needle.length - 1];
+    if (!first || !last) continue;
+    const range = document.createRange();
+    range.setStart(first.node, first.offset);
+    range.setEnd(last.node, Math.min(last.offset + 1, (last.node.nodeValue ?? '').length));
+    return range;
+  }
+
+  return null;
 }
 
 interface FlashState {
