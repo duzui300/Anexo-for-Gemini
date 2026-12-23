@@ -46,4 +46,41 @@ describe('conversation context clipping', () => {
     expect(messages[0]?.content).toContain('USER-');
     expect(messages[1]?.content).toBe('ASSISTANT');
   });
+
+  it('omits thinking markdown, UI chrome, and thinking-only turns on Island UI', () => {
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <section data-test-id="user-query">
+          <div data-test-id="user-prompt-content">
+            <p>Summarize the architecture</p>
+            <span data-test-id="user-prompt-collapse-pill">Show less</span>
+          </div>
+          <div data-test-id="user-turn-actions"><span>Edit</span></div>
+        </section>
+        <section data-test-id="model-response">
+          <div data-test-id="spark-thinking-steps">
+            <div class="markdown"><p>Internal chain of thought</p></div>
+          </div>
+          <div class="markdown"><p>Here is the clean summary.</p></div>
+          <div data-test-id="chat-response-action-bar"><span>Copy</span></div>
+        </section>
+        <section data-test-id="user-query">
+          <div data-testid="user-prompt-content"><p>Next question</p></div>
+        </section>
+        <section data-test-id="model-response">
+          <div data-test-id="spark-thinking-steps">
+            <div class="markdown"><p>Streaming thought only</p></div>
+          </div>
+        </section>
+      </declared-route-island-page>
+    `;
+
+    const messages = getConversationContext(4_000);
+
+    expect(messages).toEqual([
+      { role: 'user', content: 'Summarize the architecture' },
+      { role: 'assistant', content: 'Here is the clean summary.' },
+      { role: 'user', content: 'Next question' },
+    ]);
+  });
 });
