@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   accountKeyFromPath,
   accountPrefix,
@@ -6,9 +6,19 @@ import {
   buildConversationUrl,
   buildConversationUrlForAccount,
   currentAccountKey,
+  onLocationChange,
 } from '../../src/gemini/navigation';
 
+function setDocumentHidden(hidden: boolean): void {
+  Object.defineProperty(document, 'hidden', {
+    value: hidden,
+    configurable: true,
+  });
+}
+
 afterEach(() => {
+  setDocumentHidden(false);
+  vi.useRealTimers();
   history.replaceState({}, '', '/');
 });
 
@@ -130,5 +140,78 @@ describe('Gemini account keys', () => {
     expect(buildConversationUrlForAccount(null, 'b/0', { routeKind: 'gem', gemId: 'gem-1' })).toBe(
       '/b/0/app',
     );
+  });
+});
+
+describe('onLocationChange', () => {
+  it('notifies listeners on popstate and wxt:locationchange and stops after unsubscribe', () => {
+    history.replaceState({}, '', '/app/start');
+    const seen: Array<{ next: string; previous: string }> = [];
+    const unsubscribe = onLocationChange((next, previous) => {
+      seen.push({ next: next.pathname, previous: previous.pathname });
+    });
+
+    history.pushState({}, '', '/u/1/app/next');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(seen).toEqual([{ next: '/u/1/app/next', previous: '/app/start' }]);
+
+    history.pushState({}, '', '/gem/g1/chat-2');
+    window.dispatchEvent(new CustomEvent('wxt:locationchange'));
+    expect(seen).toEqual([
+      { next: '/u/1/app/next', previous: '/app/start' },
+      { next: '/gem/g1/chat-2', previous: '/u/1/app/next' },
+    ]);
+
+    // Duplicate event without URL change does not fire again.
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(seen).toHaveLength(2);
+
+    unsubscribe();
+    history.pushState({}, '', '/share/after-unsub');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(seen).toHaveLength(2);
+  });
+
+  it('polls for pushState changes and pauses/resumes polling on visibilitychange', () => {
+    vi.useFakeTimers();
+    history.replaceState({}, '', '/app/initial');
+    const listenerA = vi.fn();
+    const listenerB = vi.fn();
+
+    const unsubA = onLocationChange(listenerA);
+    const unsubB = onLocationChange(listenerB);
+
+    history.pushState({}, '', '/app/polled');
+    vi.advanceTimersByTime(300);
+
+    expect(listenerA).toHaveBeenCalledTimes(1);
+    expect(listenerB).toHaveBeenCalledTimes(1);
+    expect(listenerA.mock.calls[0]?.[0].pathname).toBe('/app/polled');
+    expect(listenerA.mock.calls[0]?.[1].pathname).toBe('/app/initial');
+
+    // Hiding the document stops the interval poll.
+    setDocumentHidden(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    history.pushState({}, '', '/app/while-hidden');
+    vi.advanceTimersByTime(1_000);
+    expect(listenerA).toHaveBeenCalledTimes(1);
+
+    // Becoming visible immediately checks location and resumes polling.
+    setDocumentHidden(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(listenerA).toHaveBeenCalledTimes(2);
+    expect(listenerA.mock.calls[1]?.[0].pathname).toBe('/app/while-hidden');
+
+    unsubA();
+    history.pushState({}, '', '/app/only-b');
+    vi.advanceTimersByTime(300);
+    expect(listenerA).toHaveBeenCalledTimes(2);
+    expect(listenerB).toHaveBeenCalledTimes(3);
+
+    unsubB();
+    history.pushState({}, '', '/app/none');
+    vi.advanceTimersByTime(600);
+    expect(listenerB).toHaveBeenCalledTimes(3);
   });
 });

@@ -395,4 +395,119 @@ describe('listConversationPage live paging, timeouts, and confirmed exhaustion',
     expect(page.status).toBe('ok');
     expect(page.items.map((item) => item.id)).toEqual(['live_overflow_2']);
   });
+
+  it('reveals a collapsed sidebar to scrape history rows and restores collapsed state', async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <bard-sidenav class="collapsed">
+        <button type="button" class="side-nav-sparkle-button" aria-expanded="false">Open</button>
+        <button type="button" jslog="312264;track:click" aria-expanded="true" hidden>Close</button>
+        <div class="chat-history"></div>
+      </bard-sidenav>
+    `;
+    const sidebar = document.querySelector<HTMLElement>('bard-sidenav')!;
+    const expandBtn = sidebar.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+    const closeBtn = sidebar.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!;
+    const list = sidebar.querySelector<HTMLElement>('.chat-history')!;
+
+    let collapsed = true;
+    const rectFor = (width: number, height: number) =>
+      ({ width, height, top: 8, left: 8, right: 8 + width, bottom: 8 + height }) as DOMRect;
+    sidebar.getBoundingClientRect = () => (collapsed ? rectFor(52, 600) : rectFor(288, 600));
+    expandBtn.getBoundingClientRect = () => (collapsed ? rectFor(36, 36) : rectFor(0, 0));
+    closeBtn.getBoundingClientRect = () => (collapsed ? rectFor(0, 0) : rectFor(36, 36));
+
+    const expandSpy = vi.fn(() => {
+      collapsed = false;
+      sidebar.classList.remove('collapsed');
+      expandBtn.hidden = true;
+      closeBtn.hidden = false;
+      window.setTimeout(() => {
+        list.insertAdjacentHTML(
+          'beforeend',
+          rowHtml('revealed_1', 'Revealed chat 1') + rowHtml('revealed_2', 'Revealed chat 2'),
+        );
+      }, 60);
+    });
+    const closeSpy = vi.fn(() => {
+      collapsed = true;
+      sidebar.classList.add('collapsed');
+      expandBtn.hidden = false;
+      closeBtn.hidden = true;
+    });
+    expandBtn.addEventListener('click', expandSpy);
+    closeBtn.addEventListener('click', closeSpy);
+
+    // Concurrent calls share the single in-flight reveal without double-clicking expand.
+    const [pendingA, pendingB] = [
+      listConversationPage({ limit: 20, account: 'u/0' }),
+      listConversationPage({ limit: 20, account: 'u/0' }),
+    ];
+    await vi.advanceTimersByTimeAsync(400);
+    const [pageA, pageB] = await Promise.all([pendingA, pendingB]);
+
+    expect(expandSpy).toHaveBeenCalledTimes(1);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(sidebar.classList.contains('collapsed')).toBe(true);
+    expect(pageA.items.map((item) => item.id)).toEqual(['revealed_1', 'revealed_2']);
+    expect(pageB.items.map((item) => item.id)).toEqual(['revealed_1', 'revealed_2']);
+  });
+
+  it('returns offline and restores the rail when the browser goes offline while expanding for older rows', async () => {
+    vi.useFakeTimers();
+    mockState.store[CACHE_KEY] = {
+      live_1: { id: 'live_1', title: 'Live 1', lastSeen: 3000, account: 'u/0' },
+      cached_1: { id: 'cached_1', title: 'Cached 1', lastSeen: 2000, account: 'u/0' },
+    };
+    document.body.innerHTML = `
+      <bard-sidenav class="collapsed">
+        <button type="button" class="side-nav-sparkle-button" aria-expanded="false">Open</button>
+        <button type="button" jslog="312264;track:click" aria-expanded="true" hidden>Close</button>
+        <div class="chat-history">
+          ${rowHtml('live_1', 'Live 1')}
+        </div>
+      </bard-sidenav>
+    `;
+    const sidebar = document.querySelector<HTMLElement>('bard-sidenav')!;
+    const expandBtn = sidebar.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+    const closeBtn = sidebar.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!;
+
+    let collapsed = true;
+    const rectFor = (width: number, height: number) =>
+      ({ width, height, top: 8, left: 8, right: 8 + width, bottom: 8 + height }) as DOMRect;
+    sidebar.getBoundingClientRect = () => (collapsed ? rectFor(52, 600) : rectFor(288, 600));
+    expandBtn.getBoundingClientRect = () => (collapsed ? rectFor(36, 36) : rectFor(0, 0));
+    closeBtn.getBoundingClientRect = () => (collapsed ? rectFor(0, 0) : rectFor(36, 36));
+
+    expandBtn.addEventListener('click', () => {
+      collapsed = false;
+      sidebar.classList.remove('collapsed');
+      expandBtn.hidden = true;
+      closeBtn.hidden = false;
+      // Network drops right after the rail expands.
+      setOnline(false);
+    });
+    const closeSpy = vi.fn(() => {
+      collapsed = true;
+      sidebar.classList.add('collapsed');
+      expandBtn.hidden = false;
+      closeBtn.hidden = true;
+    });
+    closeBtn.addEventListener('click', closeSpy);
+
+    const onComplete = vi.fn();
+    setOnCompleteHistoryReconciled(onComplete);
+
+    const pending = listConversationPage({ cursor: 'live_1', limit: 20, account: 'u/0' });
+    await vi.advanceTimersByTimeAsync(400);
+    const page = await pending;
+
+    expect(page.status).toBe('offline');
+    expect(page.cursor).toBe('live_1');
+    expect(page.items).toEqual([]);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(sidebar.classList.contains('collapsed')).toBe(true);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toContain('cached_1');
+  });
 });

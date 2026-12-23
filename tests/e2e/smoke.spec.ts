@@ -43,13 +43,23 @@ async function expectJumpFlash(page: Page, selector: string): Promise<void> {
         page.evaluate((target) => {
           const node = document.querySelector(target);
           if (!node) return null;
-          const turn = node.closest('.conversation-container');
-          const colors = [node, turn]
-            .filter((element): element is Element => element !== null)
-            .map((element) => getComputedStyle(element).outlineColor);
-          return (
-            colors.find((color) => color !== 'rgba(0, 0, 0, 0)' && color !== 'rgb(0, 0, 0)') ?? null
+          const turn = node.closest(
+            '.conversation-container, declared-route-island-page section, [data-test-id="user-query"], [data-testid="user-query"], [data-test-id="model-response"], [data-testid="model-response"]',
           );
+          const candidates = [
+            node,
+            turn,
+            ...node.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table'),
+          ].filter((element): element is Element => element !== null);
+          const flashed = candidates.find((element) => {
+            const style = getComputedStyle(element);
+            return (
+              style.outlineStyle !== 'none' &&
+              style.outlineColor !== 'rgba(0, 0, 0, 0)' &&
+              style.outlineColor !== 'rgb(0, 0, 0)'
+            );
+          });
+          return flashed ? getComputedStyle(flashed).outlineColor : null;
         }, selector),
       { timeout: 3_000 },
     )
@@ -1016,6 +1026,123 @@ test('has no timestamps or native conversation mutation controls', async () => {
       page.locator(`#anexo-${host}-host`).getByRole('button', { name: NATIVE_MUTATION_GLOBAL }),
     ).toHaveCount(0);
   }
+
+  await page.close();
+});
+
+test('supports Island UI minimap jumps, non-Quill composer insertion, and organizer indexing', async () => {
+  const page = await newGeminiPage({
+    url: 'https://gemini.google.com/app/conv-1?theme=dark&ui=island',
+  });
+
+  await expect(page.locator('declared-route-island-page')).toBeVisible();
+  await expect(page.locator('rich-textarea')).toHaveCount(0);
+  await expect(page.locator('[data-testid="model-response"] pre code')).toBeVisible();
+
+  const sidebar = page.locator('#anexo-sidebar-host');
+  await expect(sidebar.locator('.ax-conv-row__link')).toHaveCount(3, { timeout: 20_000 });
+  await expect(
+    sidebar
+      .locator('.ax-conv-row__link')
+      .filter({ hasText: 'Designing a local-first bookmark system' }),
+  ).toBeVisible();
+
+  await openRailTab(page, 0, 'minimap');
+  const minimap = page.locator('#anexo-rail-host .ax-minimap');
+  await expect(minimap).toBeVisible();
+  await minimap.getByRole('button', { name: 'Prompts', exact: true }).click();
+  await expect(minimap.locator('.ax-outline-row')).toHaveCount(1, { timeout: 15_000 });
+
+  await minimap.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(minimap.locator('.ax-outline-row')).toHaveCount(2);
+
+  await minimap.locator('.ax-outline-row').first().locator('.ax-outline-row__main').click();
+  await expectJumpFlash(page, '[data-testid="user-query"]');
+
+  await minimap.locator('.ax-outline-row').nth(1).locator('.ax-outline-row__main').click();
+  await expectJumpFlash(page, '[data-testid="model-response"]');
+
+  await openCommandCenter(page);
+  await page.locator('#anexo-overlay-host .ax-nav-item').filter({ hasText: 'Library' }).click();
+  const library = page.locator('#anexo-overlay-host .ax-prompt-library');
+  await expect(library).toBeVisible();
+  await library.getByPlaceholder('e.g. Code review').fill('Island prompt');
+  await library
+    .getByPlaceholder(/Write the prompt/)
+    .fill('Summarize the Island UI changes clearly.');
+  await library.getByRole('button', { name: 'Add prompt' }).click();
+  await expect(
+    library.locator('.ax-prompt-row').filter({ hasText: 'Island prompt' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#anexo-overlay-host .ax-command')).toBeHidden();
+
+  const editor = page.locator('[data-testid="composer"] [contenteditable="true"][role="textbox"]');
+  await expect(editor).toBeVisible();
+  await editor.fill('//');
+  const palette = page.locator('#anexo-overlay-host .ax-prompt-palette');
+  await expect(palette).toBeVisible();
+  await palette.locator('.ax-prompt-palette__item').filter({ hasText: 'Island prompt' }).click();
+  await expect(editor).toContainText('Summarize the Island UI changes clearly.');
+
+  await page.screenshot({
+    path: resolve(process.cwd(), 'test-results/anexo-gemini-island-ui.png'),
+  });
+  await page.close();
+});
+
+test('handles multi-account, Gem, and Share routes in the fixture', async () => {
+  const routes = [
+    { path: '/u/1/app/conv-1', expectedHref: '/u/1/app/conv-1' },
+    { path: '/b/0/app/conv-1', expectedHref: '/b/0/app/conv-1' },
+    { path: '/gem/my-gem/conv-1', expectedHref: '/gem/my-gem/conv-1' },
+    { path: '/share/conv-1', expectedHref: '/share/conv-1' },
+  ];
+
+  for (const { path, expectedHref } of routes) {
+    const page = await newGeminiPage({
+      url: `https://gemini.google.com${path}?theme=dark`,
+    });
+
+    await expect(page.locator('.zero-state')).toHaveCount(0);
+    await expect(page.locator('user-query')).toBeVisible();
+
+    const sidebar = page.locator('#anexo-sidebar-host');
+    await expect(sidebar.locator(`a.ax-conv-row__link[href="${expectedHref}"]`)).toBeVisible({
+      timeout: 20_000,
+    });
+
+    if (path === '/u/1/app/conv-1') {
+      await openRailTab(page, 0, 'minimap');
+      const minimap = page.locator('#anexo-rail-host .ax-minimap');
+      await minimap.getByRole('button', { name: 'Prompts', exact: true }).click();
+      await expect(minimap.locator('.ax-outline-row')).toHaveCount(1, {
+        timeout: 15_000,
+      });
+    }
+
+    await page.close();
+  }
+});
+
+test('handles stalled sidebar paging timeout without hanging', async () => {
+  const page = await newGeminiPage({
+    url: 'https://gemini.google.com/app?theme=dark&lazy=stall',
+  });
+  const sidebar = page.locator('#anexo-sidebar-host');
+
+  await expect
+    .poll(() => sidebar.locator('.ax-conv-row__link').count(), { timeout: 20_000 })
+    .toBeGreaterThanOrEqual(30);
+  const initialCount = await sidebar.locator('.ax-conv-row__link').count();
+
+  await sidebar.locator('.ax-conv-section').evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+
+  const retryButton = sidebar.locator('.ax-conv-sentinel').getByRole('button', { name: 'Retry' });
+  await expect(retryButton).toBeVisible({ timeout: 10_000 });
+  await expect(sidebar.locator('.ax-conv-row__link')).toHaveCount(initialCount);
 
   await page.close();
 });
