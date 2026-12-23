@@ -3,6 +3,7 @@ import {
   BookOpen,
   Bookmark,
   CornerDownLeft,
+  Download,
   Folder,
   FolderTree,
   KeyRound,
@@ -13,12 +14,14 @@ import {
   MessageSquare,
   PanelRight,
   Plus,
+  Printer,
   Search,
   Settings,
   Sparkles,
   StickyNote,
   type LucideIcon,
 } from 'lucide-react';
+import { exportOpenConversation } from '@/features/export/open-chat-export';
 import { requestPromptInsert } from '@/features/prompts/insert-prompt';
 import { buildConversationUrl, buildConversationUrlForAccount } from '@/gemini/navigation';
 import { parseConversationRoute } from '@/gemini/selectors';
@@ -153,6 +156,41 @@ export function CommandPalette() {
             .catch(() => {});
         },
       });
+      if (settings.features.export) {
+        push({
+          id: 'action-export-md',
+          label: t('palette.exportMarkdown'),
+          icon: Download,
+          run: () => {
+            void exportOpenConversation({
+              conversationId: currentConversationId,
+              format: 'md',
+            });
+          },
+        });
+        push({
+          id: 'action-export-html',
+          label: t('palette.exportHtml'),
+          icon: Download,
+          run: () => {
+            void exportOpenConversation({
+              conversationId: currentConversationId,
+              format: 'html',
+            });
+          },
+        });
+        push({
+          id: 'action-export-pdf',
+          label: t('palette.exportPdf'),
+          icon: Printer,
+          run: () => {
+            void exportOpenConversation({
+              conversationId: currentConversationId,
+              format: 'pdf',
+            });
+          },
+        });
+      }
     }
 
     if (settings.features.sidebar) {
@@ -222,6 +260,7 @@ export function CommandPalette() {
     openCommandCenter,
     requestOrganizer,
     settings.features.bookmarks,
+    settings.features.export,
     settings.features.followUps,
     settings.features.minimap,
     settings.features.notes,

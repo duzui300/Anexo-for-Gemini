@@ -7,9 +7,11 @@ import {
 } from 'react';
 import {
   Bookmark,
+  Download,
   Lightbulb,
   Map,
   MessageSquare,
+  Printer,
   Settings,
   StickyNote,
   X,
@@ -18,11 +20,14 @@ import {
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { UiSettings } from '@/data/schema';
 import { useConversationDetail } from '@/features/conversations/hooks';
+import { exportOpenConversation, type ExportFormat } from '@/features/export/open-chat-export';
 import { t, type MessageKey } from '@/i18n';
 import { updateSettings } from '@/stores/actions';
 import { useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
 import { AnexoMark } from '@/ui/AnexoMark';
+import { isValidReturnTarget } from '@/ui/use-dialog-focus';
+import { useMenuKeyboard } from '@/ui/use-menu-keyboard';
 import { BookmarksPanel } from './BookmarksPanel';
 import { FollowupsPanel } from './FollowupsPanel';
 import { jumpToMessage } from './jump';
@@ -32,6 +37,7 @@ import { SideChatPanel } from './SideChatPanel';
 
 const PENDING_JUMP = 'anexo:pendingJump';
 const RAIL_PANEL_ID = 'ax-rail-panel';
+const RAIL_EXPORT_MENU_ID = 'ax-rail-export-menu';
 
 interface PendingJump {
   conversationId: string;
@@ -84,10 +90,15 @@ export function RailApp({ host }: { host: HTMLElement }) {
   const { railOpen, railTab, railWidth } = settings.ui;
   const railRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Partial<Record<RailTab, HTMLButtonElement | null>>>({});
+  const exportButtonRef = useRef<HTMLButtonElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [focusOverride, setFocusOverride] = useState<{
     forActiveId: RailTab;
     tabId: RailTab;
   } | null>(null);
+  const canExport = settings.features.export && Boolean(conversationId);
 
   let hasPendingJump = false;
   if (conversationId) {
@@ -188,6 +199,47 @@ export function RailApp({ host }: { host: HTMLElement }) {
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [host, railOpen, activeId, closeAndReturnFocus]);
+
+  useEffect(() => {
+    if (!railOpen || !canExport) {
+      setExportMenuOpen(false);
+    }
+  }, [railOpen, canExport]);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const inside = event
+        .composedPath()
+        .some((node) => node instanceof Element && node.classList.contains('ax-rail__export-wrap'));
+      if (!inside) setExportMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [exportMenuOpen]);
+
+  useMenuKeyboard({
+    menuRef: exportMenuRef,
+    open: exportMenuOpen && railOpen && canExport,
+    onClose: () => setExportMenuOpen(false),
+    returnFocusTo: exportButtonRef,
+  });
+
+  const runRailExport = async (format: ExportFormat) => {
+    if (exporting || !conversationId) return;
+    setExportMenuOpen(false);
+    const trigger = exportButtonRef.current;
+    if (isValidReturnTarget(trigger)) {
+      trigger.focus();
+    }
+    setExporting(true);
+    try {
+      await exportOpenConversation({ conversationId, format });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   if (!settings.features.rightRail || !active) return null;
 
@@ -291,15 +343,72 @@ export function RailApp({ host }: { host: HTMLElement }) {
         >
           <div className="ax-rail__header">
             <span className="ax-rail__title">{t(active.label)}</span>
-            <button
-              type="button"
-              className="ax-icon-btn"
-              title={t('rail.close')}
-              aria-label={t('rail.close')}
-              onClick={closeAndReturnFocus}
-            >
-              <X size={15} />
-            </button>
+            <div className="ax-rail__header-actions">
+              {canExport ? (
+                <div className="ax-rail__export-wrap">
+                  <button
+                    ref={exportButtonRef}
+                    type="button"
+                    className="ax-icon-btn"
+                    title={t('rail.export')}
+                    aria-label={t('rail.export')}
+                    aria-haspopup="menu"
+                    aria-expanded={exportMenuOpen}
+                    aria-controls={exportMenuOpen ? RAIL_EXPORT_MENU_ID : undefined}
+                    disabled={exporting}
+                    onClick={() => setExportMenuOpen((current) => !current)}
+                  >
+                    <Download size={14} />
+                  </button>
+                  {exportMenuOpen ? (
+                    <div
+                      ref={exportMenuRef}
+                      id={RAIL_EXPORT_MENU_ID}
+                      className="ax-rail-export-menu"
+                      role="menu"
+                      aria-label={t('rail.export')}
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={exporting}
+                        onClick={() => void runRailExport('md')}
+                      >
+                        <Download size={12} />
+                        {exporting ? t('sidebar.exporting') : t('sidebar.exportMarkdown')}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={exporting}
+                        onClick={() => void runRailExport('html')}
+                      >
+                        <Download size={12} />
+                        {exporting ? t('sidebar.exporting') : t('sidebar.exportHtml')}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={exporting}
+                        onClick={() => void runRailExport('pdf')}
+                      >
+                        <Printer size={12} />
+                        {exporting ? t('sidebar.exporting') : t('sidebar.exportPdf')}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              <button
+                type="button"
+                className="ax-icon-btn"
+                title={t('rail.close')}
+                aria-label={t('rail.close')}
+                onClick={closeAndReturnFocus}
+              >
+                <X size={15} />
+              </button>
+            </div>
           </div>
           <div className="ax-rail__body">
             <RailBody tab={active.id} />

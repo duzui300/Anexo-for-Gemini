@@ -1,29 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckSquare, Download, MoreHorizontal, Plus, Square } from 'lucide-react';
-import {
-  GeminiApiError,
-  getConversation,
-  type ConversationPageStatus,
-} from '@/gemini/conversations';
+import { CheckSquare, Download, MoreHorizontal, Plus, Printer, Square } from 'lucide-react';
+import { GeminiApiError, type ConversationPageStatus } from '@/gemini/conversations';
 import { buildConversationUrl, buildConversationUrlForAccount } from '@/gemini/navigation';
 import { getConversationId } from '@/gemini/selectors';
 import { useCurrentConversationId } from '@/gemini/use-current-conversation';
 import type { Folder } from '@/data/schema';
-import { downloadText } from '@/data/import-export';
 import type { ConversationMatchSource } from '@/domain/conversation-search';
 import { folderColor } from '@/domain/folder-colors';
 import { buildFolderTree, flattenFolderTree } from '@/domain/folder-tree';
-import {
-  conversationFileName,
-  conversationToHtml,
-  conversationToMarkdown,
-} from '@/domain/export-conversation';
 import { groupByTimeBucket, type TimeBucket } from '@/domain/time-buckets';
 import {
   isPaginationPausedStatus,
   useConversationIndexPageStatus,
 } from '@/features/conversations/hooks';
+import { exportOpenConversation, type ExportFormat } from '@/features/export/open-chat-export';
 import type { ConversationSummary } from '@/types/conversation';
 import { t, type MessageKey } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
@@ -303,20 +294,16 @@ export function ConversationSection({
     }
   };
 
-  const exportConversation = async (id: string, format: 'md' | 'html') => {
+  const exportConversation = async (id: string, format: ExportFormat) => {
     if (exportingId) return;
     setExportingId(id);
     closeMenu(true);
     setExportNotice(null);
     try {
-      const detail = await getConversation(id);
-      if (!detail) throw new Error(t('sidebar.exportFailed'));
-      const text = format === 'md' ? conversationToMarkdown(detail) : conversationToHtml(detail);
-      downloadText(
-        conversationFileName(detail, format),
-        text,
-        format === 'md' ? 'text/markdown;charset=utf-8' : 'text/html;charset=utf-8',
-      );
+      const result = await exportOpenConversation({ conversationId: id, format });
+      if (!result.ok) {
+        setExportNotice(result.message);
+      }
     } catch {
       setExportNotice(t('sidebar.exportFailed'));
     } finally {
@@ -556,6 +543,17 @@ export function ConversationSection({
                     {exportingId === menuConversation.id
                       ? t('sidebar.exporting')
                       : t('sidebar.exportHtml')}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={exportingId === menuConversation.id}
+                    onClick={() => void exportConversation(menuConversation.id, 'pdf')}
+                  >
+                    <Printer size={12} style={{ verticalAlign: 'middle' }} />
+                    {exportingId === menuConversation.id
+                      ? t('sidebar.exporting')
+                      : t('sidebar.exportPdf')}
                   </button>
                 </>
               ) : null}

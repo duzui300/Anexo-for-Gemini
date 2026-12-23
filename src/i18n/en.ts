@@ -79,6 +79,7 @@ export const en = {
   'sidebar.bulkMove': 'Move',
   'sidebar.exportMarkdown': 'Export Markdown',
   'sidebar.exportHtml': 'Export HTML',
+  'sidebar.exportPdf': 'Export PDF',
   'sidebar.exporting': 'Exporting…',
   'sidebar.exportFailed': 'Could not export this conversation.',
 
@@ -152,6 +153,7 @@ export const en = {
   'rail.sideChatEmpty': 'Ask side questions without polluting your main chat.',
   'rail.sideChatPhase': 'Side Chat uses your own AI provider.',
   'rail.footer': 'Anexo',
+  'rail.export': 'Export chat',
 
   'optimizer.button': 'Polish prompt',
   'optimizer.title': 'Polish your prompt',
@@ -221,7 +223,7 @@ export const en = {
   'settings.promptLibrary': 'Prompt library',
   'settings.promptLibraryDesc': 'Enable local prompts and the // palette.',
   'settings.export': 'Export',
-  'settings.exportDesc': 'Enable Markdown and HTML export for the open conversation.',
+  'settings.exportDesc': 'Enable Markdown, HTML, and PDF export for the open conversation.',
   'settings.bulk': 'Bulk actions',
   'settings.bulkDesc': 'Enable multi-select and bulk moves between folders.',
   'settings.followUps': 'Follow-up suggestions',
@@ -422,6 +424,9 @@ export const en = {
   'palette.openOrganizer': 'Open conversation organizer',
   'palette.openSettings': 'Open AI settings',
   'palette.copyLink': 'Copy current conversation link',
+  'palette.exportMarkdown': 'Export current chat as Markdown',
+  'palette.exportHtml': 'Export current chat as HTML',
+  'palette.exportPdf': 'Export current chat as PDF',
   'palette.newChat': 'Start a new chat',
   'palette.toggleRail': 'Toggle right panel',
   'palette.noComposer': 'Open a chat before inserting a prompt.',
@@ -442,6 +447,11 @@ export const en = {
   'toast.restored': 'Restored.',
   'toast.undoFailed': 'Could not undo that action.',
   'toast.linkCopied': 'Conversation link copied.',
+
+  'export.noConversation': 'Open a conversation to export it.',
+  'export.printBlocked': 'Could not open the print dialog. Check if your browser blocked printing.',
+  'export.markdownSuccess': 'Exported Markdown.',
+  'export.htmlSuccess': 'Exported HTML.',
 
   'board.copilot': 'AI Organize',
   'copilot.title': 'Session Copilot',
