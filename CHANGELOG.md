@@ -4,6 +4,56 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-26
+
+### Added
+
+- Extension-origin `export-runner.html` handles content-script Markdown and HTML downloads plus
+  Print-to-PDF, using single-use, time-limited job tokens in session storage with sender checks,
+  payload validation, DOMPurify sanitization, URL token scrubbing, and automatic runner-tab
+  cleanup.
+- Background tab session state (`anexo:tabState:<tabId>` in `chrome.storage.session`) keeps pending
+  folder assignments and message jumps with TTLs, scoped to the active Gemini account and cleared
+  on consumption, expiry, or tab close.
+- Session Copilot previews staged plans before applying and keeps receipt and toast Undo durable
+  across actions; Prompt Library and Options controls support WAI-ARIA tablist navigation and focus
+  restoration.
+- Injected surfaces now use closed Shadow DOM roots with an internal registry, and expired or
+  invalid pending tab state is pruned by the background service worker.
+- Expanded unit, component, and Playwright E2E coverage for keyboard navigation, prompt workflows,
+  note highlights, search and rail filters, annotated exports, export isolation, and live-smoke
+  parity, with higher Vitest per-path coverage floors.
+
+### Changed
+
+- Content-script interactive listeners, menus, dialogs, selection actions, focus traps, and
+  Optimizer auto-run now require browser-trusted (`isTrusted`) events; Optimizer auto-run only
+  happens when opened from a trusted user action.
+- Hardened database and import/export boundaries: collection limits, import size caps, command
+  patch allowlists, `db/replace` restricted to extension pages, and export HTML keeps its CSP meta
+  tag.
+- Hardened AI transport with bounded response reads, linearized SSE decoding, no-referrer
+  requests, stricter prompt escaping and variable regexes, and updated DOMPurify to 3.5.x.
+- Improved conversation cache and adapter behavior: multi-tab cache sync via storage events and
+  delta flushes, a 500-entry cache cap per account, local `lastActiveAt` activity timestamps
+  decoupled from freshness, cursor repair on removals, account-prefixed route preservation, and
+  canonical `u/0` primary accounts.
+- Prompt variable inputs use multiline textareas, and composer `//` trigger insertion plus range
+  matching now handle block-aware DOM offsets across multiline drafts.
+- Cleaned up dead storage keys, store exports, i18n entries, and unused dependencies
+  (`@floating-ui/dom`, `msw`); added an explicit `@types/node` devDependency, critical audit gate
+  in release CI, and updated privacy, security, architecture, data-model, and testing docs.
+
+### Fixed
+
+- Centralized focus-layer stack coordination across overlay, sidebar, and rail surfaces; fixed
+  Copilot Escape layering, focus restoration after unmounting controls, and collapsed rail
+  pagination timeout loops.
+- Fixed anchor and positional jump verification, scroller-overflow requirements, block-aware DOM
+  range matching, and reveal abort and filter-header race conditions.
+- Fixed conversation reveal and reconciliation edge cases, pending folder scoping by account,
+  immutable cache freshness, and E2E timing races around the Copilot undo shortcut.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added
