@@ -10,9 +10,6 @@ const mocks = vi.hoisted(() => ({
   listConversationPage: vi.fn(),
   searchConversationPage: vi.fn(),
   getConversation: vi.fn(),
-  deleteConversation: vi.fn(async () => {}),
-  patchConversation: vi.fn(async () => {}),
-  dispatchAndCommit: vi.fn(async () => ({})),
 }));
 
 vi.mock('@/gemini/conversations', async (importOriginal) => {
@@ -22,14 +19,8 @@ vi.mock('@/gemini/conversations', async (importOriginal) => {
     listConversationPage: mocks.listConversationPage,
     searchConversationPage: mocks.searchConversationPage,
     getConversation: mocks.getConversation,
-    deleteConversation: mocks.deleteConversation,
-    patchConversation: mocks.patchConversation,
   };
 });
-
-vi.mock('@/stores/actions', () => ({
-  dispatchAndCommit: mocks.dispatchAndCommit,
-}));
 
 import {
   conversationIndexQueryOptions,
@@ -37,11 +28,9 @@ import {
   isPaginationPausedStatus,
   lastConversationPageStatus,
   removeConversationsFromQueryCache,
-  useConversationDelete,
   useConversationDetail,
   useConversationIndex,
   useConversationIndexPageStatus,
-  useConversationPatch,
   useConversationSearch,
 } from '../../src/features/conversations/hooks';
 import { conversationKeys } from '../../src/features/conversations/query-keys';
@@ -111,9 +100,6 @@ beforeEach(() => {
   mocks.listConversationPage.mockReset();
   mocks.searchConversationPage.mockReset();
   mocks.getConversation.mockReset();
-  mocks.deleteConversation.mockReset().mockResolvedValue(undefined);
-  mocks.patchConversation.mockReset().mockResolvedValue(undefined);
-  mocks.dispatchAndCommit.mockReset().mockResolvedValue({});
 });
 
 afterEach(() => {
@@ -507,305 +493,5 @@ describe('removeConversationsFromQueryCache', () => {
 
     expect(client.getQueryState(detailKeyA)).toBeUndefined();
     expect(client.getQueryData(detailKeyB)).toEqual(makeDetail('b'));
-  });
-});
-
-describe('useConversationDelete', () => {
-  it('deletes the conversation, commits local state, and evicts index, search, and detail caches', async () => {
-    const client = makeQueryClient();
-    const indexKey = conversationKeys.indexFor('u/0');
-    const searchKey = conversationKeys.searchFor('u/0', 'hello');
-    const detailKey = conversationKeys.detail('c1');
-
-    client.setQueryData<InfiniteData<ConversationPage>>(indexKey, {
-      pages: [makePage({ items: [makeSummary('c1'), makeSummary('c2')], total: 2 })],
-      pageParams: [null],
-    });
-    client.setQueryData<InfiniteData<ConversationPage>>(searchKey, {
-      pages: [makePage({ items: [makeSummary('c1')], total: 1 })],
-      pageParams: [null],
-    });
-    client.setQueryData(detailKey, makeDetail('c1'));
-
-    const { result } = renderHook(() => useConversationDelete(), {
-      wrapper: makeWrapper(client),
-    });
-
-    await act(async () => {
-      const deletedId = await result.current.mutateAsync('c1');
-      expect(deletedId).toBe('c1');
-    });
-
-    expect(mocks.deleteConversation).toHaveBeenCalledWith('c1');
-    expect(mocks.dispatchAndCommit).toHaveBeenCalledWith({
-      kind: 'conversation/delete',
-      conversationId: 'c1',
-    });
-
-    expect(
-      client
-        .getQueryData<InfiniteData<ConversationPage>>(indexKey)
-        ?.pages[0]?.items.map((i) => i.id),
-    ).toEqual(['c2']);
-    expect(client.getQueryData<InfiniteData<ConversationPage>>(searchKey)?.pages[0]?.items).toEqual(
-      [],
-    );
-    expect(client.getQueryState(detailKey)).toBeUndefined();
-  });
-
-  it('does not commit or evict caches when deleteConversation rejects', async () => {
-    mocks.deleteConversation.mockRejectedValueOnce(new Error('network down'));
-
-    const client = makeQueryClient();
-    const indexKey = conversationKeys.indexFor('u/0');
-    client.setQueryData<InfiniteData<ConversationPage>>(indexKey, {
-      pages: [makePage({ items: [makeSummary('c1')], total: 1 })],
-      pageParams: [null],
-    });
-
-    const { result } = renderHook(() => useConversationDelete(), {
-      wrapper: makeWrapper(client),
-    });
-
-    await expect(
-      act(async () => {
-        await result.current.mutateAsync('c1');
-      }),
-    ).rejects.toThrow('network down');
-
-    expect(mocks.dispatchAndCommit).not.toHaveBeenCalled();
-    expect(
-      client
-        .getQueryData<InfiniteData<ConversationPage>>(indexKey)
-        ?.pages[0]?.items.map((i) => i.id),
-    ).toEqual(['c1']);
-  });
-});
-
-describe('useConversationPatch', () => {
-  it('optimistically updates title, isStarred, gizmoId, and cached detail, then invalidates on settle', async () => {
-    const client = makeQueryClient();
-    const indexKey = conversationKeys.indexFor('u/0');
-    const emptyIndexKey = conversationKeys.indexFor('u/1');
-    const searchKey = conversationKeys.searchFor('u/0', 'chat');
-    const detailKey = conversationKeys.detail('c1');
-
-    client.setQueryData<InfiniteData<ConversationPage>>(indexKey, {
-      pages: [makePage({ items: [makeSummary('c1'), makeSummary('c2')], total: 2 })],
-      pageParams: [null],
-    });
-    client.getQueryCache().build(client, { queryKey: emptyIndexKey });
-    client.setQueryData<InfiniteData<ConversationPage>>(searchKey, {
-      pages: [makePage({ items: [makeSummary('c1')], total: 1 })],
-      pageParams: [null],
-    });
-    client.setQueryData(detailKey, makeDetail('c1', { title: 'Original Detail' }));
-
-    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
-
-    let resolvePatch!: () => void;
-    mocks.patchConversation.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          resolvePatch = resolve;
-        }),
-    );
-
-    const { result } = renderHook(() => useConversationPatch(), {
-      wrapper: makeWrapper(client),
-    });
-
-    act(() => {
-      result.current.mutate({
-        id: 'c1',
-        patch: { title: 'Updated Title', isStarred: true, gizmoId: 'gem-1' },
-      });
-    });
-
-    await waitFor(() => {
-      const indexData = client.getQueryData<InfiniteData<ConversationPage>>(indexKey);
-      expect(indexData?.pages[0]?.items[0]?.title).toBe('Updated Title');
-    });
-
-    const optimisticIndex = client.getQueryData<InfiniteData<ConversationPage>>(indexKey)!;
-    expect(optimisticIndex.pages[0]?.items[0]).toMatchObject({
-      id: 'c1',
-      title: 'Updated Title',
-      isStarred: true,
-      gizmoId: 'gem-1',
-    });
-    expect(optimisticIndex.pages[0]?.items[1]?.title).toBe('Chat c2');
-
-    const optimisticSearch = client.getQueryData<InfiniteData<ConversationPage>>(searchKey)!;
-    expect(optimisticSearch.pages[0]?.items[0]).toMatchObject({
-      id: 'c1',
-      title: 'Updated Title',
-      isStarred: true,
-      gizmoId: 'gem-1',
-    });
-
-    expect(client.getQueryData<ConversationDetail>(detailKey)?.title).toBe('Updated Title');
-    expect(client.getQueryData(emptyIndexKey)).toBeUndefined();
-
-    resolvePatch();
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(mocks.patchConversation).toHaveBeenCalledWith('c1', {
-      title: 'Updated Title',
-      isStarred: true,
-      gizmoId: 'gem-1',
-    });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: conversationKeys.all });
-  });
-
-  it('optimistically removes conversations when isVisible is false across index and search caches', async () => {
-    const client = makeQueryClient();
-    const indexKey = conversationKeys.indexFor('u/0');
-    const searchKey = conversationKeys.searchFor('u/0', 'hide');
-
-    client.setQueryData<InfiniteData<ConversationPage>>(indexKey, {
-      pages: [makePage({ items: [makeSummary('c1'), makeSummary('c2')], total: 2 })],
-      pageParams: [null],
-    });
-    client.setQueryData<InfiniteData<ConversationPage>>(searchKey, {
-      pages: [makePage({ items: [makeSummary('c1')], total: 1 })],
-      pageParams: [null],
-    });
-
-    let resolvePatch!: () => void;
-    mocks.patchConversation.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          resolvePatch = resolve;
-        }),
-    );
-
-    const { result } = renderHook(() => useConversationPatch(), {
-      wrapper: makeWrapper(client),
-    });
-
-    act(() => {
-      result.current.mutate({ id: 'c1', patch: { isVisible: false } });
-    });
-
-    await waitFor(() => {
-      expect(
-        client
-          .getQueryData<InfiniteData<ConversationPage>>(indexKey)
-          ?.pages[0]?.items.map((item) => item.id),
-      ).toEqual(['c2']);
-    });
-    expect(client.getQueryData<InfiniteData<ConversationPage>>(searchKey)?.pages[0]?.items).toEqual(
-      [],
-    );
-
-    resolvePatch();
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-  });
-
-  it('rolls back index, search, and cached detail when patchConversation rejects', async () => {
-    const client = makeQueryClient();
-    const indexKey = conversationKeys.indexFor('u/0');
-    const searchKey = conversationKeys.searchFor('u/0', 'err');
-    const detailKey = conversationKeys.detail('c1');
-
-    const initialIndex: InfiniteData<ConversationPage> = {
-      pages: [makePage({ items: [makeSummary('c1', { title: 'Before' })], total: 1 })],
-      pageParams: [null],
-    };
-    const initialSearch: InfiniteData<ConversationPage> = {
-      pages: [makePage({ items: [makeSummary('c1', { title: 'Before' })], total: 1 })],
-      pageParams: [null],
-    };
-    const initialDetail = makeDetail('c1', { title: 'Before Detail' });
-
-    client.setQueryData(indexKey, initialIndex);
-    client.setQueryData(searchKey, initialSearch);
-    client.setQueryData(detailKey, initialDetail);
-
-    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
-    mocks.patchConversation.mockRejectedValueOnce(new Error('patch failed'));
-
-    const { result } = renderHook(() => useConversationPatch(), {
-      wrapper: makeWrapper(client),
-    });
-
-    await expect(
-      act(async () => {
-        await result.current.mutateAsync({ id: 'c1', patch: { title: 'After' } });
-      }),
-    ).rejects.toThrow('patch failed');
-
-    expect(client.getQueryData(indexKey)).toEqual(initialIndex);
-    expect(client.getQueryData(searchKey)).toEqual(initialSearch);
-    expect(client.getQueryData(detailKey)).toEqual(initialDetail);
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: conversationKeys.all });
-  });
-
-  it('rolls back index without writing to detail cache when previousDetail is undefined', async () => {
-    const client = makeQueryClient();
-    const indexKey = conversationKeys.indexFor('u/0');
-    const detailKey = conversationKeys.detail('c1');
-
-    const initialIndex: InfiniteData<ConversationPage> = {
-      pages: [makePage({ items: [makeSummary('c1', { title: 'Before' })], total: 1 })],
-      pageParams: [null],
-    };
-    client.setQueryData(indexKey, initialIndex);
-
-    mocks.patchConversation.mockRejectedValueOnce(new Error('patch failed'));
-
-    const { result } = renderHook(() => useConversationPatch(), {
-      wrapper: makeWrapper(client),
-    });
-
-    await expect(
-      act(async () => {
-        await result.current.mutateAsync({ id: 'c1', patch: { title: 'After' } });
-      }),
-    ).rejects.toThrow('patch failed');
-
-    expect(client.getQueryData(indexKey)).toEqual(initialIndex);
-    expect(client.getQueryState(detailKey)).toBeUndefined();
-  });
-
-  it('preserves existing title and cached detail when patching only isStarred', async () => {
-    const client = makeQueryClient();
-    const indexKey = conversationKeys.indexFor('u/0');
-    const detailKey = conversationKeys.detail('c1');
-
-    client.setQueryData<InfiniteData<ConversationPage>>(indexKey, {
-      pages: [makePage({ items: [makeSummary('c1', { title: 'Keep Me' })], total: 1 })],
-      pageParams: [null],
-    });
-    client.setQueryData(detailKey, makeDetail('c1', { title: 'Keep Detail' }));
-
-    let resolvePatch!: () => void;
-    mocks.patchConversation.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          resolvePatch = resolve;
-        }),
-    );
-
-    const { result } = renderHook(() => useConversationPatch(), {
-      wrapper: makeWrapper(client),
-    });
-
-    act(() => {
-      result.current.mutate({ id: 'c1', patch: { isStarred: true } });
-    });
-
-    await waitFor(() => {
-      const data = client.getQueryData<InfiniteData<ConversationPage>>(indexKey);
-      expect(data?.pages[0]?.items[0]?.isStarred).toBe(true);
-    });
-
-    const data = client.getQueryData<InfiniteData<ConversationPage>>(indexKey)!;
-    expect(data.pages[0]?.items[0]?.title).toBe('Keep Me');
-    expect(client.getQueryData<ConversationDetail>(detailKey)?.title).toBe('Keep Detail');
-
-    resolvePatch();
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
   });
 });

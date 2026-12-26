@@ -178,24 +178,54 @@ test('applies staged Copilot plan on Apply and clears undo toast on receipt Undo
   await toast.locator('.ax-toast__close').click();
   await expect(toast).toHaveCount(0);
   await board.locator('#ax-board-title').click();
-  const undoKeyPromise = page.evaluate(
-    () =>
-      new Promise<{ key: string; ctrlKey: boolean; defaultPrevented: boolean }>((resolve) => {
-        const handler = (event: KeyboardEvent) => {
-          if (event.key.toLowerCase() !== 'z' || !event.ctrlKey) return;
-          window.removeEventListener('keydown', handler);
-          const result = {
-            key: event.key.toLowerCase(),
-            ctrlKey: event.ctrlKey,
-            defaultPrevented: event.defaultPrevented,
-          };
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve(result)));
-        };
-        window.addEventListener('keydown', handler);
-      }),
-  );
+  await page.evaluate(() => {
+    const target = window as Window & {
+      __axUndoKeyPromise?: Promise<{
+        key: string;
+        ctrlKey: boolean;
+        defaultPrevented: boolean;
+        timedOut?: boolean;
+      }>;
+    };
+    target.__axUndoKeyPromise = new Promise((resolve) => {
+      const finish = (result: {
+        key: string;
+        ctrlKey: boolean;
+        defaultPrevented: boolean;
+        timedOut?: boolean;
+      }) => {
+        window.clearTimeout(timer);
+        window.removeEventListener('keydown', handler);
+        resolve(result);
+      };
+      const handler = (event: KeyboardEvent) => {
+        if (event.key.toLowerCase() !== 'z' || !event.ctrlKey) return;
+        finish({
+          key: event.key.toLowerCase(),
+          ctrlKey: event.ctrlKey,
+          defaultPrevented: event.defaultPrevented,
+        });
+      };
+      const timer = window.setTimeout(() => {
+        finish({ key: '', ctrlKey: false, defaultPrevented: false, timedOut: true });
+      }, 5000);
+      window.addEventListener('keydown', handler);
+    });
+  });
   await page.keyboard.press('Control+z');
-  const undoKey = await undoKeyPromise;
+  const undoKey = await page.evaluate(async () => {
+    const target = window as Window & {
+      __axUndoKeyPromise?: Promise<{
+        key: string;
+        ctrlKey: boolean;
+        defaultPrevented: boolean;
+        timedOut?: boolean;
+      }>;
+    };
+    const promise = target.__axUndoKeyPromise;
+    delete target.__axUndoKeyPromise;
+    return promise;
+  });
   expect(undoKey).toEqual({ key: 'z', ctrlKey: true, defaultPrevented: false });
   await expect(toast).toHaveCount(0);
   await expect(copilotFolder).toHaveCount(0);
