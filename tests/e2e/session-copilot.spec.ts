@@ -5,6 +5,7 @@ import {
   lastMockRequest,
   launchExtensionContext,
   newGeminiPage,
+  openSidebar,
 } from './helpers';
 
 let context: BrowserContext;
@@ -52,7 +53,7 @@ async function openBoardWithCopilot(page: Page) {
   return { board, copilot };
 }
 
-test('exposes mock-copilot, applies Copilot batch plan, and clears undo toast on receipt Undo', async () => {
+test('stages Copilot plan preview, supports Discard without mutating folders', async () => {
   test.slow();
 
   // Verify /v1/models exposes mock-copilot alongside the existing mock models.
@@ -90,6 +91,50 @@ test('exposes mock-copilot, applies Copilot batch plan, and clears undo toast on
     stream: true,
     hasAuth: true,
   });
+
+  // Preview card is staged and zero mutations have occurred yet.
+  const planCard = copilot.locator('.ax-copilot__plan[data-status="pending"]').last();
+  await expect(planCard).toBeVisible();
+  await expect(planCard.locator('.ax-copilot__plan-summary')).toHaveText(
+    'Created 1 folders · Moved 2 chats',
+  );
+  await expect(planCard.locator('.ax-copilot__plan-list')).toContainText(
+    'Create folder “Copilot Engineering” (2 chats)',
+  );
+
+  const copilotFolder = board
+    .locator('.ax-board-rail__folder')
+    .filter({ hasText: 'Copilot Engineering' });
+  await expect(copilotFolder).toHaveCount(0);
+  await expect(copilot.locator('.ax-copilot__meta')).toContainText('3 loaded · 3 unfiled');
+
+  await page.screenshot({ path: '/tmp/session-copilot-preview.png' });
+
+  // Discard leaves folders and conversations untouched.
+  await planCard.locator('.ax-copilot__plan-discard').click();
+  await expect(copilot.locator('.ax-copilot__plan[data-status="discarded"]')).toBeVisible();
+  await expect(copilotFolder).toHaveCount(0);
+  await expect(copilot.locator('.ax-copilot__meta')).toContainText('3 loaded · 3 unfiled');
+
+  await page.close();
+});
+
+test('applies staged Copilot plan on Apply and clears undo toast on receipt Undo', async () => {
+  test.slow();
+
+  const page = await newGeminiPage(context);
+  const { board, copilot } = await openBoardWithCopilot(page);
+
+  await expect(copilot.locator('.ax-copilot__meta')).toContainText('3 loaded · 3 unfiled');
+
+  await copilot.locator('.ax-copilot__input').fill('Organize my engineering chats into a folder');
+  await copilot.locator('.ax-copilot__send').click();
+
+  const planCard = copilot.locator('.ax-copilot__plan[data-status="pending"]').last();
+  await expect(planCard).toBeVisible({ timeout: 20_000 });
+
+  // Apply the staged plan.
+  await planCard.locator('.ax-copilot__plan-apply').click();
 
   // Verify folder creation and conversation moves applied via batch/apply.
   const copilotFolder = board
@@ -167,6 +212,10 @@ test('restores organization state and marks Copilot receipt undone on toast Undo
     .fill('Group technical chats into Copilot Engineering');
   await copilot.locator('.ax-copilot__send').click();
 
+  const planCard = copilot.locator('.ax-copilot__plan[data-status="pending"]').last();
+  await expect(planCard).toBeVisible({ timeout: 20_000 });
+  await planCard.locator('.ax-copilot__plan-apply').click();
+
   const copilotFolder = board
     .locator('.ax-board-rail__folder')
     .filter({ hasText: 'Copilot Engineering' });
@@ -205,6 +254,60 @@ test('restores organization state and marks Copilot receipt undone on toast Undo
 
   await expect(toast.locator('.ax-toast__message')).toHaveText('Restored.');
   await expect(toast.locator('.ax-toast__action')).toHaveCount(0);
+
+  await page.close();
+});
+
+test('persists durable undo across page reload and clears it after restoring', async () => {
+  test.slow();
+
+  const page = await newGeminiPage(context);
+  const { board, copilot } = await openBoardWithCopilot(page);
+
+  await copilot.locator('.ax-copilot__input').fill('Organize my chats');
+  await copilot.locator('.ax-copilot__send').click();
+
+  const planCard = copilot.locator('.ax-copilot__plan[data-status="pending"]').last();
+  await expect(planCard).toBeVisible({ timeout: 20_000 });
+  await planCard.locator('.ax-copilot__plan-apply').click();
+
+  const copilotFolder = board
+    .locator('.ax-board-rail__folder')
+    .filter({ hasText: 'Copilot Engineering' });
+  await expect(copilotFolder).toBeVisible({ timeout: 20_000 });
+
+  // Reload the Gemini tab completely, then reopen Sidebar, Session Board, and Session Copilot.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await openSidebar(page);
+  const reopened = await openBoardWithCopilot(page);
+
+  const reopenedFolder = reopened.board
+    .locator('.ax-board-rail__folder')
+    .filter({ hasText: 'Copilot Engineering' });
+  await expect(reopenedFolder).toBeVisible();
+  await expect(reopened.copilot.locator('.ax-copilot__meta')).toContainText('3 loaded · 1 unfiled');
+
+  const durableBanner = reopened.copilot.locator('.ax-copilot__durable-undo');
+  await expect(durableBanner).toBeVisible();
+  await expect(durableBanner).toContainText('Created 1 folders · Moved 2 chats');
+
+  await page.screenshot({ path: '/tmp/session-copilot-durable-undo.png' });
+
+  // Undo from the durable banner restores the prior layout and clears the banner.
+  await durableBanner.locator('.ax-copilot__durable-undo-btn').click();
+
+  await expect(reopenedFolder).toHaveCount(0);
+  await expect(reopened.copilot.locator('.ax-copilot__meta')).toContainText('3 loaded · 3 unfiled');
+  await expect(durableBanner).toHaveCount(0);
+
+  // Reload again to confirm the durable undo entry stayed cleared in browser.storage.local.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await openSidebar(page);
+  const afterClear = await openBoardWithCopilot(page);
+  await expect(afterClear.copilot.locator('.ax-copilot__durable-undo')).toHaveCount(0);
+  await expect(afterClear.copilot.locator('.ax-copilot__meta')).toContainText(
+    '3 loaded · 3 unfiled',
+  );
 
   await page.close();
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Check, RotateCcw, Sparkles, Square, Undo2, X } from 'lucide-react';
+import { AlertTriangle, ArrowUp, Check, RotateCcw, Sparkles, Square, Undo2, X } from 'lucide-react';
 import type { SessionAgentSnapshot } from '@/ai/types';
 import { useAiStream } from '@/ai/use-ai-stream';
 import type { Folder } from '@/data/schema';
@@ -8,18 +8,37 @@ import {
   extractSessionAgentResponse,
   stripStreamingAgentTags,
   type CompiledSessionAgentPlan,
+  type CompiledSessionAgentPreviewItem,
+  type SessionAgentAction,
 } from '@/domain/session-agent-actions';
 import { t } from '@/i18n';
 import { request } from '@/platform/messaging';
+import { STORAGE_PREFIX, getLocal, removeLocal, setLocal } from '@/platform/storage';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { showToast, showUndoToast, useToastStore } from '@/stores/toast-store';
 import type { ConversationSummary } from '@/types/conversation';
 import { Markdown } from '@/ui/Markdown';
 
+export function getCopilotUndoStorageKey(): string {
+  return `${STORAGE_PREFIX}copilot-last-undo`;
+}
+
 interface CopilotUndoSnapshot {
   folders: Record<string, Folder>;
   conversationFolders: Record<string, string>;
+}
+
+interface DurableCopilotUndo extends CopilotUndoSnapshot {
+  summary: string;
+  savedAt: number;
+}
+
+interface CopilotPendingPlan {
+  actions: SessionAgentAction[];
+  plan: CompiledSessionAgentPlan;
+  summary: string;
+  status: 'pending' | 'applied' | 'discarded';
 }
 
 interface CopilotReceipt {
@@ -33,6 +52,7 @@ interface CopilotMessage {
   id: number;
   role: 'user' | 'assistant';
   content: string;
+  pendingPlan?: CopilotPendingPlan;
   receipt?: CopilotReceipt;
 }
 
@@ -57,6 +77,55 @@ const STARTERS = [
 ] as const;
 
 let nextMessageId = 1;
+let latestCopilotUndoToastId: number | null = null;
+const durableUndoListeners = new Set<(value: DurableCopilotUndo | null) => void>();
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isValidDurableUndo(value: unknown): value is DurableCopilotUndo {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.summary === 'string' &&
+    typeof value.savedAt === 'number' &&
+    Number.isFinite(value.savedAt) &&
+    isRecord(value.folders) &&
+    isRecord(value.conversationFolders)
+  );
+}
+
+function notifyDurableUndo(value: DurableCopilotUndo | null): void {
+  for (const listener of durableUndoListeners) {
+    listener(value);
+  }
+}
+
+async function loadDurableUndo(): Promise<DurableCopilotUndo | null> {
+  try {
+    const stored = await getLocal<unknown>(getCopilotUndoStorageKey());
+    return isValidDurableUndo(stored) ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+async function saveDurableUndo(value: DurableCopilotUndo): Promise<void> {
+  try {
+    await setLocal(getCopilotUndoStorageKey(), value);
+  } catch {
+    // Best-effort persistence; in-memory undo still works.
+  }
+}
+
+async function clearDurableUndo(): Promise<void> {
+  notifyDurableUndo(null);
+  try {
+    await removeLocal(getCopilotUndoStorageKey());
+  } catch {
+    // Best-effort cleanup.
+  }
+}
 
 function formatPlanSummary(plan: CompiledSessionAgentPlan): string {
   const parts: string[] = [];
@@ -78,6 +147,94 @@ function formatPlanSummary(plan: CompiledSessionAgentPlan): string {
   return parts.join(' · ');
 }
 
+function formatPreviewItem(item: CompiledSessionAgentPreviewItem): string {
+  switch (item.kind) {
+    case 'create_folder':
+      if (item.parentName && item.conversationCount > 0) {
+        return t('copilot.previewCreateFolderInWithChats', {
+          name: item.folderName,
+          parent: item.parentName,
+          count: item.conversationCount,
+        });
+      }
+      if (item.parentName) {
+        return t('copilot.previewCreateFolderIn', {
+          name: item.folderName,
+          parent: item.parentName,
+        });
+      }
+      if (item.conversationCount > 0) {
+        return t('copilot.previewCreateFolderWithChats', {
+          name: item.folderName,
+          count: item.conversationCount,
+        });
+      }
+      return t('copilot.previewCreateFolder', { name: item.folderName });
+
+    case 'rename_folder':
+      return t('copilot.previewRenameFolder', { from: item.fromName, to: item.toName });
+
+    case 'recolor_folder':
+      return t('copilot.previewRecolorFolder', { name: item.folderName });
+
+    case 'move_folder':
+      return item.parentName
+        ? t('copilot.previewMoveFolder', { name: item.folderName, parent: item.parentName })
+        : t('copilot.previewMoveFolderRoot', { name: item.folderName });
+
+    case 'delete_folder':
+      if (item.descendantFolderCount > 0) {
+        if (item.affectedConversationCount > 0 && item.reassignToName) {
+          return t('copilot.previewDeleteFolderCascadeReassign', {
+            name: item.folderName,
+            descendants: item.descendantFolderCount,
+            chats: item.affectedConversationCount,
+            target: item.reassignToName,
+          });
+        }
+        if (item.affectedConversationCount > 0) {
+          return t('copilot.previewDeleteFolderCascadeUnfile', {
+            name: item.folderName,
+            descendants: item.descendantFolderCount,
+            chats: item.affectedConversationCount,
+          });
+        }
+        return t('copilot.previewDeleteFolderCascade', {
+          name: item.folderName,
+          descendants: item.descendantFolderCount,
+        });
+      }
+      if (item.affectedConversationCount > 0 && item.reassignToName) {
+        return t('copilot.previewDeleteFolderReassign', {
+          name: item.folderName,
+          chats: item.affectedConversationCount,
+          target: item.reassignToName,
+        });
+      }
+      if (item.affectedConversationCount > 0) {
+        return t('copilot.previewDeleteFolderUnfile', {
+          name: item.folderName,
+          chats: item.affectedConversationCount,
+        });
+      }
+      return t('copilot.previewDeleteFolder', { name: item.folderName });
+
+    case 'move_conversations':
+      return t('copilot.previewMoveConversations', {
+        count: item.conversationCount,
+        folder: item.folderName,
+      });
+
+    case 'unfile_conversations':
+      return t('copilot.previewUnfileConversations', { count: item.conversationCount });
+
+    default: {
+      const _exhaustive: never = item;
+      return String(_exhaustive);
+    }
+  }
+}
+
 export function SessionCopilot({
   conversations,
   noteCounts,
@@ -93,6 +250,7 @@ export function SessionCopilot({
   const [messages, setMessages] = useState<CopilotMessage[]>([]);
   const [input, setInput] = useState('');
   const [applying, setApplying] = useState(false);
+  const [persistedUndo, setPersistedUndo] = useState<DurableCopilotUndo | null>(null);
 
   const pendingRef = useRef(false);
   const lastRequestRef = useRef<LastCopilotRequest | null>(null);
@@ -108,6 +266,25 @@ export function SessionCopilot({
       ),
     [conversations, db.conversationFolders],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    const listener = (next: DurableCopilotUndo | null) => {
+      if (!cancelled) setPersistedUndo(next);
+    };
+    durableUndoListeners.add(listener);
+
+    void loadDurableUndo().then((stored) => {
+      if (!cancelled && stored) {
+        setPersistedUndo(stored);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      durableUndoListeners.delete(listener);
+    };
+  }, []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'nearest' });
@@ -126,54 +303,22 @@ export function SessionCopilot({
         : null;
 
     if (plan && plan.commands.length > 0) {
-      const undoSnapshot: CopilotUndoSnapshot = {
-        folders: structuredClone(liveDb.folders),
-        conversationFolders: structuredClone(liveDb.conversationFolders),
-      };
       const summary = formatPlanSummary(plan);
       const messageId = nextMessageId++;
-
-      setApplying(true);
-      void dispatchAndCommit({ kind: 'batch/apply', commands: plan.commands })
-        .then(() => {
-          const toastId = showUndoToast(summary, async () => {
-            await dispatchAndCommit({
-              kind: 'organization/restore',
-              folders: undoSnapshot.folders,
-              conversationFolders: undoSnapshot.conversationFolders,
-            });
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === messageId && msg.receipt
-                  ? { ...msg, receipt: { ...msg.receipt, undone: true } }
-                  : msg,
-              ),
-            );
-          });
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: messageId,
-              role: 'assistant',
-              content: extracted.cleanAnswer || summary,
-              receipt: { summary, undoSnapshot, undoToastId: toastId },
-            },
-          ]);
-        })
-        .catch(() => {
-          showToast({ message: t('copilot.applyFailed'), tone: 'error' });
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: messageId,
-              role: 'assistant',
-              content: extracted.cleanAnswer || t('copilot.applyFailed'),
-            },
-          ]);
-        })
-        .finally(() => {
-          setApplying(false);
-        });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: messageId,
+          role: 'assistant',
+          content: extracted.cleanAnswer || summary,
+          pendingPlan: {
+            actions: extracted.actions,
+            plan,
+            summary,
+            status: 'pending',
+          },
+        },
+      ]);
       return;
     }
 
@@ -227,6 +372,96 @@ export function SessionCopilot({
     start({ instruction: text, snapshot, history });
   };
 
+  const handleApplyPlan = async (messageId: number, actions: readonly SessionAgentAction[]) => {
+    if (applying) return;
+
+    const liveDb = useDbStore.getState().db;
+    const knownIds = new Set(conversationsRef.current.map((conv) => conv.id));
+    const freshPlan = compileSessionAgentActions(actions, liveDb, knownIds);
+
+    if (freshPlan.commands.length === 0) {
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === messageId && msg.pendingPlan
+            ? { ...msg, pendingPlan: { ...msg.pendingPlan, status: 'discarded' } }
+            : msg,
+        ),
+      );
+      showToast({ message: t('copilot.planNoChanges'), tone: 'default', durationMs: 3200 });
+      return;
+    }
+
+    const undoSnapshot: CopilotUndoSnapshot = {
+      folders: structuredClone(liveDb.folders),
+      conversationFolders: structuredClone(liveDb.conversationFolders),
+    };
+    const summary = formatPlanSummary(freshPlan);
+
+    setApplying(true);
+    try {
+      await dispatchAndCommit({ kind: 'batch/apply', commands: freshPlan.commands });
+      await saveDurableUndo({
+        summary,
+        savedAt: Date.now(),
+        folders: undoSnapshot.folders,
+        conversationFolders: undoSnapshot.conversationFolders,
+      });
+      setPersistedUndo(null);
+
+      const toastId = showUndoToast(summary, async () => {
+        await dispatchAndCommit({
+          kind: 'organization/restore',
+          folders: undoSnapshot.folders,
+          conversationFolders: undoSnapshot.conversationFolders,
+        });
+        if (latestCopilotUndoToastId === toastId) {
+          latestCopilotUndoToastId = null;
+        }
+        await clearDurableUndo();
+        setMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === messageId && msg.receipt
+              ? { ...msg, receipt: { ...msg.receipt, undone: true } }
+              : msg,
+          ),
+        );
+      });
+      latestCopilotUndoToastId = toastId;
+
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.id === messageId && msg.pendingPlan
+            ? {
+                ...msg,
+                pendingPlan: {
+                  ...msg.pendingPlan,
+                  plan: freshPlan,
+                  summary,
+                  status: 'applied',
+                },
+                receipt: { summary, undoSnapshot, undoToastId: toastId },
+              }
+            : msg,
+        ),
+      );
+    } catch {
+      showToast({ message: t('copilot.applyFailed'), tone: 'error' });
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const handleDiscardPlan = (messageId: number) => {
+    if (applying) return;
+    setMessages((prev) =>
+      prev.map((msg) =>
+        msg.id === messageId && msg.pendingPlan
+          ? { ...msg, pendingPlan: { ...msg.pendingPlan, status: 'discarded' } }
+          : msg,
+      ),
+    );
+  };
+
   const handleUndo = async (
     messageId: number,
     undoSnapshot: CopilotUndoSnapshot,
@@ -240,10 +475,40 @@ export function SessionCopilot({
       });
       if (undoToastId !== undefined) {
         useToastStore.getState().takeUndo(undoToastId);
+        if (latestCopilotUndoToastId === undoToastId) {
+          latestCopilotUndoToastId = null;
+        }
       }
+      await clearDurableUndo();
       setMessages((prev) =>
         prev.map((msg) =>
           msg.id === messageId && msg.receipt
+            ? { ...msg, receipt: { ...msg.receipt, undone: true } }
+            : msg,
+        ),
+      );
+      showToast({ message: t('toast.restored'), tone: 'success', durationMs: 2200 });
+    } catch {
+      showToast({ message: t('toast.undoFailed'), tone: 'error', durationMs: 3600 });
+    }
+  };
+
+  const handleDurableUndo = async () => {
+    if (!persistedUndo || applying) return;
+    try {
+      await dispatchAndCommit({
+        kind: 'organization/restore',
+        folders: persistedUndo.folders,
+        conversationFolders: persistedUndo.conversationFolders,
+      });
+      if (latestCopilotUndoToastId !== null) {
+        useToastStore.getState().takeUndo(latestCopilotUndoToastId);
+        latestCopilotUndoToastId = null;
+      }
+      await clearDurableUndo();
+      setMessages((prev) =>
+        prev.map((msg) =>
+          msg.receipt && !msg.receipt.undone
             ? { ...msg, receipt: { ...msg.receipt, undone: true } }
             : msg,
         ),
@@ -260,6 +525,9 @@ export function SessionCopilot({
     pendingRef.current = false;
     lastRequestRef.current = null;
     setMessages([]);
+    void loadDurableUndo().then((stored) => {
+      if (stored) setPersistedUndo(stored);
+    });
   };
 
   const stop = () => {
@@ -318,6 +586,24 @@ export function SessionCopilot({
         </span>
       </div>
 
+      {persistedUndo ? (
+        <div className="ax-copilot__durable-undo">
+          <div className="ax-copilot__durable-undo-body">
+            <span className="ax-copilot__durable-undo-title">{t('copilot.durableUndoTitle')}</span>
+            <span className="ax-copilot__durable-undo-summary">{persistedUndo.summary}</span>
+          </div>
+          <button
+            type="button"
+            className="ax-copilot__undo ax-copilot__durable-undo-btn"
+            disabled={applying}
+            onClick={() => void handleDurableUndo()}
+          >
+            <Undo2 size={12} />
+            <span>{t('toast.undo')}</span>
+          </button>
+        </div>
+      ) : null}
+
       {!enabled ? (
         <div className="ax-copilot__setup">
           <p className="ax-empty">{t('copilot.configure')}</p>
@@ -363,6 +649,64 @@ export function SessionCopilot({
                 ) : (
                   <div className="ax-copilot__bubble ax-copilot__bubble--assistant">
                     <Markdown text={message.content} />
+                    {message.pendingPlan && message.pendingPlan.status === 'pending' ? (
+                      <div
+                        className="ax-copilot__plan"
+                        data-status="pending"
+                        data-destructive={message.pendingPlan.plan.hasDestructiveActions}
+                      >
+                        <div className="ax-copilot__plan-header">
+                          <span className="ax-copilot__plan-label">{t('copilot.planPending')}</span>
+                          <span className="ax-copilot__plan-summary">
+                            {message.pendingPlan.summary}
+                          </span>
+                        </div>
+                        {message.pendingPlan.plan.previewItems.length > 0 ? (
+                          <ul className="ax-copilot__plan-list">
+                            {message.pendingPlan.plan.previewItems.map((item, idx) => (
+                              <li key={idx}>{formatPreviewItem(item)}</li>
+                            ))}
+                          </ul>
+                        ) : null}
+                        {message.pendingPlan.plan.hasDestructiveActions ? (
+                          <div className="ax-copilot__plan-warning" role="alert">
+                            <AlertTriangle size={13} className="ax-copilot__plan-warning-icon" />
+                            <span>
+                              {message.pendingPlan.plan.foldersDeleted > 0
+                                ? t('copilot.planWarningDelete')
+                                : t('copilot.planWarningUnfile')}
+                            </span>
+                          </div>
+                        ) : null}
+                        <div className="ax-copilot__plan-actions">
+                          <button
+                            type="button"
+                            className="ax-copilot__plan-apply"
+                            disabled={applying}
+                            onClick={() =>
+                              void handleApplyPlan(message.id, message.pendingPlan!.actions)
+                            }
+                          >
+                            <Check size={12} />
+                            <span>{t('copilot.planApply')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="ax-copilot__plan-discard"
+                            disabled={applying}
+                            onClick={() => handleDiscardPlan(message.id)}
+                          >
+                            <X size={12} />
+                            <span>{t('copilot.planDiscard')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+                    {message.pendingPlan && message.pendingPlan.status === 'discarded' ? (
+                      <div className="ax-copilot__plan" data-status="discarded">
+                        {t('copilot.planDiscarded')}
+                      </div>
+                    ) : null}
                     {message.receipt ? (
                       <div
                         className="ax-copilot__receipt"

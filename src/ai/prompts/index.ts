@@ -37,5 +37,6 @@ export function buildPrompt(request: AiSemanticRequest): BuiltPrompt {
   };
 }
 
+export { escapeXmlContent } from './escape';
 export { extractEnhanced } from './optimizer';
 export { parseFollowups } from './followups';

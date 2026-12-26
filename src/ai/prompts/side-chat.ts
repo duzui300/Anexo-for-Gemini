@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../types';
+import { escapeXmlContent } from './escape';
 
 const MAX_CONTEXT = 32_000;
 const MAX_SELECTION = 8_192;
@@ -69,17 +70,17 @@ export function buildSideChatMessages(input: SideChatInput): ChatMessage[] {
       content: [
         'Conversation context:',
         '<context>',
-        context || '(none)',
+        context ? escapeXmlContent(context) : '(none)',
         '</context>',
         '',
         'Selected text:',
         '<selection>',
-        selection || '(none)',
+        selection ? escapeXmlContent(selection) : '(none)',
         '</selection>',
         '',
         'Question:',
         '<question>',
-        question,
+        escapeXmlContent(question),
         '</question>',
       ].join('\n'),
     },

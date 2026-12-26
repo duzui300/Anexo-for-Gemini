@@ -46,6 +46,46 @@ export interface ExtractedSessionAgentResponse {
   truncated: boolean;
 }
 
+export type CompiledSessionAgentPreviewItem =
+  | {
+      kind: 'create_folder';
+      folderName: string;
+      parentName: string | null;
+      conversationCount: number;
+    }
+  | {
+      kind: 'rename_folder';
+      fromName: string;
+      toName: string;
+    }
+  | {
+      kind: 'recolor_folder';
+      folderName: string;
+      color: string;
+    }
+  | {
+      kind: 'move_folder';
+      folderName: string;
+      parentName: string | null;
+    }
+  | {
+      kind: 'delete_folder';
+      folderName: string;
+      descendantFolderCount: number;
+      totalFoldersDeleted: number;
+      affectedConversationCount: number;
+      reassignToName: string | null;
+    }
+  | {
+      kind: 'move_conversations';
+      folderName: string;
+      conversationCount: number;
+    }
+  | {
+      kind: 'unfile_conversations';
+      conversationCount: number;
+    };
+
 export interface CompiledSessionAgentPlan {
   commands: DbCommand[];
   foldersCreated: number;
@@ -54,6 +94,8 @@ export interface CompiledSessionAgentPlan {
   conversationsMoved: number;
   conversationsUnfiled: number;
   skippedCount: number;
+  previewItems: CompiledSessionAgentPreviewItem[];
+  hasDestructiveActions: boolean;
 }
 
 const COLOR_BY_NAME: Record<string, (typeof FOLDER_COLORS)[number]> = {
@@ -298,6 +340,21 @@ function nextFolderOrder(db: AnexoDb, parentId: string | null): number {
   return max + 1;
 }
 
+function collectDescendantFolderIds(db: AnexoDb, rootId: string): Set<string> {
+  const result = new Set<string>([rootId]);
+  const queue = [rootId];
+  while (queue.length > 0) {
+    const current = queue.pop()!;
+    for (const folder of Object.values(db.folders)) {
+      if (folder.parentId === current && !result.has(folder.id)) {
+        result.add(folder.id);
+        queue.push(folder.id);
+      }
+    }
+  }
+  return result;
+}
+
 export function compileSessionAgentActions(
   actions: readonly SessionAgentAction[],
   currentDb: AnexoDb,
@@ -307,6 +364,7 @@ export function compileSessionAgentActions(
 ): CompiledSessionAgentPlan {
   let simDb = structuredClone(currentDb);
   const commands: DbCommand[] = [];
+  const previewItems: CompiledSessionAgentPreviewItem[] = [];
   let foldersCreated = 0;
   let foldersUpdated = 0;
   let foldersDeleted = 0;
@@ -330,12 +388,15 @@ export function compileSessionAgentActions(
       case 'create_folder': {
         const existingId = findFolderId(simDb, action.name);
         let targetFolderId: string | null = existingId;
+        let createdNew = false;
+        let parentName: string | null = null;
 
         if (!targetFolderId) {
           const parentId =
             action.parent === undefined || action.parent === null
               ? null
               : findFolderId(simDb, action.parent);
+          parentName = parentId ? (simDb.folders[parentId]?.name ?? null) : null;
           const timestamp = now();
           const folder: Folder = {
             id: makeId(),
@@ -349,9 +410,11 @@ export function compileSessionAgentActions(
           if (tryApply({ kind: 'folder/create', folder })) {
             targetFolderId = folder.id;
             foldersCreated += 1;
+            createdNew = true;
           }
         }
 
+        let movedInAction = 0;
         if (targetFolderId && action.conversationIds) {
           for (const conversationId of action.conversationIds) {
             if (!knownConversationIds.has(conversationId)) {
@@ -367,8 +430,24 @@ export function compileSessionAgentActions(
               })
             ) {
               conversationsMoved += 1;
+              movedInAction += 1;
             }
           }
+        }
+
+        if (createdNew && targetFolderId) {
+          previewItems.push({
+            kind: 'create_folder',
+            folderName: simDb.folders[targetFolderId]?.name ?? action.name,
+            parentName,
+            conversationCount: movedInAction,
+          });
+        } else if (targetFolderId && movedInAction > 0) {
+          previewItems.push({
+            kind: 'move_conversations',
+            folderName: simDb.folders[targetFolderId]?.name ?? action.name,
+            conversationCount: movedInAction,
+          });
         }
         break;
       }
@@ -379,9 +458,15 @@ export function compileSessionAgentActions(
           skippedCount += 1;
           break;
         }
-        if (simDb.folders[id]?.name === action.name) break;
+        const fromName = simDb.folders[id]?.name ?? action.folder;
+        if (fromName === action.name) break;
         if (tryApply({ kind: 'folder/update', id, patch: { name: action.name } })) {
           foldersUpdated += 1;
+          previewItems.push({
+            kind: 'rename_folder',
+            fromName,
+            toName: action.name,
+          });
         }
         break;
       }
@@ -393,9 +478,15 @@ export function compileSessionAgentActions(
           break;
         }
         const color = resolvePaletteColor(action.color);
+        const folderName = simDb.folders[id]?.name ?? action.folder;
         if (simDb.folders[id]?.color === color) break;
         if (tryApply({ kind: 'folder/update', id, patch: { color } })) {
           foldersUpdated += 1;
+          previewItems.push({
+            kind: 'recolor_folder',
+            folderName,
+            color,
+          });
         }
         break;
       }
@@ -411,6 +502,8 @@ export function compileSessionAgentActions(
           skippedCount += 1;
           break;
         }
+        const folderName = simDb.folders[id]?.name ?? action.folder;
+        const parentName = parentId ? (simDb.folders[parentId]?.name ?? null) : null;
         if (simDb.folders[id]?.parentId === parentId) break;
         if (
           tryApply({
@@ -420,6 +513,11 @@ export function compileSessionAgentActions(
           })
         ) {
           foldersUpdated += 1;
+          previewItems.push({
+            kind: 'move_folder',
+            folderName,
+            parentName,
+          });
         }
         break;
       }
@@ -430,12 +528,40 @@ export function compileSessionAgentActions(
           skippedCount += 1;
           break;
         }
-        const reassignTo =
+        const folderName = simDb.folders[id]?.name ?? action.folder;
+        const removed = collectDescendantFolderIds(simDb, id);
+        const rawReassignTo =
           action.reassignTo === undefined || action.reassignTo === null
             ? null
             : findFolderId(simDb, action.reassignTo);
-        if (tryApply({ kind: 'folder/delete', id, reassignTo })) {
-          foldersDeleted += 1;
+        const effectiveReassignTo =
+          rawReassignTo &&
+          !removed.has(rawReassignTo) &&
+          Object.hasOwn(simDb.folders, rawReassignTo)
+            ? rawReassignTo
+            : null;
+        const reassignToName = effectiveReassignTo
+          ? (simDb.folders[effectiveReassignTo]?.name ?? null)
+          : null;
+
+        let affectedConversationCount = 0;
+        for (const folderId of Object.values(simDb.conversationFolders)) {
+          if (removed.has(folderId)) affectedConversationCount += 1;
+        }
+
+        const totalFoldersDeleted = removed.size;
+        const descendantFolderCount = Math.max(0, totalFoldersDeleted - 1);
+
+        if (tryApply({ kind: 'folder/delete', id, reassignTo: effectiveReassignTo })) {
+          foldersDeleted += totalFoldersDeleted;
+          previewItems.push({
+            kind: 'delete_folder',
+            folderName,
+            descendantFolderCount,
+            totalFoldersDeleted,
+            affectedConversationCount,
+            reassignToName,
+          });
         }
         break;
       }
@@ -446,6 +572,8 @@ export function compileSessionAgentActions(
           skippedCount += action.conversationIds.length;
           break;
         }
+        const folderName = simDb.folders[folderId]?.name ?? action.folder;
+        let movedInAction = 0;
         for (const conversationId of action.conversationIds) {
           if (!knownConversationIds.has(conversationId)) {
             skippedCount += 1;
@@ -454,12 +582,21 @@ export function compileSessionAgentActions(
           if (simDb.conversationFolders[conversationId] === folderId) continue;
           if (tryApply({ kind: 'conversation/move', conversationId, folderId })) {
             conversationsMoved += 1;
+            movedInAction += 1;
           }
+        }
+        if (movedInAction > 0) {
+          previewItems.push({
+            kind: 'move_conversations',
+            folderName,
+            conversationCount: movedInAction,
+          });
         }
         break;
       }
 
       case 'unfile_conversations': {
+        let unfiledInAction = 0;
         for (const conversationId of action.conversationIds) {
           if (!knownConversationIds.has(conversationId)) {
             skippedCount += 1;
@@ -468,7 +605,14 @@ export function compileSessionAgentActions(
           if (!simDb.conversationFolders[conversationId]) continue;
           if (tryApply({ kind: 'conversation/move', conversationId, folderId: null })) {
             conversationsUnfiled += 1;
+            unfiledInAction += 1;
           }
+        }
+        if (unfiledInAction > 0) {
+          previewItems.push({
+            kind: 'unfile_conversations',
+            conversationCount: unfiledInAction,
+          });
         }
         break;
       }
@@ -488,5 +632,7 @@ export function compileSessionAgentActions(
     conversationsMoved,
     conversationsUnfiled,
     skippedCount,
+    previewItems,
+    hasDestructiveActions: foldersDeleted > 0 || conversationsUnfiled > 0,
   };
 }
