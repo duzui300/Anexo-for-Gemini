@@ -61,6 +61,7 @@ import { t } from '@/i18n';
 import { useDbStore } from '@/stores/db-store';
 import { useSideChatStore } from '@/stores/sidechat-store';
 import { useUiStore } from '@/stores/ui-store';
+import { dispatchTrustedEvent, dispatchTrustedKeyDown } from './helpers';
 
 function seedRail(
   ui: Partial<UiSettings> = {},
@@ -81,9 +82,13 @@ function seedRail(
   useDbStore.setState({ db, hydrated: true, error: null });
 }
 
-function dispatchPointerDown(target: EventTarget, button = 0): void {
+function dispatchPointerDown(target: EventTarget, button = 0, trusted = true): void {
   const event = new Event('pointerdown', { bubbles: true, cancelable: true, composed: true });
   Object.defineProperty(event, 'button', { value: button });
+  if (trusted) {
+    dispatchTrustedEvent(target, event);
+    return;
+  }
   act(() => {
     target.dispatchEvent(event);
   });
@@ -245,6 +250,10 @@ describe('RailApp shell behavior', () => {
     dispatchPointerDown(selectionBtn, 0);
     expect(mocks.updateSettings).not.toHaveBeenCalled();
 
+    // Untrusted synthetic left pointerdown outside is ignored
+    dispatchPointerDown(outside, 0, false);
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+
     // Left pointerdown outside closes the rail
     dispatchPointerDown(outside, 0);
     expect(mocks.updateSettings).toHaveBeenCalledWith({ ui: { railOpen: false } });
@@ -397,7 +406,11 @@ describe('RailApp shell behavior', () => {
     cancelDraftBtn.focus();
     fireEvent.click(cancelDraftBtn);
 
+    // Untrusted Escape does not close rail
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+
+    dispatchTrustedKeyDown(document.activeElement!, { key: 'Escape' });
     expect(mocks.updateSettings).toHaveBeenLastCalledWith({ ui: { railOpen: false } });
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: t('rail.notes') }));
 
@@ -435,7 +448,7 @@ describe('RailApp shell behavior', () => {
       );
     });
 
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    dispatchTrustedKeyDown(document.activeElement!, { key: 'Escape' });
     expect(mocks.updateSettings).toHaveBeenLastCalledWith({ ui: { railOpen: false } });
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: t('rail.bookmarks') }));
 
@@ -463,7 +476,7 @@ describe('RailApp shell behavior', () => {
     fireEvent.click(clearChatBtn);
     expect(document.activeElement).toBe(screen.getByLabelText(t('sidechat.placeholder')));
 
-    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    dispatchTrustedKeyDown(document.activeElement!, { key: 'Escape' });
     expect(mocks.updateSettings).toHaveBeenLastCalledWith({ ui: { railOpen: false } });
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: t('rail.sideChat') }));
 

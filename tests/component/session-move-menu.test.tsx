@@ -6,6 +6,7 @@ import { SessionMoveMenu } from '@/app/overlay/SessionMoveMenu';
 import type { Folder } from '@/data/schema';
 import type { FolderPathRow } from '@/domain/session-board';
 import { t } from '@/i18n';
+import { dispatchTrustedKeyDown } from './helpers';
 
 const WORK_FOLDER: Folder = {
   id: 'f-work',
@@ -182,19 +183,19 @@ describe('SessionMoveMenu', () => {
     expect(document.activeElement).toBe(filterInput);
 
     // Empty filter + Enter chooses Unfiled (null).
-    fireEvent.keyDown(filterInput, { key: 'Enter' });
+    dispatchTrustedKeyDown(filterInput, { key: 'Enter' });
     expect(onChoose).toHaveBeenCalledWith(null);
 
     // Filtered + Enter chooses the first matching folder.
     onChoose.mockClear();
     fireEvent.change(filterInput, { target: { value: 'pers' } });
-    fireEvent.keyDown(filterInput, { key: 'Enter' });
+    dispatchTrustedKeyDown(filterInput, { key: 'Enter' });
     expect(onChoose).toHaveBeenCalledWith('f-personal');
 
     // Unmatched filter + Enter does not invoke onChoose.
     onChoose.mockClear();
     fireEvent.change(filterInput, { target: { value: 'missing' } });
-    fireEvent.keyDown(filterInput, { key: 'Enter' });
+    dispatchTrustedKeyDown(filterInput, { key: 'Enter' });
     expect(onChoose).not.toHaveBeenCalled();
 
     // Clear filter and verify ArrowDown, End, Home, ArrowUp navigation.
@@ -203,17 +204,17 @@ describe('SessionMoveMenu', () => {
     const workAfter = screen.getByRole('menuitem', { name: 'Work' });
     const personalAfter = screen.getByRole('menuitem', { name: 'Personal' });
 
-    fireEvent.keyDown(filterInput, { key: 'ArrowDown' });
+    dispatchTrustedKeyDown(filterInput, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(unfiledAfter);
-    fireEvent.keyDown(unfiledAfter, { key: 'ArrowDown' });
+    dispatchTrustedKeyDown(unfiledAfter, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(workAfter);
-    fireEvent.keyDown(workAfter, { key: 'End' });
+    dispatchTrustedKeyDown(workAfter, { key: 'End' });
     expect(document.activeElement).toBe(personalAfter);
-    fireEvent.keyDown(personalAfter, { key: 'Home' });
+    dispatchTrustedKeyDown(personalAfter, { key: 'Home' });
     expect(document.activeElement).toBe(unfiledAfter);
 
     // Escape closes the menu and restores focus to the trigger.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu')).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open move menu' }));
@@ -257,9 +258,10 @@ describe('SessionMoveMenu', () => {
       screen.getByRole('menuitem', { name: t('sidebar.moveToUnfiled') }),
     );
 
-    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    act(() => {
-      window.dispatchEvent(tabEvent);
+    const tabEvent = dispatchTrustedKeyDown(window, {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
     });
     expect(tabEvent.defaultPrevented).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);

@@ -13,6 +13,7 @@ import { t } from '@/i18n';
 import { useDbStore } from '@/stores/db-store';
 import type { ConversationSummary } from '@/types/conversation';
 import { getDeepActiveElement, useFocusLayer } from '@/ui/use-dialog-focus';
+import { dispatchTrustedKeyDown } from './helpers';
 
 const mocks = vi.hoisted(() => ({
   dispatchAndCommit: vi.fn(async (command: DbCommand) => {
@@ -386,7 +387,7 @@ describe('FolderSection portaled actions menu and RenameInput', () => {
     expect(getDeepActiveElement()).toBe(items[1]);
 
     // Escape closes ONLY the menu and restores focus to trigger
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(axRoot.querySelector('#ax-folder-menu')).toBeNull();
     expect(onCloseDrawer).not.toHaveBeenCalled();
     expect(getDeepActiveElement()).toBe(alphaTrigger);

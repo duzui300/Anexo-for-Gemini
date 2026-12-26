@@ -11,6 +11,7 @@ import type { ExportOpenConversationResult } from '@/features/export/open-chat-e
 import { GeminiApiError, type ConversationPageStatus } from '@/gemini/conversations';
 import { t } from '@/i18n';
 import type { ConversationSummary } from '@/types/conversation';
+import { dispatchTrustedKeyDown } from './helpers';
 
 const NOW = new Date(2026, 9, 24, 15, 30).getTime();
 
@@ -485,7 +486,7 @@ describe('ConversationSection', () => {
     expect(
       within(c2Menu).queryByRole('menuitem', { name: t('sidebar.exportMarkdown') }),
     ).not.toBeInTheDocument();
-    fireEvent.keyDown(c2Menu, { key: 'Escape' });
+    dispatchTrustedKeyDown(c2Menu, { key: 'Escape' });
     expect(axRoot.querySelector('.ax-conv-menu')).not.toBeInTheDocument();
   });
 });

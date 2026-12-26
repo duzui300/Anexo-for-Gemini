@@ -13,6 +13,7 @@ import { t } from '@/i18n';
 import { updateSettings } from '@/stores/actions';
 import { useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
+import { isTrustedUserEvent } from '@/ui/trusted-events';
 
 interface SelectionSnapshot {
   text: string;
@@ -133,19 +134,23 @@ export function SelectionActions() {
       if (timer) window.clearTimeout(timer);
       timer = window.setTimeout(update, 120);
     };
+    const scheduleOnTrustedEvent = (event: Event) => {
+      if (!isTrustedUserEvent(event)) return;
+      schedule();
+    };
     const hide = () => setSnapshot(null);
 
     document.addEventListener('selectionchange', schedule);
-    document.addEventListener('pointerup', schedule, true);
-    document.addEventListener('keyup', schedule, true);
+    document.addEventListener('pointerup', scheduleOnTrustedEvent, true);
+    document.addEventListener('keyup', scheduleOnTrustedEvent, true);
     window.addEventListener('scroll', hide, true);
     window.addEventListener('resize', hide);
 
     return () => {
       if (timer) window.clearTimeout(timer);
       document.removeEventListener('selectionchange', schedule);
-      document.removeEventListener('pointerup', schedule, true);
-      document.removeEventListener('keyup', schedule, true);
+      document.removeEventListener('pointerup', scheduleOnTrustedEvent, true);
+      document.removeEventListener('keyup', scheduleOnTrustedEvent, true);
       window.removeEventListener('scroll', hide, true);
       window.removeEventListener('resize', hide);
     };
@@ -154,6 +159,7 @@ export function SelectionActions() {
   useEffect(() => {
     if (!snapshot) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTrustedUserEvent(event)) return;
       if (event.key !== 'Escape') return;
       // Dismiss only the toolbar. Without this the organizer behind it would
       // also close on the same Escape.

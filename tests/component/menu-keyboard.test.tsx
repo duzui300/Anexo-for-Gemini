@@ -14,6 +14,7 @@ import { useDbStore } from '@/stores/db-store';
 import type { ConversationSummary } from '@/types/conversation';
 import { getDeepActiveElement, useFocusLayer } from '@/ui/use-dialog-focus';
 import { useMenuKeyboard } from '@/ui/use-menu-keyboard';
+import { dispatchTrustedKeyDown } from './helpers';
 
 const mocks = vi.hoisted(() => ({
   dispatchAndCommit: vi.fn(async () => undefined),
@@ -189,34 +190,34 @@ describe('useMenuKeyboard hook', () => {
 
     expect(getDeepActiveElement()).toBe(one);
 
+    // Untrusted synthetic navigation/dismiss events are ignored.
     fireEvent.keyDown(one!, { key: 'ArrowDown' });
+    expect(getDeepActiveElement()).toBe(one);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(shadow.querySelector('[role="menu"]')).not.toBeNull();
+
+    dispatchTrustedKeyDown(one!, { key: 'ArrowDown' });
     expect(getDeepActiveElement()).toBe(three);
 
-    fireEvent.keyDown(three!, { key: 'ArrowDown' });
+    dispatchTrustedKeyDown(three!, { key: 'ArrowDown' });
     expect(getDeepActiveElement()).toBe(one);
 
-    fireEvent.keyDown(one!, { key: 'ArrowUp' });
+    dispatchTrustedKeyDown(one!, { key: 'ArrowUp' });
     expect(getDeepActiveElement()).toBe(three);
 
-    fireEvent.keyDown(three!, { key: 'Home' });
+    dispatchTrustedKeyDown(three!, { key: 'Home' });
     expect(getDeepActiveElement()).toBe(one);
-    fireEvent.keyDown(one!, { key: 'End' });
+    dispatchTrustedKeyDown(one!, { key: 'End' });
     expect(getDeepActiveElement()).toBe(three);
 
-    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    act(() => {
-      window.dispatchEvent(esc);
-    });
+    const esc = dispatchTrustedKeyDown(window, { key: 'Escape', bubbles: true, cancelable: true });
     expect(esc.defaultPrevented).toBe(true);
     expect(shadow.querySelector('[role="menu"]')).toBeNull();
     expect(getDeepActiveElement()).toBe(trigger);
 
     fireEvent.click(trigger);
     expect(shadow.querySelector('[role="menu"]')).not.toBeNull();
-    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    act(() => {
-      window.dispatchEvent(tab);
-    });
+    const tab = dispatchTrustedKeyDown(window, { key: 'Tab', bubbles: true, cancelable: true });
     expect(tab.defaultPrevented).toBe(true);
     expect(shadow.querySelector('[role="menu"]')).toBeNull();
     expect(getDeepActiveElement()).toBe(trigger);
@@ -259,22 +260,25 @@ describe('useMenuKeyboard hook', () => {
 
     expect(document.activeElement).toBe(input);
 
-    const home = new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true });
-    input.dispatchEvent(home);
+    const home = dispatchTrustedKeyDown(input, { key: 'Home', bubbles: true, cancelable: true });
     expect(home.defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(input);
 
-    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    // Untrusted synthetic Enter in filter input must not trigger menuitem click.
+    fireEvent.keyDown(input, { key: 'Enter' });
     expect(onActivateFirst).not.toHaveBeenCalled();
 
-    fireEvent.keyDown(input, { key: 'Enter' });
+    dispatchTrustedKeyDown(input, { key: 'Enter', isComposing: true });
+    expect(onActivateFirst).not.toHaveBeenCalled();
+
+    dispatchTrustedKeyDown(input, { key: 'Enter' });
     expect(onActivateFirst).toHaveBeenCalledTimes(1);
 
-    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    dispatchTrustedKeyDown(input, { key: 'ArrowUp' });
     expect(document.activeElement).toBe(beta);
 
     input.focus();
-    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    dispatchTrustedKeyDown(input, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(alpha);
   });
 });
@@ -351,19 +355,19 @@ describe('ConversationSection context menu keyboard and focus', () => {
     expect(getDeepActiveElement()).toBe(menuItems[0]);
 
     // ArrowDown, End, Home, ArrowUp wrap-around.
-    fireEvent.keyDown(menuItems[0]!, { key: 'ArrowDown' });
+    dispatchTrustedKeyDown(menuItems[0]!, { key: 'ArrowDown' });
     expect(getDeepActiveElement()).toBe(menuItems[1]);
-    fireEvent.keyDown(menuItems[1]!, { key: 'End' });
+    dispatchTrustedKeyDown(menuItems[1]!, { key: 'End' });
     expect(getDeepActiveElement()).toBe(menuItems[6]);
-    fireEvent.keyDown(menuItems[6]!, { key: 'ArrowDown' });
+    dispatchTrustedKeyDown(menuItems[6]!, { key: 'ArrowDown' });
     expect(getDeepActiveElement()).toBe(menuItems[0]);
-    fireEvent.keyDown(menuItems[0]!, { key: 'ArrowUp' });
+    dispatchTrustedKeyDown(menuItems[0]!, { key: 'ArrowUp' });
     expect(getDeepActiveElement()).toBe(menuItems[6]);
-    fireEvent.keyDown(menuItems[6]!, { key: 'Home' });
+    dispatchTrustedKeyDown(menuItems[6]!, { key: 'Home' });
     expect(getDeepActiveElement()).toBe(menuItems[0]);
 
     // Escape closes only the menu (not the organizer drawer) and restores trigger focus.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(axRoot.querySelector('#ax-conv-menu')).toBeNull();
     expect(onCloseDrawer).not.toHaveBeenCalled();
     expect(getDeepActiveElement()).toBe(firstTrigger);
@@ -371,9 +375,10 @@ describe('ConversationSection context menu keyboard and focus', () => {
     // Tab closes the menu and restores trigger focus without leaking to the second row.
     fireEvent.click(firstTrigger);
     expect(axRoot.querySelector('#ax-conv-menu')).not.toBeNull();
-    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    act(() => {
-      window.dispatchEvent(tabEvent);
+    const tabEvent = dispatchTrustedKeyDown(window, {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
     });
     expect(tabEvent.defaultPrevented).toBe(true);
     expect(axRoot.querySelector('#ax-conv-menu')).toBeNull();
@@ -443,11 +448,11 @@ describe('ConversationSection context menu keyboard and focus', () => {
     expect(allItems[5]).toBeDisabled();
 
     // End jumps to Copy link (last enabled item), skipping disabled export buttons.
-    fireEvent.keyDown(allItems[0]!, { key: 'End' });
+    dispatchTrustedKeyDown(allItems[0]!, { key: 'End' });
     expect(document.activeElement).toBe(copyLink);
 
     // ArrowDown from Copy link wraps straight back to Unfiled.
-    fireEvent.keyDown(copyLink, { key: 'ArrowDown' });
+    dispatchTrustedKeyDown(copyLink, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(allItems[0]);
   });
 });
@@ -489,7 +494,7 @@ describe('SessionMoveMenu and SessionBoard keyboard and focus', () => {
     const unfiled = screen.getByRole('menuitem', { name: t('sidebar.moveToUnfiled') });
     expect(document.activeElement).toBe(unfiled);
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move trigger' }));
   });
@@ -518,32 +523,32 @@ describe('SessionMoveMenu and SessionBoard keyboard and focus', () => {
     const personal = screen.getByRole('menuitem', { name: 'Personal' });
 
     // ArrowDown from filter moves to first menuitem (Unfiled).
-    fireEvent.keyDown(filterInput, { key: 'ArrowDown' });
+    dispatchTrustedKeyDown(filterInput, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(unfiled);
 
     // ArrowDown -> Work, End -> Personal, Home -> Unfiled.
-    fireEvent.keyDown(unfiled, { key: 'ArrowDown' });
+    dispatchTrustedKeyDown(unfiled, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(work);
-    fireEvent.keyDown(work, { key: 'End' });
+    dispatchTrustedKeyDown(work, { key: 'End' });
     expect(document.activeElement).toBe(personal);
-    fireEvent.keyDown(personal, { key: 'Home' });
+    dispatchTrustedKeyDown(personal, { key: 'Home' });
     expect(document.activeElement).toBe(unfiled);
 
     // ArrowUp from filter moves to last menuitem (Personal).
     filterInput.focus();
-    fireEvent.keyDown(filterInput, { key: 'ArrowUp' });
+    dispatchTrustedKeyDown(filterInput, { key: 'ArrowUp' });
     expect(document.activeElement).toBe(personal);
 
     // Filtering and pressing Enter activates the first matching folder.
     filterInput.focus();
     fireEvent.change(filterInput, { target: { value: 'pers' } });
-    fireEvent.keyDown(filterInput, { key: 'Enter' });
+    dispatchTrustedKeyDown(filterInput, { key: 'Enter' });
     expect(onChoose).toHaveBeenCalledWith('f2');
 
     // Unmatched filter + Enter does not activate Unfiled.
     onChoose.mockClear();
     fireEvent.change(filterInput, { target: { value: 'nonexistent-folder' } });
-    fireEvent.keyDown(filterInput, { key: 'Enter' });
+    dispatchTrustedKeyDown(filterInput, { key: 'Enter' });
     expect(onChoose).not.toHaveBeenCalled();
   });
 
@@ -574,13 +579,14 @@ describe('SessionMoveMenu and SessionBoard keyboard and focus', () => {
 
     // Move to last item and press Tab: closes move menu and restores focus to pill
     // without leaking focus into SessionBoard search input or background cards.
-    fireEvent.keyDown(filterInput, { key: 'ArrowUp' });
+    dispatchTrustedKeyDown(filterInput, { key: 'ArrowUp' });
     const personal = within(menu).getByRole('menuitem', { name: 'Personal' });
     expect(document.activeElement).toBe(personal);
 
-    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    act(() => {
-      window.dispatchEvent(tabEvent);
+    const tabEvent = dispatchTrustedKeyDown(window, {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
     });
     expect(tabEvent.defaultPrevented).toBe(true);
     expect(screen.queryByRole('menu')).toBeNull();
@@ -590,13 +596,13 @@ describe('SessionMoveMenu and SessionBoard keyboard and focus', () => {
     // Re-open move menu; first Escape closes only SessionMoveMenu and restores pill focus.
     fireEvent.click(pill);
     expect(screen.getByRole('menu')).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(onCloseBoard).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(pill);
 
     // Second Escape closes SessionBoard.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(onCloseBoard).toHaveBeenCalledTimes(1);
   });
 });

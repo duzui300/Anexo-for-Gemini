@@ -76,6 +76,7 @@ vi.mock('@/features/conversations/hooks', () => ({
 import { CommandPalette } from '@/app/overlay/CommandPalette';
 import { RailApp } from '@/app/rail/App';
 import { ConversationSection } from '@/app/sidebar/ConversationSection';
+import { dispatchTrustedKeyDown } from './helpers';
 
 const conversations: ConversationSummary[] = [
   {
@@ -251,7 +252,7 @@ describe('Export entry points across sidebar, Quick Switch, and right rail', () 
     expect(screen.getByRole('menuitem', { name: t('sidebar.exportPdf') })).toBeInTheDocument();
 
     // Escape closes only the export menu and does not close the rail.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('menu', { name: t('rail.export') })).toBeNull();
     expect(mocks.updateSettings).not.toHaveBeenCalled();
 

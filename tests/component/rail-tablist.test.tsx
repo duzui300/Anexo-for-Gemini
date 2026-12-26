@@ -37,6 +37,7 @@ import { RailApp } from '../../src/app/rail/App';
 import { registerShadowRoot, unregisterShadowRoot } from '../../src/app/surface-host';
 import { t } from '../../src/i18n';
 import { useDbStore } from '../../src/stores/db-store';
+import { dispatchTrustedEvent, dispatchTrustedKeyDown } from './helpers';
 
 function seedRail(ui: Partial<UiSettings> = {}): void {
   const db = createDefaultDb(1000);
@@ -199,44 +200,32 @@ describe('RailApp WAI-ARIA tablist and focus management', () => {
     expect(shadow.activeElement).toBe(filterInput);
 
     // IME composing Escape must be ignored
-    act(() => {
-      filterInput!.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Escape',
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-          isComposing: true,
-        }),
-      );
+    dispatchTrustedKeyDown(filterInput!, {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      isComposing: true,
     });
     expect(mocks.updateSettings).not.toHaveBeenCalled();
 
     // Pre-prevented Escape from a nested control must be ignored
     const preventNested = (event: Event) => event.preventDefault();
     filterInput!.addEventListener('keydown', preventNested, { once: true });
-    act(() => {
-      filterInput!.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Escape',
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-        }),
-      );
+    dispatchTrustedKeyDown(filterInput!, {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+      composed: true,
     });
     expect(mocks.updateSettings).not.toHaveBeenCalled();
 
     // Normal Escape closes the rail and moves ShadowRoot focus to the active whisker tab
-    act(() => {
-      filterInput!.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Escape',
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-        }),
-      );
+    dispatchTrustedKeyDown(filterInput!, {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+      composed: true,
     });
 
     expect(mocks.updateSettings).toHaveBeenCalledWith({ ui: { railOpen: false } });
@@ -257,7 +246,7 @@ describe('RailApp WAI-ARIA tablist and focus management', () => {
     render(<RailApp host={host} />);
 
     outsideButton.focus();
-    fireEvent.keyDown(outsideButton, { key: 'Escape' });
+    dispatchTrustedKeyDown(outsideButton, { key: 'Escape' });
 
     expect(mocks.updateSettings).not.toHaveBeenCalled();
     expect(screen.getByRole('tabpanel')).toBeInTheDocument();
@@ -292,9 +281,7 @@ describe('RailApp WAI-ARIA tablist and focus management', () => {
     outsideButton.focus();
     const pointerDown = new Event('pointerdown', { bubbles: true, cancelable: true });
     Object.defineProperty(pointerDown, 'button', { value: 0 });
-    act(() => {
-      outsideButton.dispatchEvent(pointerDown);
-    });
+    dispatchTrustedEvent(outsideButton, pointerDown);
 
     expect(mocks.updateSettings).toHaveBeenCalledWith({ ui: { railOpen: false } });
     expect(document.activeElement).toBe(outsideButton);
@@ -326,15 +313,11 @@ describe('RailApp WAI-ARIA tablist and focus management', () => {
     });
     expect(shadow.activeElement).toBe(filterInput);
 
-    act(() => {
-      filterInput!.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Escape',
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-        }),
-      );
+    dispatchTrustedKeyDown(filterInput!, {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+      composed: true,
     });
 
     expect(mocks.updateSettings).toHaveBeenCalledWith({ ui: { railOpen: false } });
@@ -376,33 +359,27 @@ describe('RailApp WAI-ARIA tablist and focus management', () => {
       reactRoot.render(<RailApp host={railHost} shadow={railShadow} />);
     });
 
-    const makePointerDown = () => {
+    const dispatchPointerDown = (target: EventTarget) => {
       const event = new Event('pointerdown', {
         bubbles: true,
         cancelable: true,
         composed: true,
       });
       Object.defineProperty(event, 'button', { value: 0 });
-      return event;
+      dispatchTrustedEvent(target, event);
     };
 
     // Clicking inside closed-shadow .ax-selection-actions must not close the rail.
-    act(() => {
-      selectionBtn.dispatchEvent(makePointerDown());
-    });
+    dispatchPointerDown(selectionBtn);
     expect(mocks.updateSettings).not.toHaveBeenCalled();
 
     // Clicking inside the closed rail shadow root must not close the rail.
     const railPanel = railShadow.querySelector<HTMLElement>('[role="tabpanel"]')!;
-    act(() => {
-      railPanel.dispatchEvent(makePointerDown());
-    });
+    dispatchPointerDown(railPanel);
     expect(mocks.updateSettings).not.toHaveBeenCalled();
 
     // Clicking a non-selection-actions element inside the closed overlay shadow root closes the rail.
-    act(() => {
-      otherOverlayBtn.dispatchEvent(makePointerDown());
-    });
+    dispatchPointerDown(otherOverlayBtn);
     expect(mocks.updateSettings).toHaveBeenCalledWith({ ui: { railOpen: false } });
 
     act(() => {

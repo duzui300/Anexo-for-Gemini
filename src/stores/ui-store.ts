@@ -24,6 +24,10 @@ export interface PromptVariableRequest {
   onInserted?: () => void;
 }
 
+export interface OpenOptimizerOptions {
+  autoRun?: boolean;
+}
+
 interface UiState {
   commandCenterOpen: boolean;
   commandCenterSection: CommandCenterSection;
@@ -31,6 +35,7 @@ interface UiState {
   organizerOpen: boolean;
   optimizerOpen: boolean;
   optimizerInput: string;
+  optimizerAutoRun: boolean;
   promptPaletteOpen: boolean;
   promptPaletteSpan: ComposerReplacementSpan | null;
   promptVariableRequest: PromptVariableRequest | null;
@@ -43,7 +48,7 @@ interface UiState {
   closeCommandCenter: () => void;
   openBoard: () => void;
   closeBoard: () => void;
-  openOptimizer: (input: string) => void;
+  openOptimizer: (input: string, options?: OpenOptimizerOptions) => void;
   closeOptimizer: () => void;
   openPromptPalette: (span?: ComposerReplacementSpan | null) => void;
   closePromptPalette: () => void;
@@ -67,6 +72,7 @@ export const useUiStore = create<UiState>((set) => ({
   organizerOpen: false,
   optimizerOpen: false,
   optimizerInput: '',
+  optimizerAutoRun: false,
   promptPaletteOpen: false,
   promptPaletteSpan: null,
   promptVariableRequest: null,
@@ -79,8 +85,13 @@ export const useUiStore = create<UiState>((set) => ({
   closeCommandCenter: () => set({ commandCenterOpen: false, commandCenterSection: 'general' }),
   openBoard: () => set({ boardOpen: true, commandCenterOpen: false }),
   closeBoard: () => set({ boardOpen: false }),
-  openOptimizer: (input) => set({ optimizerOpen: true, optimizerInput: input }),
-  closeOptimizer: () => set({ optimizerOpen: false }),
+  openOptimizer: (input, options) =>
+    set({
+      optimizerOpen: true,
+      optimizerInput: input,
+      optimizerAutoRun: options?.autoRun === true,
+    }),
+  closeOptimizer: () => set({ optimizerOpen: false, optimizerAutoRun: false }),
   openPromptPalette: (span = null) => set({ promptPaletteOpen: true, promptPaletteSpan: span }),
   closePromptPalette: () => set({ promptPaletteOpen: false, promptPaletteSpan: null }),
   openPromptVariableModal: (request) => set({ promptVariableRequest: request }),

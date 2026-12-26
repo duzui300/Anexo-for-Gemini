@@ -523,4 +523,116 @@ describe('multiline shared DOM text offset model', () => {
       document.execCommand = original;
     }
   });
+
+  it('skips zero-width spaces across split inline nodes and preserves pending block breaks before bare text or <br>', () => {
+    renderComposer('<p>Before <span>/\u200b</span><span>\u200b/</span> after</p>', false);
+    const spans = document.querySelectorAll('.ql-editor span');
+    const secondSlashNode = spans[1]!.firstChild!;
+    setCaret(secondSlashNode, 2);
+
+    const splitSpan = detectComposerSlashTrigger();
+    expect(splitSpan).toEqual({
+      start: 7,
+      end: 9,
+      expectedText: 'Before // after',
+    });
+
+    let selectedClean = '';
+    const original = document.execCommand;
+    document.execCommand = vi.fn(() => {
+      selectedClean = (window.getSelection()?.toString() ?? '').replace(/\u200b/g, '');
+      return true;
+    });
+    try {
+      expect(insertComposerText('SPLIT', splitSpan)).toBe(true);
+      expect(selectedClean).toBe('//');
+    } finally {
+      document.execCommand = original;
+    }
+
+    // Block element followed by bare text triggers pendingBlockBreak newline before text.
+    renderComposer('<p>Line 1</p>//', false);
+    const bareText = document.querySelector('.ql-editor')!.childNodes[1]!;
+    setCaret(bareText, 2);
+    expect(detectComposerSlashTrigger()).toEqual({
+      start: 7,
+      end: 9,
+      expectedText: 'Line 1\n//',
+    });
+
+    // Block element followed by a non-placeholder <br> and caret placed directly on <br>.
+    renderComposer('<p>Line 1</p><br>//', false);
+    const br = document.querySelector('.ql-editor > br')!;
+    setCaret(br, 0);
+    expect(detectComposerSlashTrigger()).toBeNull();
+    expect(getComposerText()).toBe('Line 1\n\n//');
+  });
+
+  it('falls back to full replacement with spliced text when DOM range cannot be mapped cleanly', () => {
+    renderComposer('<p>Prefix // suffix</p>', false);
+    const pText = document.querySelector('.ql-editor p')!.firstChild!;
+    setCaret(pText, 9);
+    const span = detectComposerSlashTrigger();
+    expect(span).toEqual({ start: 7, end: 9, expectedText: 'Prefix // suffix' });
+
+    // Force findDomRangeForTextSpan to reject the range and hit the full-replacement fallback.
+    const toStringSpy = vi.spyOn(Range.prototype, 'toString').mockReturnValueOnce('mismatch');
+    const calls: Array<{ cmd: string; value?: string }> = [];
+    const original = document.execCommand;
+    document.execCommand = vi.fn((cmd: string, _ui?: boolean, value?: string) => {
+      calls.push({ cmd, value });
+      return true;
+    });
+    try {
+      expect(insertComposerText('BODY', span)).toBe(true);
+      expect(calls).toEqual([{ cmd: 'insertText', value: 'Prefix BODY suffix' }]);
+    } finally {
+      document.execCommand = original;
+      toStringSpy.mockRestore();
+    }
+
+    // When execCommand returns false in the unmapped-range fallback, writeDirectDom writes spliced text.
+    const toStringSpyFallback = vi
+      .spyOn(Range.prototype, 'toString')
+      .mockReturnValueOnce('mismatch');
+    document.execCommand = vi.fn(() => false);
+    try {
+      expect(insertComposerText('BODY', span)).toBe(true);
+      expect(getComposerText()).toBe('Prefix BODY suffix');
+    } finally {
+      document.execCommand = original;
+      toStringSpyFallback.mockRestore();
+    }
+
+    // When spliced nextFullText is empty on the unmapped-range fallback, issues execCommand('delete').
+    renderComposer('<p>//</p>', false);
+    const onlySlash = detectComposerSlashTrigger();
+    const toStringSpyDelete = vi.spyOn(Range.prototype, 'toString').mockReturnValueOnce('mismatch');
+    const deleteCalls: string[] = [];
+    document.execCommand = vi.fn((cmd: string) => {
+      deleteCalls.push(cmd);
+      return true;
+    });
+    try {
+      expect(insertComposerText('', onlySlash)).toBe(true);
+      expect(deleteCalls).toEqual(['delete']);
+    } finally {
+      document.execCommand = original;
+      toStringSpyDelete.mockRestore();
+    }
+  });
+
+  it('handles stale spans in HTMLTextAreaElement and non-editable textbox elements safely', () => {
+    document.body.innerHTML = `<textarea contenteditable="true" role="textbox"></textarea>`;
+    const textarea = document.querySelector<HTMLTextAreaElement>('textarea')!;
+    textarea.value = 'Changed draft';
+    expect(insertComposerText('Replacement', { start: 0, end: 2, expectedText: '// stale' })).toBe(
+      true,
+    );
+    expect(textarea.value).toBe('Replacement');
+
+    document.body.innerHTML = `<div class="ql-editor" role="textbox" contenteditable="false">readonly</div>`;
+    expect(setComposerText('ignored')).toBe(false);
+    expect(insertComposerText('ignored', { start: 0, end: 2, expectedText: '//' })).toBe(false);
+  });
 });

@@ -5,6 +5,7 @@ import { getComposer } from '@/gemini/selectors';
 import { t } from '@/i18n';
 import { useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
+import { isTrustedUserEvent } from '@/ui/trusted-events';
 
 interface ChipPosition {
   left: number;
@@ -64,10 +65,11 @@ export function ComposerTools() {
     if (!optimizerEnabled) return;
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTrustedUserEvent(event)) return;
       if (!(event.ctrlKey || event.metaKey) || !event.shiftKey) return;
       if (event.key.toLowerCase() !== 'e') return;
       event.preventDefault();
-      openOptimizer(getComposerText());
+      openOptimizer(getComposerText(), { autoRun: true });
     };
 
     window.addEventListener('keydown', onKeyDown, true);
@@ -78,6 +80,7 @@ export function ComposerTools() {
     if (!promptsEnabled) return;
 
     const onInput = (event: Event) => {
+      if (!isTrustedUserEvent(event)) return;
       const composer = getComposer();
       if (!composer) return;
       const target = event.target;
@@ -98,7 +101,10 @@ export function ComposerTools() {
         type="button"
         className="ax-optimize-chip"
         title={t('optimizer.title')}
-        onClick={() => openOptimizer(getComposerText())}
+        onClick={(event) => {
+          if (!isTrustedUserEvent(event)) return;
+          openOptimizer(getComposerText(), { autoRun: true });
+        }}
       >
         <Sparkles size={13} />
         {t('optimizer.button')}

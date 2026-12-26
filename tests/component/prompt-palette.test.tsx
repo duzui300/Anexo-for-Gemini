@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { PromptPalette } from '@/app/overlay/PromptPalette';
 import { useUiStore } from '@/stores/ui-store';
 import {
+  dispatchTrustedKeyDown,
   makePrompt,
   mountComposerFixture,
   resetDomFixtures,
@@ -188,7 +189,7 @@ describe('PromptPalette', () => {
     expect(backdrop).toHaveStyle({ paddingBottom: '96px' });
 
     // Escape closes palette
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(useUiStore.getState().promptPaletteOpen).toBe(false);
 
     // Backdrop mousedown closes palette
