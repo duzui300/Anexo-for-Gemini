@@ -1,18 +1,26 @@
 import { expect, test, type BrowserContext } from '@playwright/test';
-import { expectJumpFlash, launchExtensionContext, newGeminiPage, openRailTab } from './helpers';
+import {
+  expectJumpFlash,
+  launchIsolatedExtensionContext,
+  newGeminiPage,
+  openRailTab,
+  type IsolatedExtensionContext,
+} from './helpers';
 
 const ISLAND_LONG_URL = 'https://gemini.google.com/app/conv-island-long?theme=dark&ui=island';
 
+let isolated: IsolatedExtensionContext | undefined;
 let context: BrowserContext;
 
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
-  context = await launchExtensionContext('anexo-island-ui');
+  isolated = await launchIsolatedExtensionContext('anexo-island-ui');
+  context = isolated.context;
 });
 
 test.afterAll(async () => {
-  await context?.close();
+  await isolated?.close();
 });
 
 test('extracts Island UI minimap turns while stripping thinking steps and action-bar noise', async () => {
@@ -63,7 +71,7 @@ test('extracts Island UI minimap turns while stripping thinking steps and action
     expect(label).not.toContain('Show less');
   }
 
-  await page.screenshot({ path: '/tmp/island-ui-minimap.png' });
+  await page.screenshot({ path: test.info().outputPath('island-ui-minimap.png') });
   await page.close();
 });
 

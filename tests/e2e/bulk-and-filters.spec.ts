@@ -1,16 +1,24 @@
 import { expect, test, type BrowserContext, type Locator } from '@playwright/test';
-import { launchExtensionContext, newGeminiPage, openRailTab, openSidebar } from './helpers';
+import {
+  launchIsolatedExtensionContext,
+  newGeminiPage,
+  openRailTab,
+  openSidebar,
+  type IsolatedExtensionContext,
+} from './helpers';
 
+let isolated: IsolatedExtensionContext | undefined;
 let context: BrowserContext;
 
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
-  context = await launchExtensionContext('anexo-bulk-filters');
+  isolated = await launchIsolatedExtensionContext('anexo-bulk-filters');
+  context = isolated.context;
 });
 
 test.afterAll(async () => {
-  await context?.close();
+  await isolated?.close();
 });
 
 async function createFolder(sidebar: Locator, name: string): Promise<Locator> {
@@ -204,7 +212,7 @@ test('session board filters by notesOnly and bookmarksOnly and bulk-moves select
   await expect(board.locator('.ax-board-card')).toHaveCount(1);
   await expect(board.locator('.ax-board-card')).toContainText('Chrome MV3 service worker notes');
 
-  await page.screenshot({ path: '/tmp/session-board-filters.png' });
+  await page.screenshot({ path: test.info().outputPath('session-board-filters.png') });
 
   // Clear filters restores all 3 cards.
   await board.locator('.ax-board-clear').click();

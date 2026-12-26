@@ -3,17 +3,19 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
   closeCommandCenter,
+  ensureByokProvider,
   expectJumpFlash,
   extensionId as getExtensionId,
   GEMINI_PAGE,
   lastMockRequest,
-  launchExtensionContext,
+  launchIsolatedExtensionContext,
   newGeminiPage as openGeminiPage,
   openCommandCenter,
   openRailTab,
   openSidebar,
-  setProviderModel as setExtensionProviderModel,
+  readConversationCache,
   settingToggle,
+  type IsolatedExtensionContext,
   type NewGeminiPageOptions,
 } from './helpers';
 
@@ -26,6 +28,7 @@ const NATIVE_MUTATION =
 const NATIVE_MUTATION_GLOBAL =
   /^\s*(star|unstar|star chat|archive|unarchive|archive chat|delete chat)\s*$/i;
 
+let isolated: IsolatedExtensionContext | undefined;
 let context: BrowserContext;
 
 function newGeminiPage(options: NewGeminiPageOptions = {}): Promise<Page> {
@@ -36,18 +39,15 @@ function extensionId(): string {
   return getExtensionId(context);
 }
 
-function setProviderModel(id: string, model: string): Promise<void> {
-  return setExtensionProviderModel(context, id, model);
-}
-
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
-  context = await launchExtensionContext('anexo-gemini');
+  isolated = await launchIsolatedExtensionContext('anexo-gemini');
+  context = isolated.context;
 });
 
 test.afterAll(async () => {
-  await context.close();
+  await isolated?.close();
 });
 
 test('renders the three surfaces on the Gemini page without console errors', async () => {
@@ -171,8 +171,12 @@ test('keeps known history when Gemini collapses its sidebar', async () => {
   const page = await newGeminiPage();
   const sidebar = page.locator('#anexo-sidebar-host');
   await expect(sidebar.locator('.ax-conv-row__link')).toHaveCount(3, { timeout: 20_000 });
-  // Let the local conversation cache flush before the sidebar rows disappear.
-  await page.waitForTimeout(1_200);
+  // Poll until all three fixture entries flush to the local conversation cache.
+  await expect
+    .poll(async () => Object.keys(await readConversationCache(context)).sort(), {
+      timeout: 10_000,
+    })
+    .toEqual(expect.arrayContaining(['conv-1', 'conv-2', 'conv-search-only']));
 
   await page.goto('https://gemini.google.com/app/conv-2?theme=dark&collapsed=1', {
     waitUntil: 'domcontentloaded',
@@ -219,19 +223,21 @@ test('expands a collapsed Gemini sidebar to read history, then restores it', asy
 });
 
 test('loads older conversations when the list reaches the bottom', async () => {
-  const page = await newGeminiPage();
-  const sidebar = page.locator('#anexo-sidebar-host');
-
-  await page.goto('https://gemini.google.com/app?theme=dark&lazy=1', {
-    waitUntil: 'domcontentloaded',
+  const page = await newGeminiPage({
+    url: 'https://gemini.google.com/app?theme=dark&lazy=1',
   });
-  await expect(sidebar.locator('.ax-sidebar-launcher')).toBeVisible({ timeout: 20_000 });
-  await openSidebar(page);
+  const sidebar = page.locator('#anexo-sidebar-host');
   await expect
     .poll(() => sidebar.locator('.ax-conv-row__link').count(), { timeout: 20_000 })
     .toBeGreaterThanOrEqual(30);
-  // Let the first page settle; earlier tests may have left cached titles.
-  await page.waitForTimeout(800);
+  await expect(
+    sidebar.locator('.ax-conv-row__link').filter({ hasText: 'Older conversation 030' }),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect
+    .poll(async () => Boolean((await readConversationCache(context))['c0ffee0000000029']), {
+      timeout: 10_000,
+    })
+    .toBe(true);
   const initialCount = await sidebar.locator('.ax-conv-row__link').count();
 
   // Scrolling Anexo's list scrolls Gemini's native list, which appends a batch.
@@ -756,15 +762,12 @@ test('configures BYOK and streams the optimizer and side chat', async () => {
 });
 
 test('suggests follow-ups with the configured provider', async () => {
+  await ensureByokProvider(context, { model: 'mock-followups' });
   const id = extensionId();
 
   const options = await context.newPage();
   await options.goto(`chrome-extension://${id}/options.html`, { waitUntil: 'load' });
   await expect(options.getByRole('heading', { name: 'Anexo for Gemini settings' })).toBeVisible();
-  await options.getByPlaceholder('gpt-5', { exact: true }).fill('mock-followups');
-  await options.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(options.locator('.ax-badge').filter({ hasText: 'Saved' })).toBeVisible();
-
   await options.evaluate(async () => {
     const chromeApi = (
       globalThis as unknown as {
@@ -802,8 +805,7 @@ test('suggests follow-ups with the configured provider', async () => {
 });
 
 test('surfaces provider authentication and rate-limit errors', async () => {
-  const id = extensionId();
-  await setProviderModel(id, 'mock-401');
+  await ensureByokProvider(context, { model: 'mock-401' });
 
   const page = await newGeminiPage();
   const composer = page.locator('rich-textarea .ql-editor');
@@ -825,7 +827,7 @@ test('surfaces provider authentication and rate-limit errors', async () => {
   await dialog.locator('.ax-optimizer__header .ax-icon-btn').click();
   await expect(dialog).toBeHidden();
 
-  await setProviderModel(id, 'mock-429');
+  await ensureByokProvider(context, { model: 'mock-429' });
   await expect(chip).toBeVisible();
   await chip.click();
   await expect(dialog.locator('.ax-optimizer__error')).toContainText('Rate limit reached', {
@@ -838,8 +840,7 @@ test('surfaces provider authentication and rate-limit errors', async () => {
 });
 
 test('stops an in-flight side chat stream', async () => {
-  const id = extensionId();
-  await setProviderModel(id, 'mock-abort');
+  await ensureByokProvider(context, { model: 'mock-abort' });
 
   const page = await newGeminiPage();
   await openRailTab(page, 3, 'sideChat');
