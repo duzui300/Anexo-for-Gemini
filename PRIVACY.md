@@ -14,14 +14,18 @@ Anexo stores local data on your device in `chrome.storage.local` across three ac
   - prompts
   - settings and UI state
 - `anexo:gemini-conversation-cache` — a local conversation title cache storing up to 500 entries per
-  account (`id`, `title`, `lastSeen`, and optional `account`, `routeKind`, and `gemId` fields),
-  including chats that you never organized or annotated. Full message bodies and minimap rows remain
-  in an in-memory React Query cache only.
+  account (`id`, `title`, `lastSeen`, and optional `lastActiveAt` local activity timestamp,
+  `account`, `routeKind`, and `gemId` fields), including chats that you never organized or
+  annotated. Full message bodies and minimap rows remain in an in-memory React Query cache only.
 - `anexo:backup:<timestamp>` — up to 3 full database snapshots saved automatically before import
   replacement or corrupted-storage recovery.
 
-AI provider keys are stored separately in extension-origin IndexedDB or `chrome.storage.session`, as
-described below.
+Anexo also uses `chrome.storage.session` for ephemeral in-session state:
+
+- `anexo:tabState:<tabId>` — temporary per-tab state for pending folder assignments (10-minute TTL)
+  and pending message jumps (2-minute TTL), cleared when consumed, expired, or when the tab closes.
+- Session-only AI provider keys (if you choose session-only mode instead of extension-origin
+  IndexedDB), as described below.
 
 You can export or delete this data at any time from Anexo settings. Resetting local data with
 **Clear all data** in Settings (which dispatches `db/reset`) resets `anexo:db` and clears all
