@@ -5,21 +5,31 @@ advertising. It is an independent project, not affiliated with Google.
 
 ## What Anexo stores
 
-Workspace data is stored on your device with `chrome.storage.local`:
+Anexo stores local data on your device in `chrome.storage.local` across three active key families:
 
-- folders and conversation-to-folder mappings
-- message bookmarks (a short preview, not the full message)
-- notes and their anchor text
-- prompts
-- settings and UI state
+- `anexo:db` — workspace data, including:
+  - folders and conversation-to-folder mappings
+  - message bookmarks (a short preview, not the full message)
+  - notes and their anchor text
+  - prompts
+  - settings and UI state
+- `anexo:gemini-conversation-cache` — a local conversation title cache storing up to 500 entries per
+  account (`id`, `title`, `lastSeen`, and optional `lastActiveAt` local activity timestamp,
+  `account`, `routeKind`, and `gemId` fields), including chats that you never organized or
+  annotated. Full message bodies and minimap rows remain in an in-memory React Query cache only.
+- `anexo:backup:<timestamp>` — up to 3 full database snapshots saved automatically before import
+  replacement or corrupted-storage recovery.
 
-Conversation details and minimap rows pass through an in-memory React Query cache; they are not
-written to additional `chrome.storage` cache keys.
+Anexo also uses `chrome.storage.session` for ephemeral in-session state:
 
-AI provider keys are stored separately in extension-origin IndexedDB or `chrome.storage.session`, as
-described below.
+- `anexo:tabState:<tabId>` — temporary per-tab state for pending folder assignments (10-minute TTL)
+  and pending message jumps (2-minute TTL), cleared when consumed, expired, or when the tab closes.
+- Session-only AI provider keys (if you choose session-only mode instead of extension-origin
+  IndexedDB), as described below.
 
-You can export or delete this data at any time from Anexo settings.
+You can export or delete this data at any time from Anexo settings. Resetting local data with
+**Clear all data** in Settings (which dispatches `db/reset`) resets `anexo:db` and clears all
+`anexo:backup:*` snapshots, `anexo:gemini-conversation-cache`, and stored API keys.
 
 ## Network requests
 
@@ -44,7 +54,8 @@ scripts, and never inserted into Gemini pages. See [SECURITY.md](SECURITY.md).
 
 ## Permissions
 
-- `storage` — required to save your folders, bookmarks, notes, prompts, and settings.
+- `storage` — required to save your workspace data (folders, bookmarks, notes, prompts, and
+  settings), the local conversation title cache, and local recovery backups.
 - Host access to `https://gemini.google.com/*` — required to inject the UI and read the rendered
   conversation.
 - Optional host access to your AI provider — requested only when you configure BYOK.
