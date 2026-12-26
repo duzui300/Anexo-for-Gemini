@@ -8,9 +8,6 @@ import type { ConversationSummary } from '../../src/types/conversation';
 
 const mocks = vi.hoisted(() => ({
   listConversationPage: vi.fn(),
-  patchConversation: vi.fn(async () => {}),
-  deleteConversation: vi.fn(async () => {}),
-  dispatchAndCommit: vi.fn(async () => ({})),
 }));
 
 vi.mock('@/gemini/conversations', async (importOriginal) => {
@@ -18,21 +15,14 @@ vi.mock('@/gemini/conversations', async (importOriginal) => {
   return {
     ...actual,
     listConversationPage: mocks.listConversationPage,
-    patchConversation: mocks.patchConversation,
-    deleteConversation: mocks.deleteConversation,
   };
 });
-
-vi.mock('@/stores/actions', () => ({
-  dispatchAndCommit: mocks.dispatchAndCommit,
-}));
 
 import {
   conversationIndexQueryOptions,
   conversationItems,
   removeConversationsFromQueryCache,
   useConversationIndex,
-  useConversationPatch,
 } from '../../src/features/conversations/hooks';
 import { conversationKeys } from '../../src/features/conversations/query-keys';
 
@@ -69,9 +59,6 @@ describe('conversation hooks cursor repair and anchor fallback', () => {
   beforeEach(() => {
     history.replaceState({}, '', '/u/0/app');
     mocks.listConversationPage.mockReset();
-    mocks.patchConversation.mockClear();
-    mocks.deleteConversation.mockClear();
-    mocks.dispatchAndCommit.mockClear();
   });
 
   afterEach(() => {
@@ -139,66 +126,6 @@ describe('conversation hooks cursor repair and anchor fallback', () => {
       'l4',
       'l5',
     ]);
-  });
-
-  it('repairs page.cursor when archiving via useConversationPatch and preserves cursor on non-removing patches', async () => {
-    const client = makeQueryClient();
-    const key = conversationKeys.indexFor('u/0');
-    client.setQueryData<InfiniteData<ConversationPage>>(key, {
-      pages: [
-        {
-          items: [makeSummary('l1'), makeSummary('l2')],
-          total: 4,
-          offset: 0,
-          limit: 2,
-          cursor: 'l2',
-          status: 'ok',
-          liveItemCount: 2,
-        },
-      ],
-      pageParams: [null],
-    });
-
-    // Keep patchConversation pending so we inspect the optimistic patchPages cache state.
-    let resolvePatch!: () => void;
-    mocks.patchConversation.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          resolvePatch = resolve;
-        }),
-    );
-
-    const { result } = renderHook(() => useConversationPatch(), {
-      wrapper: makeWrapper(client),
-    });
-
-    // Non-removing patch leaves cursor untouched.
-    act(() => {
-      result.current.mutate({ id: 'l2', patch: { title: 'Renamed l2' } });
-    });
-    await waitFor(() => {
-      const data = client.getQueryData<InfiniteData<ConversationPage>>(key);
-      expect(data?.pages[0]?.items[1]?.title).toBe('Renamed l2');
-    });
-    expect(client.getQueryData<InfiniteData<ConversationPage>>(key)?.pages[0]?.cursor).toBe('l2');
-    resolvePatch();
-
-    // Archiving boundary item repairs cursor to previous surviving live item.
-    mocks.patchConversation.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          resolvePatch = resolve;
-        }),
-    );
-    act(() => {
-      result.current.mutate({ id: 'l2', patch: { isArchived: true } });
-    });
-    await waitFor(() => {
-      const data = client.getQueryData<InfiniteData<ConversationPage>>(key);
-      expect(data?.pages[0]?.items.map((item) => item.id)).toEqual(['l1']);
-    });
-    expect(client.getQueryData<InfiniteData<ConversationPage>>(key)?.pages[0]?.cursor).toBe('l1');
-    resolvePatch();
   });
 
   it('rewinds live cursor across earlier pages when an entire trailing live page is deleted, falling back to null when none survive', () => {

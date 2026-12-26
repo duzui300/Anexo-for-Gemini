@@ -26,6 +26,18 @@ export default defineConfig({
         'src/app/sidebar/**': { lines: 90 },
         'src/app/rail/**': { lines: 93 },
         'src/app/overlay/**': { lines: 88 },
+        'src/features/conversations/**': {
+          lines: 90,
+          statements: 90,
+          branches: 85,
+          functions: 90,
+        },
+        'src/gemini/**': {
+          lines: 90,
+          statements: 88,
+          branches: 80,
+          functions: 90,
+        },
       },
     },
   },
