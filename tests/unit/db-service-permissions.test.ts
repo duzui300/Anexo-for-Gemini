@@ -68,7 +68,7 @@ vi.mock('../../src/platform/logger', () => ({
   log: mocks.log,
 }));
 
-import { dispatchCommand, resetDbCache } from '../../src/data/db-service';
+import { dispatchCommand, initDb, resetDbCache } from '../../src/data/db-service';
 import { createDefaultDb } from '../../src/data/defaults';
 import { DB_KEY } from '../../src/data/keys';
 
@@ -203,6 +203,45 @@ describe('db-service host permission reconciliation', () => {
 
     expect(next.settings.ai.enabled).toBe(false);
     expect(mocks.store[DB_KEY]).toEqual(next);
+    expect(mocks.log.error).toHaveBeenCalledWith(
+      'Failed to reconcile optional host permissions',
+      expect.any(Error),
+    );
+  });
+
+  it('revokes stale optional origins on initDb() corruption recovery while keeping Gemini host permission', async () => {
+    mocks.store[DB_KEY] = { schemaVersion: 1, folders: 'corrupted-not-a-record' };
+    mocks.grantedOrigins.add('https://api.openai.com/*');
+    mocks.grantedOrigins.add('http://localhost/*');
+
+    const db = await initDb();
+
+    expect(db.settings.ai.enabled).toBe(false);
+    expect(mocks.permissions.remove).toHaveBeenCalledWith({
+      origins: ['https://api.openai.com/*', 'http://localhost/*'],
+    });
+    expect([...mocks.grantedOrigins]).toEqual(['https://gemini.google.com/*']);
+  });
+
+  it('skips host permission reconciliation on normal first-run initDb()', async () => {
+    mocks.grantedOrigins.add('https://api.openai.com/*');
+
+    const db = await initDb();
+
+    expect(db.settings.ai.enabled).toBe(false);
+    expect(mocks.permissions.getAll).not.toHaveBeenCalled();
+    expect(mocks.permissions.remove).not.toHaveBeenCalled();
+  });
+
+  it('still completes initDb() corruption recovery when permissions API throws', async () => {
+    mocks.store[DB_KEY] = 'not-a-valid-db';
+    mocks.grantedOrigins.add('https://api.openai.com/*');
+    mocks.permissions.remove.mockRejectedValueOnce(new Error('permission removal failed'));
+
+    const db = await initDb();
+
+    expect(db.settings.ai.enabled).toBe(false);
+    expect(mocks.store[DB_KEY]).toEqual(db);
     expect(mocks.log.error).toHaveBeenCalledWith(
       'Failed to reconcile optional host permissions',
       expect.any(Error),

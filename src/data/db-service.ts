@@ -67,6 +67,9 @@ export async function initDb(): Promise<AnexoDb> {
     if (!existed || recovered) {
       await browser.storage.local.set({ [DB_KEY]: db });
     }
+    if (recovered) {
+      await reconcileHostPermissions(db.settings.ai);
+    }
     cached = db;
     return db;
   });
