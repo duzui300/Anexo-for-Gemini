@@ -5,6 +5,7 @@ import {
   detectRemovedSidebarIds,
   getConversation,
   getSidebarConversationSignature,
+  getSidebarSnapshot,
   listConversationPage,
   listConversations,
   patchConversation,
@@ -541,6 +542,59 @@ describe('detectRemovedSidebarIds', () => {
   it('returns empty when history grows or stays unchanged', () => {
     expect(detectRemovedSidebarIds(['a', 'b'], ['a', 'b', 'c'], false)).toEqual([]);
     expect(detectRemovedSidebarIds([], ['a', 'b'], false)).toEqual([]);
+  });
+});
+
+describe('getSidebarSnapshot multi-sidenav expansion detection', () => {
+  it('reports collapsed: false when an expanded bard-sidenav coexists with a hidden secondary bard-sidenav', () => {
+    document.body.innerHTML = `
+      <bard-sidenav id="hidden-secondary" class="collapsed"></bard-sidenav>
+      <bard-sidenav id="primary-expanded">
+        <div class="chat-history">
+          <div class="conversation" jslog='["c_aaaaaaaaaaaaaaaa"]'>
+            <span class="conversation-title">First chat</span>
+          </div>
+          <div class="conversation" jslog='["c_bbbbbbbbbbbbbbbb"]'>
+            <span class="conversation-title">Second chat</span>
+          </div>
+        </div>
+      </bard-sidenav>
+    `;
+    const hiddenNav = document.getElementById('hidden-secondary')!;
+    const primaryNav = document.getElementById('primary-expanded')!;
+    hiddenNav.getBoundingClientRect = () =>
+      ({ width: 0, height: 600, top: 0, left: 0, right: 0, bottom: 600 }) as DOMRect;
+    primaryNav.getBoundingClientRect = () =>
+      ({ width: 280, height: 600, top: 0, left: 0, right: 280, bottom: 600 }) as DOMRect;
+
+    const before = getSidebarSnapshot();
+    expect(before.hasSidebar).toBe(true);
+    expect(before.collapsed).toBe(false);
+    expect(before.ids).toEqual(['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb']);
+
+    primaryNav.querySelector('.conversation')?.remove();
+    const after = getSidebarSnapshot();
+    expect(after.collapsed).toBe(false);
+    expect(detectRemovedSidebarIds(before.ids, after.ids, after.collapsed)).toEqual([
+      'aaaaaaaaaaaaaaaa',
+    ]);
+  });
+
+  it('reports collapsed: true when all bard-sidenav elements are collapsed or zero-width', () => {
+    document.body.innerHTML = `
+      <bard-sidenav id="rail-a" class="collapsed"></bard-sidenav>
+      <bard-sidenav id="rail-b"></bard-sidenav>
+    `;
+    const railA = document.getElementById('rail-a')!;
+    const railB = document.getElementById('rail-b')!;
+    railA.getBoundingClientRect = () =>
+      ({ width: 52, height: 600, top: 0, left: 0, right: 52, bottom: 600 }) as DOMRect;
+    railB.getBoundingClientRect = () =>
+      ({ width: 0, height: 600, top: 0, left: 0, right: 0, bottom: 600 }) as DOMRect;
+
+    const snapshot = getSidebarSnapshot();
+    expect(snapshot.hasSidebar).toBe(true);
+    expect(snapshot.collapsed).toBe(true);
   });
 });
 
