@@ -292,12 +292,14 @@ describe('SidebarApp', () => {
     expect(useUiStore.getState().organizerOpen).toBe(false);
     expect(useUiStore.getState().boardOpen).toBe(true);
 
-    // Settings button opens command center
+    // Settings button closes drawer and opens command center
     fireEvent.click(launcher);
     fireEvent.click(screen.getByRole('button', { name: t('sidebar.openSettings') }));
+    expect(useUiStore.getState().organizerOpen).toBe(false);
     expect(useUiStore.getState().commandCenterOpen).toBe(true);
 
     // Header close button closes drawer
+    fireEvent.click(launcher);
     const closeButtons = screen.getAllByRole('button', { name: t('sidebar.closeOrganizer') });
     fireEvent.click(closeButtons[closeButtons.length - 1]!);
     expect(useUiStore.getState().organizerOpen).toBe(false);

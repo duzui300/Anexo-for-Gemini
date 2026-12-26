@@ -26,7 +26,7 @@ import { updateSettings } from '@/stores/actions';
 import { useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
 import { AnexoMark } from '@/ui/AnexoMark';
-import { isValidReturnTarget } from '@/ui/use-dialog-focus';
+import { hasActiveModalLayer, isValidReturnTarget } from '@/ui/use-dialog-focus';
 import { useMenuKeyboard } from '@/ui/use-menu-keyboard';
 import { BookmarksPanel } from './BookmarksPanel';
 import { FollowupsPanel } from './FollowupsPanel';
@@ -166,6 +166,7 @@ export function RailApp({ host }: { host: HTMLElement }) {
     if (!railOpen) return;
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
+      if (hasActiveModalLayer()) return;
       const path = event.composedPath();
       if (
         path.includes(host) ||
@@ -187,6 +188,7 @@ export function RailApp({ host }: { host: HTMLElement }) {
       if (!(event instanceof KeyboardEvent)) return;
       if (event.key !== 'Escape') return;
       if (event.isComposing || event.defaultPrevented) return;
+      if (hasActiveModalLayer()) return;
       if (!isFocusInsideHost(host, railRef.current)) return;
       event.preventDefault();
       closeAndReturnFocus();

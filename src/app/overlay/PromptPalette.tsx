@@ -6,7 +6,7 @@ import type { Prompt } from '@/data/schema';
 import { t } from '@/i18n';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
-import { handoffFocusToNextLayer, useDialogFocus } from '@/ui/use-dialog-focus';
+import { useDialogFocus } from '@/ui/use-dialog-focus';
 
 function preview(text: string, length = 140): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, length);
@@ -85,8 +85,7 @@ function PromptPaletteInner({ onClose }: { onClose: () => void }) {
       return;
     }
     if (result === 'modal') {
-      handoffFocusToNextLayer(getComposer());
-      focusLayer.skipNextRestore();
+      focusLayer.handoffToNextLayer(getComposer());
       onClose();
     }
   };
@@ -155,7 +154,7 @@ function PromptPaletteInner({ onClose }: { onClose: () => void }) {
               className="ax-btn"
               style={{ marginTop: 8 }}
               onClick={() => {
-                focusLayer.skipNextRestore();
+                focusLayer.handoffToNextLayer();
                 onClose();
                 openCommandCenter('library');
               }}

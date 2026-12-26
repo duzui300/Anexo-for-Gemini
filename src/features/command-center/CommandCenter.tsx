@@ -93,8 +93,13 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const importRef = useRef<HTMLInputElement>(null);
 
-  useDialogFocus(dialogRef, onClose, closeRef);
+  const focusLayer = useDialogFocus(dialogRef, onClose, closeRef);
   const queryClient = useQueryClient();
+
+  const closeForComposerInsert = () => {
+    focusLayer.skipNextRestore();
+    onClose();
+  };
 
   useEffect(() => {
     if (section === 'about') setCapabilities(probeCapabilities());
@@ -417,7 +422,9 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
               </div>
             ) : null}
 
-            {section === 'library' ? <PromptLibrary /> : null}
+            {section === 'library' ? (
+              <PromptLibrary onPromptInserted={closeForComposerInsert} />
+            ) : null}
 
             {section === 'about' ? (
               <>
