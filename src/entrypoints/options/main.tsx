@@ -64,7 +64,7 @@ function getVersion(): string {
   }
 }
 
-function Options() {
+export function Options() {
   const [db, setDb] = useState<AnexoDb | null>(null);
   const [form, setForm] = useState<AiForm | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -171,6 +171,7 @@ function Options() {
       return true;
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));
+      await reconcileHostPermissions(db?.settings.ai ?? { enabled: false, baseUrl: '' });
       return false;
     }
   };
@@ -638,8 +639,11 @@ function Options() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Options />
-  </StrictMode>,
-);
+const rootEl = document.getElementById('root');
+if (rootEl) {
+  createRoot(rootEl).render(
+    <StrictMode>
+      <Options />
+    </StrictMode>,
+  );
+}
