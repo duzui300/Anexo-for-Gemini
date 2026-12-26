@@ -53,8 +53,11 @@ export function buildConversationUrl(
 }
 
 /**
- * Link to a conversation in the account that owns it. Legacy summaries without an
- * account keep the prefix of the page that is open.
+ * Link to a conversation in the account that owns it. Summaries belonging to the
+ * open account (or legacy summaries without an account) keep the open page's
+ * prefix so bare primary-account routes (`/app`, `/gem/...`, `/share/...`) do
+ * not get rewritten to `/u/0/...`, while cross-account links use the owning
+ * account's explicit prefix.
  */
 export function buildConversationUrlForAccount(
   id?: string | null,
@@ -62,7 +65,7 @@ export function buildConversationUrlForAccount(
   route?: ConversationUrlRoute | null,
 ): string {
   const prefix =
-    account === undefined || account === null
+    account === undefined || account === null || account === currentAccountKey()
       ? accountPrefix(location.pathname)
       : accountPrefixFor(account);
   if (!id) return `${prefix}/app`;

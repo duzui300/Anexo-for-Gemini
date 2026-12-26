@@ -109,11 +109,22 @@ describe('Gemini account keys', () => {
     expect(buildConversationUrlForAccount('conversation')).toBe('/u/0/app/conversation');
     expect(currentAccountKey()).toBe('u/0');
 
-    // Bare /app pages keep relative /app URLs while still resolving currentAccountKey() to u/0.
+    // Bare primary-account pages keep relative URLs for u/0 while still resolving currentAccountKey() to u/0.
     history.replaceState({}, '', '/app/current');
     expect(currentAccountKey()).toBe('u/0');
     expect(buildConversationUrl('abc', '/app/old')).toBe('/app/abc');
     expect(buildConversationUrlForAccount('abc')).toBe('/app/abc');
+    expect(buildConversationUrlForAccount('abc', 'u/0')).toBe('/app/abc');
+    expect(
+      buildConversationUrlForAccount('conv-1', 'u/0', { routeKind: 'gem', gemId: 'my-gem' }),
+    ).toBe('/gem/my-gem/conv-1');
+    expect(buildConversationUrlForAccount('conv-1', 'u/0', { routeKind: 'share' })).toBe(
+      '/share/conv-1',
+    );
+    expect(buildConversationUrlForAccount('abc', 'u/1')).toBe('/u/1/app/abc');
+
+    // Cross-account links from /u/1 to u/0 still include the explicit /u/0 prefix.
+    history.replaceState({}, '', '/u/1/app/current');
     expect(buildConversationUrlForAccount('abc', 'u/0')).toBe('/u/0/app/abc');
   });
 
