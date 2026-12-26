@@ -268,6 +268,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
   const searchRef = useRef<HTMLInputElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const moveTriggerRef = useRef<HTMLElement | null>(null);
+  const copilotToggleRef = useRef<HTMLButtonElement>(null);
 
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query.trim(), 220);
@@ -298,10 +299,29 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
     });
   };
 
+  const closeCopilot = (restoreFocus: boolean) => {
+    setCopilotOpen(false);
+    if (!restoreFocus) return;
+    const toggle = copilotToggleRef.current;
+    if (isValidReturnTarget(toggle)) {
+      toggle.focus();
+      return;
+    }
+    window.requestAnimationFrame(() => {
+      if (isValidReturnTarget(copilotToggleRef.current)) copilotToggleRef.current.focus();
+    });
+  };
+
   useDialogFocus(dialogRef, onClose, searchRef, () => {
-    if (!moveMenu) return false;
-    closeMoveMenu(true);
-    return true;
+    if (moveMenu) {
+      closeMoveMenu(true);
+      return true;
+    }
+    if (copilotOpen) {
+      closeCopilot(true);
+      return true;
+    }
+    return false;
   });
 
   const index = useConversationIndex(true);
@@ -703,6 +723,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
           ) : null}
           <span className="ax-spacer" />
           <button
+            ref={copilotToggleRef}
             type="button"
             className="ax-board__copilot-toggle"
             data-active={copilotOpen}
@@ -1004,7 +1025,7 @@ export function SessionBoard({ onClose }: { onClose: () => void }) {
               noteCounts={noteCounts}
               bookmarkCounts={bookmarkCounts}
               activeConversationId={currentConversationId}
-              onClose={() => setCopilotOpen(false)}
+              onClose={() => closeCopilot(true)}
             />
           ) : null}
         </div>

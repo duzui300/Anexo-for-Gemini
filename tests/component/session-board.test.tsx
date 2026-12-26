@@ -692,6 +692,81 @@ describe('SessionBoard copilot toggle and sidebar feature flag', () => {
 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('layers Escape across SessionMoveMenu, SessionCopilot, and SessionBoard and restores focus to copilot toggle', () => {
+    const onClose = vi.fn();
+    render(<SessionBoard onClose={onClose} />);
+
+    const copilotButton = screen.getByRole('button', { name: t('board.copilot') });
+
+    // Open Copilot, focus inside it, and close via Copilot header close button -> restores focus to toggle.
+    fireEvent.click(copilotButton);
+    const mockCloseButton = screen.getByRole('button', { name: 'Close mock copilot' });
+    mockCloseButton.focus();
+    expect(document.activeElement).toBe(mockCloseButton);
+
+    fireEvent.click(mockCloseButton);
+    expect(screen.queryByTestId('mock-session-copilot')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(copilotButton);
+
+    // Re-open Copilot and also open SessionMoveMenu.
+    fireEvent.click(copilotButton);
+    expect(screen.getByTestId('mock-session-copilot')).toBeInTheDocument();
+
+    const workCard = screen.getByRole('link', { name: 'Work roadmap' }).closest('article')!;
+    const moveTrigger = workCard.querySelector<HTMLButtonElement>('.ax-board-card__folder')!;
+    fireEvent.click(moveTrigger);
+    expect(screen.getByRole('menu', { name: t('sidebar.moveTo') })).toBeInTheDocument();
+
+    // First Escape closes only SessionMoveMenu and restores focus to the move trigger.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.getByTestId('mock-session-copilot')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(moveTrigger);
+
+    // Second Escape closes only SessionCopilot and restores focus to .ax-board__copilot-toggle.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('mock-session-copilot')).toBeNull();
+    expect(copilotButton).toHaveAttribute('aria-pressed', 'false');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(copilotButton);
+
+    // Third Escape closes SessionBoard.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores focus to board launcher when closing board via backdrop or header close while Copilot is open', () => {
+    const launcher = document.createElement('button');
+    launcher.type = 'button';
+    launcher.textContent = 'Open board';
+    document.body.appendChild(launcher);
+
+    try {
+      // Backdrop click while Copilot is open closes the whole board and restores launcher focus.
+      launcher.focus();
+      expect(document.activeElement).toBe(launcher);
+      const first = render(<SessionBoard onClose={() => first.unmount()} />);
+      fireEvent.click(screen.getByRole('button', { name: t('board.copilot') }));
+      expect(screen.getByTestId('mock-session-copilot')).toBeInTheDocument();
+
+      fireEvent.mouseDown(document.querySelector<HTMLElement>('.ax-backdrop')!);
+      expect(document.activeElement).toBe(launcher);
+
+      // Board header close button while Copilot is open closes the whole board and restores launcher focus.
+      launcher.focus();
+      const second = render(<SessionBoard onClose={() => second.unmount()} />);
+      fireEvent.click(screen.getByRole('button', { name: t('board.copilot') }));
+      expect(screen.getByTestId('mock-session-copilot')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: t('common.close') }));
+      expect(document.activeElement).toBe(launcher);
+    } finally {
+      launcher.remove();
+    }
+  });
 });
 
 describe('SessionBoard drag-and-drop', () => {
