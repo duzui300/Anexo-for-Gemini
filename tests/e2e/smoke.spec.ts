@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Download, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
@@ -37,6 +37,36 @@ function newGeminiPage(options: NewGeminiPageOptions = {}): Promise<Page> {
 
 function extensionId(): string {
   return getExtensionId(context);
+}
+
+async function waitForRunnerDownload(trigger: () => Promise<void>): Promise<Download> {
+  let onPage: ((newPage: Page) => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const downloadPromise = new Promise<Download>((resolve, reject) => {
+    timer = setTimeout(() => {
+      if (onPage) context.off('page', onPage);
+      reject(new Error('Timed out waiting for extension-origin download'));
+    }, 15_000);
+
+    onPage = (newPage: Page) => {
+      newPage.once('download', (dl) => {
+        if (timer) clearTimeout(timer);
+        if (onPage) context.off('page', onPage);
+        resolve(dl);
+      });
+    };
+
+    context.on('page', onPage);
+  });
+
+  try {
+    await trigger();
+  } catch (error) {
+    if (timer) clearTimeout(timer);
+    if (onPage) context.off('page', onPage);
+    throw error;
+  }
+  return downloadPromise;
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -505,10 +535,9 @@ test('exports the open conversation and hides export for other rows', async () =
   const menu = sidebar.locator('.ax-conv-menu');
   await expect(menu).toBeVisible();
 
-  const [download] = await Promise.all([
-    page.waitForEvent('download'),
+  const download = await waitForRunnerDownload(() =>
     menu.getByRole('menuitem', { name: /Export Markdown/ }).click(),
-  ]);
+  );
   const downloadPath = await download.path();
   expect(downloadPath).toBeTruthy();
   const text = await readFile(downloadPath!, 'utf8');

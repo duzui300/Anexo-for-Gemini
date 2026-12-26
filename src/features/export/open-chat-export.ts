@@ -1,4 +1,3 @@
-import { downloadText } from '@/data/import-export';
 import {
   conversationFileName,
   conversationToHtml,
@@ -7,9 +6,10 @@ import {
 import { getConversation } from '@/gemini/conversations';
 import { getConversationId } from '@/gemini/selectors';
 import { t } from '@/i18n';
+import { request } from '@/platform/messaging';
 import { useDbStore } from '@/stores/db-store';
 import { showToast } from '@/stores/toast-store';
-import { PrintBlockedError, printHtmlDocument } from './print-html';
+import { PrintBlockedError } from './print-html';
 
 export type ExportFormat = 'md' | 'html' | 'pdf';
 
@@ -70,7 +70,14 @@ export async function exportOpenConversation(
     if (format === 'md') {
       const filename = conversationFileName(detail, 'md');
       const markdown = conversationToMarkdown(detail, exportOptions);
-      downloadText(filename, markdown, 'text/markdown;charset=utf-8');
+      await request({
+        type: 'export:download',
+        payload: {
+          filename,
+          content: markdown,
+          mime: 'text/markdown;charset=utf-8',
+        },
+      });
       if (notifyToast) {
         showToast({ message: t('export.markdownSuccess'), tone: 'success', durationMs: 2200 });
       }
@@ -80,7 +87,14 @@ export async function exportOpenConversation(
     if (format === 'html') {
       const filename = conversationFileName(detail, 'html');
       const html = conversationToHtml(detail, exportOptions);
-      downloadText(filename, html, 'text/html;charset=utf-8');
+      await request({
+        type: 'export:download',
+        payload: {
+          filename,
+          content: html,
+          mime: 'text/html;charset=utf-8',
+        },
+      });
       if (notifyToast) {
         showToast({ message: t('export.htmlSuccess'), tone: 'success', durationMs: 2200 });
       }
@@ -88,7 +102,19 @@ export async function exportOpenConversation(
     }
 
     const html = conversationToHtml(detail, exportOptions);
-    await printHtmlDocument(html);
+    try {
+      await request({
+        type: 'export:print',
+        payload: {
+          html,
+          title: detail.title || undefined,
+        },
+      });
+    } catch (printError) {
+      throw new PrintBlockedError(
+        printError instanceof Error ? printError.message : String(printError),
+      );
+    }
     return { ok: true, format: 'pdf' };
   } catch (error) {
     if (error instanceof PrintBlockedError) {
