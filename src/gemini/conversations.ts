@@ -737,6 +737,8 @@ async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> 
 let accountEpoch = 0;
 let trackedAccount: string | null = null;
 let deferredBaseline: { account: string; ids: ReadonlySet<string> } | null = null;
+let baselineInstalledForEpoch = false;
+let lastObservedSidebar: { account: string; ids: readonly string[] } | null = null;
 let revealAttempted = false;
 let nativeHistoryGrowingDepth = 0;
 let nativeHistoryGrowthUntil = 0;
@@ -747,6 +749,31 @@ interface ReadGuard {
   account: string;
   epoch: number;
   signal?: AbortSignal;
+}
+
+function recordObservedSidebar(
+  account: string,
+  ids: readonly string[],
+  collapsed: boolean,
+  hasSidebar: boolean,
+): void {
+  if (
+    !hasSidebar ||
+    collapsed ||
+    ids.length === 0 ||
+    deferredBaseline !== null ||
+    (trackedAccount !== null && account !== trackedAccount)
+  ) {
+    return;
+  }
+  lastObservedSidebar = { account, ids: [...ids] };
+}
+
+function recordObservedSidebarFromDom(account: string): void {
+  const hasSidebar = document.querySelector('bard-sidenav') !== null;
+  if (!hasSidebar || collapsedSidebar() !== null) return;
+  const ids = scrapeSidebarItems().map((item) => item.id);
+  recordObservedSidebar(account, ids, false, hasSidebar);
 }
 
 /**
@@ -761,13 +788,32 @@ export function syncAccountEpoch(
 ): number {
   if (trackedAccount === null) {
     trackedAccount = account;
+    baselineInstalledForEpoch = false;
+    if (lastObservedSidebar && lastObservedSidebar.account !== account) {
+      lastObservedSidebar = null;
+    }
   } else if (trackedAccount !== account) {
+    const previousAccount = trackedAccount;
+    const fallbackIds =
+      previousBaselineIds === undefined && lastObservedSidebar?.account === previousAccount
+        ? lastObservedSidebar.ids
+        : undefined;
+    const baselineIds = previousBaselineIds ?? fallbackIds;
     trackedAccount = account;
     accountEpoch += 1;
-    deferredBaseline =
-      previousBaselineIds && previousBaselineIds.length > 0
-        ? { account, ids: new Set(previousBaselineIds) }
-        : null;
+    lastObservedSidebar = null;
+    if (baselineIds && baselineIds.length > 0) {
+      deferredBaseline = { account, ids: new Set(baselineIds) };
+      baselineInstalledForEpoch = true;
+    } else {
+      deferredBaseline = null;
+      baselineInstalledForEpoch = false;
+    }
+  } else if (previousBaselineIds && previousBaselineIds.length > 0 && !baselineInstalledForEpoch) {
+    deferredBaseline = { account, ids: new Set(previousBaselineIds) };
+    baselineInstalledForEpoch = true;
+    lastObservedSidebar = null;
+    accountEpoch += 1;
   }
   return accountEpoch;
 }
@@ -850,10 +896,13 @@ export interface SidebarSnapshot {
 export function getSidebarSnapshot(): SidebarSnapshot {
   const items = scrapeSidebarItems();
   const hasSidebar = document.querySelector('bard-sidenav') !== null;
+  const ids = items.map((item) => item.id);
+  const collapsed = hasSidebar ? collapsedSidebar() !== null : false;
+  recordObservedSidebar(currentAccountKey(), ids, collapsed, hasSidebar);
   return {
-    ids: items.map((item) => item.id),
+    ids,
     signature: items.map((item) => `${item.id}:${item.title}`).join('|'),
-    collapsed: hasSidebar ? collapsedSidebar() !== null : false,
+    collapsed,
     hasSidebar,
   };
 }
@@ -992,6 +1041,7 @@ export async function listConversationPage(
   if (!deferred) {
     await rememberConversations(live, account);
     if (!isReadValid(guard)) return emptyPage(startOffset, limit);
+    recordObservedSidebarFromDom(account);
     if (historyExhausted && live.length > 0) {
       const liveIds = new Set(live.map((item) => item.id));
       const staleIds = await retainConversations(liveIds, account);
@@ -1157,6 +1207,7 @@ export async function searchConversationPage(
   if (!deferred) {
     await rememberConversations(live, account);
     if (!isReadValid(guard)) return emptyPage(0, 0);
+    recordObservedSidebarFromDom(account);
   }
   const cached = await cachedConversationSummaries();
   if (!isReadValid(guard)) return emptyPage(0, 0);

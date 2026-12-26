@@ -28,6 +28,7 @@ vi.mock('wxt/browser', () => ({
 import * as conversationCache from '../../src/gemini/conversation-cache';
 import {
   getAccountEpoch,
+  getSidebarSnapshot,
   listConversationPage,
   resetHistoryReveal,
   searchConversationPage,
@@ -137,6 +138,7 @@ afterEach(async () => {
   resetHistoryReveal();
   document.body.innerHTML = '';
   setPath('/');
+  syncAccountEpoch();
   await conversationCache.clearConversationCache();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -351,6 +353,172 @@ describe('post-switch deferred live scrape', () => {
     expect(freshPage.items.map((item) => item.id)).toEqual(['next_b']);
     expect(rememberSpy).toHaveBeenCalledTimes(1);
     expect(await conversationCache.cachedConversationAccount('next_b')).toBe('u/1');
+  });
+
+  it('installs deferredBaseline and invalidates in-flight reads when syncAccountEpoch(nextAccount, baseline) runs after a premature syncAccountEpoch(nextAccount)', async () => {
+    vi.useFakeTimers();
+    const rememberSpy = vi.spyOn(conversationCache, 'rememberConversations');
+
+    // No prior sidebar snapshot was recorded for u/0, so premature sync has no fallback baseline.
+    setPath('/u/1/app');
+    const prematureEpoch = syncAccountEpoch('u/1');
+
+    // Start an unguarded in-flight read on u/1 while the sidebar is collapsed and about to expand with outgoing rows.
+    renderCollapsedSidebar({
+      onExpand: (sidebar) => {
+        window.setTimeout(() => {
+          sidebar.innerHTML = `
+            <div class="conversation" jslog='["c_prev_a"]'>
+              <span class="conversation-title">Previous A</span>
+            </div>`;
+        }, 100);
+      },
+    });
+    const inFlight = listConversationPage({ account: 'u/1' });
+    await vi.advanceTimersByTimeAsync(50);
+
+    // Lifecycle's 300ms poll catches up and supplies u/0's baseline for u/1.
+    const baselineEpoch = syncAccountEpoch('u/1', ['prev_a']);
+    expect(baselineEpoch).toBe(prematureEpoch + 1);
+    // Calling again on the same epoch with the same baseline is idempotent.
+    expect(syncAccountEpoch('u/1', ['prev_a'])).toBe(baselineEpoch);
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect((await inFlight).items).toEqual([]);
+    expect(rememberSpy).not.toHaveBeenCalled();
+
+    // Subsequent reads while outgoing rows remain in DOM stay deferred.
+    renderExpandedSidebar([{ id: 'prev_a', title: 'Previous A' }]);
+    const deferredPage = await listConversationPage({ account: 'u/1' });
+    expect(deferredPage.items).toEqual([]);
+    expect(rememberSpy).not.toHaveBeenCalled();
+    expect(await conversationCache.cachedConversationAccount('prev_a')).toBeUndefined();
+
+    // Once DOM swaps to u/1's rows, scraping resumes normally.
+    renderExpandedSidebar([{ id: 'next_b', title: 'Next B' }]);
+    const freshPage = await listConversationPage({ account: 'u/1' });
+    expect(freshPage.items.map((item) => item.id)).toEqual(['next_b']);
+    expect(rememberSpy).toHaveBeenCalledTimes(1);
+    expect(await conversationCache.cachedConversationAccount('next_b')).toBe('u/1');
+  });
+
+  it('preserves deferral when an early isReadValid poll advances trackedAccount before lifecycle supplies previousBaselineIds', async () => {
+    vi.useFakeTimers();
+    const rememberSpy = vi.spyOn(conversationCache, 'rememberConversations');
+
+    // An in-flight u/0 read polls isReadValid every 50ms.
+    renderCollapsedSidebar({
+      onExpand: () => {
+        window.setTimeout(() => {
+          // URL switches to u/1 during the 300ms poll window; u/0's 50ms poll calls isReadValid -> syncAccountEpoch('u/1').
+          setPath('/u/1/app');
+        }, 60);
+      },
+    });
+    const outgoingRead = listConversationPage({ account: 'u/0' });
+    await vi.advanceTimersByTimeAsync(150);
+    expect((await outgoingRead).items).toEqual([]);
+
+    const epochBeforeLifecycle = getAccountEpoch();
+    // Lifecycle later runs handleAccountChange and supplies u/0's baseline.
+    const epochAfterLifecycle = syncAccountEpoch('u/1', ['prev_a']);
+    expect(epochAfterLifecycle).toBe(epochBeforeLifecycle + 1);
+
+    renderExpandedSidebar([{ id: 'prev_a', title: 'Previous A' }]);
+    const deferredPage = await listConversationPage({ account: 'u/1' });
+    expect(deferredPage.items).toEqual([]);
+    expect(rememberSpy).not.toHaveBeenCalled();
+    expect(await conversationCache.cachedConversationAccount('prev_a')).toBeUndefined();
+  });
+
+  it('defers early listConversationPage during the 300ms poll window using lastObservedSidebar from getSidebarSnapshot', async () => {
+    const rememberSpy = vi.spyOn(conversationCache, 'rememberConversations');
+    renderExpandedSidebar([{ id: 'prev_a', title: 'Previous A' }]);
+    // Normal boot/mutation snapshot on u/0 records lastObservedSidebar.
+    expect(getSidebarSnapshot().ids).toEqual(['prev_a']);
+
+    // URL switches to u/1 before lifecycle's 300ms poll runs handleAccountChange.
+    setPath('/u/1/app');
+
+    // Early query for u/1 runs without lifecycle having called syncAccountEpoch('u/1', ['prev_a']).
+    const earlyPage = await listConversationPage({ account: 'u/1' });
+    expect(earlyPage.items).toEqual([]);
+    expect(rememberSpy).not.toHaveBeenCalled();
+    expect(await conversationCache.cachedConversationAccount('prev_a')).toBeUndefined();
+
+    // Lifecycle later calls syncAccountEpoch('u/1', ['prev_a']); baseline is already installed.
+    const epochBefore = getAccountEpoch();
+    expect(syncAccountEpoch('u/1', ['prev_a'])).toBe(epochBefore);
+
+    // Still deferred while DOM shows u/0's rows.
+    const stillDeferred = await listConversationPage({ account: 'u/1' });
+    expect(stillDeferred.items).toEqual([]);
+    expect(rememberSpy).not.toHaveBeenCalled();
+
+    // Once Gemini swaps bard-sidenav to u/1's rows, scraping resumes.
+    renderExpandedSidebar([{ id: 'next_b', title: 'Next B' }]);
+    const freshPage = await listConversationPage({ account: 'u/1' });
+    expect(freshPage.items.map((item) => item.id)).toEqual(['next_b']);
+    expect(rememberSpy).toHaveBeenCalledTimes(1);
+    expect(await conversationCache.cachedConversationAccount('next_b')).toBe('u/1');
+  });
+
+  it('defers early searchConversationPage during the 300ms poll window using lastObservedSidebar from a prior live scrape', async () => {
+    renderExpandedSidebar([{ id: 'prev_a', title: 'Secret A' }]);
+    // Prior non-deferred live scrape on u/0 populates lastObservedSidebar and caches prev_a under u/0.
+    const initialPage = await listConversationPage({ account: 'u/0' });
+    expect(initialPage.items.map((item) => item.id)).toEqual(['prev_a']);
+    expect(await conversationCache.cachedConversationAccount('prev_a')).toBe('u/0');
+
+    const rememberSpy = vi.spyOn(conversationCache, 'rememberConversations');
+    // URL switches to u/1 before lifecycle runs handleAccountChange; DOM still has u/0's rows.
+    setPath('/u/1/app');
+
+    const earlySearch = await searchConversationPage('secret', null, { account: 'u/1' });
+    expect(rememberSpy).not.toHaveBeenCalled();
+    // Outgoing row remains owned by u/0 (from cross-account cache) and is not overwritten with u/1.
+    expect(earlySearch.items.find((item) => item.id === 'prev_a')?.account).toBe('u/0');
+    expect(await conversationCache.cachedConversationAccount('prev_a')).toBe('u/0');
+
+    // Once DOM swaps to u/1's rows, search resumes and persists u/1's rows.
+    renderExpandedSidebar([{ id: 'next_b', title: 'Secret B' }]);
+    const freshSearch = await searchConversationPage('secret', null, { account: 'u/1' });
+    expect(freshSearch.items.map((item) => item.id)).toContain('next_b');
+    expect(rememberSpy).toHaveBeenCalledTimes(1);
+    expect(await conversationCache.cachedConversationAccount('next_b')).toBe('u/1');
+    expect(await conversationCache.cachedConversationAccount('prev_a')).toBe('u/0');
+  });
+
+  it('does not record collapsed, missing, empty, or deferred sidebars and allows immediate scraping if DOM already swapped', async () => {
+    const rememberSpy = vi.spyOn(conversationCache, 'rememberConversations');
+
+    // Collapsed sidebar should not record lastObservedSidebar.
+    renderCollapsedSidebar({});
+    expect(getSidebarSnapshot().collapsed).toBe(true);
+
+    // Missing sidebar should not record lastObservedSidebar.
+    document.body.innerHTML = '';
+    expect(getSidebarSnapshot().hasSidebar).toBe(false);
+
+    // Empty expanded sidebar should not record lastObservedSidebar.
+    renderExpandedSidebar([]);
+    expect(getSidebarSnapshot().ids).toEqual([]);
+
+    // Switch to u/1 with outgoing baseline while DOM still has prev_a (deferred).
+    renderExpandedSidebar([{ id: 'prev_a', title: 'Previous A' }]);
+    setPath('/u/1/app');
+    syncAccountEpoch('u/1', ['prev_a']);
+    // Snapshot while deferred must NOT record prev_a under u/1.
+    expect(getSidebarSnapshot().ids).toEqual(['prev_a']);
+
+    // Switch immediately to u/2 where DOM already has u/2's rows (and never recorded prev_a for u/1).
+    setPath('/u/2/app');
+    renderExpandedSidebar([{ id: 'next_c', title: 'Next C' }]);
+    syncAccountEpoch('u/2', ['prev_a']);
+    const immediatePage = await listConversationPage({ account: 'u/2' });
+    expect(immediatePage.items.map((item) => item.id)).toEqual(['next_c']);
+    expect(rememberSpy).toHaveBeenCalledTimes(1);
+    expect(await conversationCache.cachedConversationAccount('next_c')).toBe('u/2');
   });
 });
 
