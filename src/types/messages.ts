@@ -1,11 +1,38 @@
 import type { DbCommand } from '@/data/commands';
 
+export interface PendingFolderPayload {
+  folderId: string;
+  knownIds: string[];
+  fromId: string | null;
+}
+
+export interface PendingFolderRecord extends PendingFolderPayload {
+  at: number;
+}
+
+export interface PendingJumpPayload {
+  conversationId: string;
+  messageId?: string | null;
+  messageIndex: number;
+  preview: string;
+  role?: string | null;
+  passageAnchor?: boolean;
+}
+
 export type RuntimeRequest =
   | { type: 'db:snapshot' }
   | { type: 'db:command'; command: DbCommand }
   | { type: 'ui:openCommandCenter' }
   | { type: 'ui:openOptions' }
-  | { type: 'ai:test' };
+  | { type: 'ai:test' }
+  | { type: 'tabSession:setPendingFolder'; payload: PendingFolderPayload }
+  | { type: 'tabSession:peekPendingFolder' }
+  | { type: 'tabSession:takePendingFolder'; conversationId: string }
+  | { type: 'tabSession:clearPendingFolder' }
+  | { type: 'tabSession:setPendingJump'; payload: PendingJumpPayload }
+  | { type: 'tabSession:peekPendingJump' }
+  | { type: 'tabSession:takePendingJump'; conversationId?: string }
+  | { type: 'tabSession:clearPendingJump' };
 
 export type RuntimeResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
@@ -13,5 +40,5 @@ export interface SenderInfo {
   id?: string;
   url?: string;
   frameId?: number;
-  tab?: { url?: string };
+  tab?: { id?: number; url?: string };
 }

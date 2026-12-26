@@ -33,20 +33,11 @@ import { FollowupsPanel } from './FollowupsPanel';
 import { jumpToMessage } from './jump';
 import { MinimapPanel } from './MinimapPanel';
 import { NotesPanel } from './NotesPanel';
+import { clearPendingJump, peekPendingJump, takePendingJump } from './pending-jump';
 import { SideChatPanel } from './SideChatPanel';
 
-const PENDING_JUMP = 'anexo:pendingJump';
 const RAIL_PANEL_ID = 'ax-rail-panel';
 const RAIL_EXPORT_MENU_ID = 'ax-rail-export-menu';
-
-interface PendingJump {
-  conversationId: string;
-  messageId?: string | null;
-  messageIndex: number;
-  preview: string;
-  role?: string | null;
-  passageAnchor?: boolean;
-}
 
 type RailTab = UiSettings['railTab'];
 
@@ -101,32 +92,43 @@ export function RailApp({ host }: { host: HTMLElement }) {
   } | null>(null);
   const canExport = settings.features.export && Boolean(conversationId);
 
-  let hasPendingJump = false;
-  if (conversationId) {
-    try {
-      const raw = sessionStorage.getItem(PENDING_JUMP);
-      if (raw) {
-        const parsed = JSON.parse(raw) as PendingJump;
-        hasPendingJump = parsed.conversationId === conversationId;
-      }
-    } catch {
-      sessionStorage.removeItem(PENDING_JUMP);
-    }
-  }
+  const [pendingJumpConversationId, setPendingJumpConversationId] = useState<string | null>(null);
 
+  useEffect(() => {
+    let cancelled = false;
+    setPendingJumpConversationId(null);
+    if (!conversationId) return;
+
+    void peekPendingJump().then((pending) => {
+      if (cancelled || !pending) return;
+      if (pending.conversationId === conversationId) {
+        setPendingJumpConversationId(conversationId);
+      } else {
+        void clearPendingJump();
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId]);
+
+  const hasPendingJump = Boolean(conversationId && pendingJumpConversationId === conversationId);
   const detail = useConversationDetail(conversationId, railOpen || hasPendingJump);
 
   useEffect(() => {
-    if (!detail.data || !conversationId || detail.data.messages.length === 0) return;
-    const raw = sessionStorage.getItem(PENDING_JUMP);
-    if (!raw) return;
-    try {
-      const pending = JSON.parse(raw) as PendingJump;
-      if (pending.conversationId !== conversationId) return;
-      sessionStorage.removeItem(PENDING_JUMP);
-      const visibleCount = detail.data.messages.filter(
-        (message) => message.role === 'user' || message.role === 'assistant',
-      ).length;
+    if (!hasPendingJump || !detail.data || !conversationId || detail.data.messages.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    const visibleCount = detail.data.messages.filter(
+      (message) => message.role === 'user' || message.role === 'assistant',
+    ).length;
+
+    void takePendingJump(conversationId).then((pending) => {
+      if (cancelled) return;
+      setPendingJumpConversationId(null);
+      if (!pending || pending.conversationId !== conversationId) return;
       void jumpToMessage({
         messageId: pending.messageId ?? null,
         index: pending.messageIndex,
@@ -135,10 +137,12 @@ export function RailApp({ host }: { host: HTMLElement }) {
         role: pending.role ?? null,
         ...(pending.passageAnchor ? { passageAnchor: true } : {}),
       });
-    } catch {
-      sessionStorage.removeItem(PENDING_JUMP);
-    }
-  }, [detail.data, conversationId]);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasPendingJump, detail.data, conversationId]);
   const availableTabs = TABS.filter((tab) => {
     if (tab.id === 'minimap') return settings.features.minimap;
     if (tab.id === 'bookmarks') return settings.features.bookmarks;

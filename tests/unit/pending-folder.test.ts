@@ -1,49 +1,64 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  request: vi.fn(),
+}));
+
+vi.mock('@/platform/messaging', () => ({
+  request: mocks.request,
+}));
+
 import {
   clearPendingFolderForNewChat,
   rememberFolderForNewChat,
   takePendingFolderAssignment,
 } from '../../src/app/sidebar/pending-folder';
 
-describe('pending folder assignment', () => {
+describe('pending folder assignment client', () => {
   beforeEach(() => {
-    sessionStorage.clear();
+    mocks.request.mockReset();
   });
 
-  it('assigns the first new conversation and clears the pending value', () => {
-    rememberFolderForNewChat('folder-a', ['existing-1', 'existing-2'], null);
-    const now = Date.now();
+  it('sends deduplicated and bounded knownIds via tabSession:setPendingFolder', async () => {
+    mocks.request.mockResolvedValueOnce(true);
 
-    expect(takePendingFolderAssignment('new-conversation', now)).toBe('folder-a');
-    expect(takePendingFolderAssignment('another-conversation', now)).toBeNull();
+    const ids = Array.from({ length: 2_050 }, (_, index) => `conv-${index}`);
+    ids.unshift('conv-0');
+    await rememberFolderForNewChat('folder-a', ids, 'conv-0');
+
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    const [message] = mocks.request.mock.calls[0]!;
+    expect(message.type).toBe('tabSession:setPendingFolder');
+    expect(message.payload.folderId).toBe('folder-a');
+    expect(message.payload.fromId).toBe('conv-0');
+    expect(message.payload.knownIds).toHaveLength(2_000);
+    expect(message.payload.knownIds[0]).toBe('conv-0');
   });
 
-  it('skips the source conversation, then assigns the new one', () => {
-    rememberFolderForNewChat('folder-a', ['existing-1'], 'existing-1');
-    const now = Date.now();
+  it('clears pending folder via tabSession:clearPendingFolder', async () => {
+    mocks.request.mockResolvedValueOnce(true);
 
-    expect(takePendingFolderAssignment('existing-1', now)).toBeNull();
-    expect(takePendingFolderAssignment('new-conversation', now)).toBe('folder-a');
+    await clearPendingFolderForNewChat();
+
+    expect(mocks.request).toHaveBeenCalledWith({ type: 'tabSession:clearPendingFolder' });
   });
 
-  it('does not consume the pending value for a known conversation', () => {
-    rememberFolderForNewChat('folder-a', ['existing-1'], 'source-conversation');
+  it('consumes pending folder via tabSession:takePendingFolder', async () => {
+    mocks.request.mockResolvedValueOnce('folder-a').mockResolvedValueOnce(null);
 
-    expect(takePendingFolderAssignment('existing-1', Date.now())).toBeNull();
-    expect(takePendingFolderAssignment('new-conversation', Date.now())).toBe('folder-a');
+    expect(await takePendingFolderAssignment('new-conversation')).toBe('folder-a');
+    expect(await takePendingFolderAssignment('another-conversation')).toBeNull();
+    expect(mocks.request).toHaveBeenNthCalledWith(1, {
+      type: 'tabSession:takePendingFolder',
+      conversationId: 'new-conversation',
+    });
   });
 
-  it('drops stale and malformed pending values', () => {
-    rememberFolderForNewChat('folder-a', [], null);
-    expect(takePendingFolderAssignment('new-conversation', Date.now() + 11 * 60_000)).toBeNull();
+  it('swallows runtime messaging errors gracefully', async () => {
+    mocks.request.mockRejectedValue(new Error('Background unavailable'));
 
-    sessionStorage.setItem('anexo:pendingFolderAssignment', '{not-json');
-    expect(takePendingFolderAssignment('new-conversation', Date.now())).toBeNull();
-  });
-
-  it('can be cleared when opening a new chat from a non-folder view', () => {
-    rememberFolderForNewChat('folder-a', [], null);
-    clearPendingFolderForNewChat();
-    expect(takePendingFolderAssignment('new-conversation', Date.now())).toBeNull();
+    await expect(rememberFolderForNewChat('folder-a', ['c1'], null)).resolves.toBeUndefined();
+    await expect(clearPendingFolderForNewChat()).resolves.toBeUndefined();
+    await expect(takePendingFolderAssignment('new-conversation')).resolves.toBeNull();
   });
 });

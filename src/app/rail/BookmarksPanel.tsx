@@ -9,16 +9,7 @@ import { dispatchAndCommit, updateSettings } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { showUndoToast } from '@/stores/toast-store';
 import { jumpToMessage } from './jump';
-
-const PENDING_JUMP = 'anexo:pendingJump';
-
-interface PendingJump {
-  conversationId: string;
-  messageId?: string | null;
-  messageIndex: number;
-  preview: string;
-  role?: string | null;
-}
+import { setPendingJump } from './pending-jump';
 
 function dateLabel(value: number): string {
   try {
@@ -78,16 +69,13 @@ export function BookmarksPanel() {
       });
       return;
     }
-    sessionStorage.setItem(
-      PENDING_JUMP,
-      JSON.stringify({
-        conversationId: bookmark.conversationId,
-        messageId: bookmark.messageId,
-        messageIndex: bookmark.messageIndex,
-        preview: bookmark.preview,
-        role: bookmark.role,
-      } satisfies PendingJump),
-    );
+    await setPendingJump({
+      conversationId: bookmark.conversationId,
+      messageId: bookmark.messageId,
+      messageIndex: bookmark.messageIndex,
+      preview: bookmark.preview.slice(0, 2_000),
+      role: bookmark.role,
+    });
     const cachedRoute = await cachedConversationRoute(bookmark.conversationId);
     window.location.assign(
       buildConversationUrlForAccount(bookmark.conversationId, cachedRoute?.account, cachedRoute),

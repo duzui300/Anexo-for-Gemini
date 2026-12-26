@@ -11,7 +11,7 @@ vi.mock('wxt/browser', () => ({
   },
 }));
 
-import { isTrustedSender } from '../../src/platform/messaging';
+import { isRuntimeRequest, isTrustedSender } from '../../src/platform/messaging';
 
 describe('isTrustedSender', () => {
   it('accepts top-frame Gemini content-script senders', () => {
@@ -20,6 +20,7 @@ describe('isTrustedSender', () => {
         id: 'ext-id',
         url: 'https://gemini.google.com/app/conv-1',
         frameId: 0,
+        tab: { id: 42, url: 'https://gemini.google.com/app/conv-1' },
       }),
     ).toBe(true);
   });
@@ -124,5 +125,25 @@ describe('isTrustedSender', () => {
         frameId: 0,
       }),
     ).toBe(false);
+  });
+});
+
+describe('isRuntimeRequest', () => {
+  it('accepts all tabSession request types and rejects unknown types', () => {
+    const types = [
+      'tabSession:setPendingFolder',
+      'tabSession:peekPendingFolder',
+      'tabSession:takePendingFolder',
+      'tabSession:clearPendingFolder',
+      'tabSession:setPendingJump',
+      'tabSession:peekPendingJump',
+      'tabSession:takePendingJump',
+      'tabSession:clearPendingJump',
+    ];
+    for (const type of types) {
+      expect(isRuntimeRequest({ type })).toBe(true);
+    }
+    expect(isRuntimeRequest({ type: 'tabSession:unknown' })).toBe(false);
+    expect(isRuntimeRequest(null)).toBe(false);
   });
 });
