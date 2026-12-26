@@ -4,7 +4,7 @@ export interface PromptVariable {
 }
 
 // Matches {{name}} and {{name:default value}} without crossing braces.
-const VARIABLE_TOKEN_RE = /\{\{\s*([^{}:]+?)(?::([^{}]*))?\s*\}\}/g;
+const VARIABLE_TOKEN_RE = /\{\{([^{}:]+)(?::([^{}]*))?\}\}/g;
 
 /**
  * Parses `{{variable}}` and `{{variable:default}}` tokens into a deduplicated

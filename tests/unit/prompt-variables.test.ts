@@ -38,7 +38,42 @@ describe('parsePromptVariables', () => {
   });
 
   it('ignores empty placeholder names', () => {
-    expect(parsePromptVariables('Hello {{}} and {{   }} and {{:default}}')).toEqual([]);
+    expect(
+      parsePromptVariables('Hello {{}} and {{   }} and {{:default}} and {{  :default}}'),
+    ).toEqual([]);
+  });
+
+  it('handles whitespace-padded names and nested braces', () => {
+    expect(parsePromptVariables('  {{   topic   }} and {{{name:Ada}}}  ')).toEqual([
+      { name: 'topic', defaultValue: '' },
+      { name: 'name', defaultValue: 'Ada' },
+    ]);
+  });
+
+  it('parses valid tokens adjacent to unclosed {{ sequences', () => {
+    const template = `{{   {{topic}} and {{unclosed ${' '.repeat(100)}{{tone:concise}}`;
+    expect(parsePromptVariables(template)).toEqual([
+      { name: 'topic', defaultValue: '' },
+      { name: 'tone', defaultValue: 'concise' },
+    ]);
+    expect(hasPromptVariables(template)).toBe(true);
+  });
+
+  it('completes quickly with no matches on 20,000-character unclosed {{ inputs', () => {
+    const unclosedSpaces = `{{${' '.repeat(19_998)}`;
+    const unclosedWithColon = `{{${' '.repeat(9_998)}:${' '.repeat(9_999)}`;
+
+    const start = performance.now();
+    expect(parsePromptVariables(unclosedSpaces)).toEqual([]);
+    expect(hasPromptVariables(unclosedSpaces)).toBe(false);
+    expect(substitutePromptVariables(unclosedSpaces, { foo: 'bar' })).toBe(unclosedSpaces);
+
+    expect(parsePromptVariables(unclosedWithColon)).toEqual([]);
+    expect(hasPromptVariables(unclosedWithColon)).toBe(false);
+    expect(substitutePromptVariables(unclosedWithColon, { foo: 'bar' })).toBe(unclosedWithColon);
+    const elapsedMs = performance.now() - start;
+
+    expect(elapsedMs).toBeLessThan(200);
   });
 });
 
@@ -63,6 +98,13 @@ describe('substitutePromptVariables', () => {
     const template = 'Use {{tone:concise}} phrasing. Repeat in a {{tone}} summary.';
     expect(substitutePromptVariables(template, {})).toBe(
       'Use concise phrasing. Repeat in a concise summary.',
+    );
+  });
+
+  it('preserves empty-name placeholders and handles padded names adjacent to unclosed {{', () => {
+    const template = '{{  :default}} and {{   }} and {{  {{  topic  :  streams  }} and {{{name}}}';
+    expect(substitutePromptVariables(template, { name: 'Ada' })).toBe(
+      '{{  :default}} and {{   }} and {{  streams and {Ada}',
     );
   });
 });
