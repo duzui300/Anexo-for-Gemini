@@ -34,8 +34,9 @@ against a compromised browser profile, local malware, or a malicious extension.
 
 - Declared host access is `https://gemini.google.com/*` for the injected UI; provider access is
   optional.
-- Only known provider origins (plus localhost) are declared in `optional_host_permissions`.
-- A custom endpoint requests its exact origin from the options page on a user gesture.
+- Known provider origins, `localhost`/`127.0.0.1`, and `https://*/*` are declared in
+  `optional_host_permissions` (none are pre-granted); custom HTTPS endpoints request only their
+  exact origin from the options page on a user gesture.
 - HTTPS required; HTTP allowed only for localhost/127.0.0.1.
 - Credentials in URLs are rejected; redirects to another origin are rejected.
 - Background streams responses to the requesting content tab over a long-lived port.

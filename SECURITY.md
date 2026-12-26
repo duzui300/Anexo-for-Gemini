@@ -22,8 +22,8 @@ replacement for OS account security.
 ## AI requests
 
 - Requests are constructed and sent by the background service worker.
-- Content scripts send semantic requests only (`optimizer`, `sideChat`, `followups`); they cannot
-  choose the base URL, model, headers, or key.
+- Content scripts send semantic requests only (`optimizer`, `sideChat`, `followups`, `sessionAgent`);
+  they cannot choose the base URL, model, headers, or key.
 - Base URLs must be HTTPS, except `localhost`/`127.0.0.1`.
 - Redirects to a different origin are rejected.
 - Response bodies are streamed to the requesting tab and not persisted.
@@ -31,11 +31,14 @@ replacement for OS account security.
 
 ## Gemini integration
 
-Anexo's adapter is DOM-backed and read-only. It reads conversation anchors from `bard-sidenav` and
-message nodes from the rendered transcript. It does not use Gemini's internal RPC endpoints, does
-not store a Gemini token, and does not offer native rename, star, archive, or delete. Conversation
-detail and export cover only the conversation currently open. The selectors are unofficial and may
-change without notice; Command Center > About reports the current capability badges.
+Anexo's adapter is DOM-backed and read-only. It reads conversation rows and anchors from
+`bard-sidenav` and message nodes from the rendered transcript. It does not use Gemini's internal RPC
+endpoints, does not store a Gemini token, and does not offer native rename, star, archive, or
+delete. Conversation detail and export cover only the conversation currently open. Content-script
+downloads and print-to-PDF exports route through an isolated extension-origin `export-runner.html`
+page so no `<a download>`, `<iframe>`, or `blob:` URLs are created in the Gemini host DOM. The
+selectors are unofficial and may change without notice; Command Center > About reports the current
+capability badges.
 
 Anexo requests host access to `https://gemini.google.com/*` and optional host access only to the AI
 provider you configure.

@@ -1,5 +1,5 @@
-import { expect, test, type BrowserContext, type Download, type Page } from '@playwright/test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -10,6 +10,7 @@ import {
   openSidebar,
   type IsolatedExtensionContext,
 } from './helpers';
+import { waitForRunnerDownload } from './search-export-helpers';
 
 interface HostExposureLog {
   anchors: number;
@@ -78,39 +79,6 @@ async function readHostExposure(page: Page): Promise<HostExposureLog> {
   );
 }
 
-async function waitForRunnerDownload(
-  context: BrowserContext,
-  trigger: () => Promise<void>,
-): Promise<{ download: Download; runnerPage: Page; runnerUrl: string }> {
-  let capturedPage: Page | null = null;
-  let capturedUrl = '';
-
-  const downloadPromise = new Promise<Download>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      context.off('page', onPage);
-      reject(new Error('Timed out waiting for extension-origin download'));
-    }, 15_000);
-
-    const onPage = (newPage: Page) => {
-      capturedPage = newPage;
-      capturedUrl = newPage.url();
-      newPage.once('download', (dl) => {
-        clearTimeout(timer);
-        context.off('page', onPage);
-        resolve(dl);
-      });
-    };
-
-    context.on('page', onPage);
-  });
-
-  await trigger();
-  const download = await downloadPromise;
-  const runnerPage = capturedPage!;
-  const runnerUrl = capturedUrl || runnerPage.url();
-  return { download, runnerPage, runnerUrl };
-}
-
 test('routes backup, prompt, Markdown, HTML, and PDF exports through extension-origin runner with zero host-DOM exposure', async () => {
   const id = extensionId(isolated.context);
   const page = await newGeminiPage(isolated.context);
@@ -130,36 +98,28 @@ test('routes backup, prompt, Markdown, HTML, and PDF exports through extension-o
   ).toBeVisible();
 
   // Export prompts via runner page.
-  const promptExport = await waitForRunnerDownload(isolated.context, () =>
-    library.locator('.ax-prompt-library__tools').getByRole('button', { name: 'Export' }).click(),
+  const promptExport = await waitForRunnerDownload(
+    isolated.context,
+    () =>
+      library.locator('.ax-prompt-library__tools').getByRole('button', { name: 'Export' }).click(),
+    workDir,
+    'prompts.json',
   );
-  expect(promptExport.download.suggestedFilename()).toBe('anexo-prompts.json');
-  expect(promptExport.runnerUrl).toMatch(
-    new RegExp(`^chrome-extension://${id}/export-runner\\.html`),
-  );
+  expect(promptExport.filename).toBe('anexo-prompts.json');
   expect(promptExport.runnerUrl).not.toContain('TOP_SECRET_PROMPT_PAYLOAD_12345');
-  const promptFile = join(workDir, 'prompts.json');
-  await promptExport.download.saveAs(promptFile);
-  expect(await readFile(promptFile, 'utf8')).toContain('TOP_SECRET_PROMPT_PAYLOAD_12345');
-  // Runner tab closes itself after download dispatch.
-  await expect.poll(() => promptExport.runnerPage.isClosed(), { timeout: 5_000 }).toBe(true);
+  expect(promptExport.content).toContain('TOP_SECRET_PROMPT_PAYLOAD_12345');
 
   // Export full database backup via runner page.
   await commandCenter.locator('.ax-nav-item').filter({ hasText: 'General' }).click();
-  const backupExport = await waitForRunnerDownload(isolated.context, () =>
-    commandCenter.getByRole('button', { name: 'Export data' }).click(),
+  const backupExport = await waitForRunnerDownload(
+    isolated.context,
+    () => commandCenter.getByRole('button', { name: 'Export data' }).click(),
+    workDir,
+    'backup.json',
   );
-  expect(backupExport.download.suggestedFilename()).toMatch(
-    /^anexo-backup-\d{4}-\d{2}-\d{2}\.json$/,
-  );
-  expect(backupExport.runnerUrl).toMatch(
-    new RegExp(`^chrome-extension://${id}/export-runner\\.html`),
-  );
+  expect(backupExport.filename).toMatch(/^anexo-backup-\d{4}-\d{2}-\d{2}\.json$/);
   expect(backupExport.runnerUrl).not.toContain('TOP_SECRET_PROMPT_PAYLOAD_12345');
-  const backupFile = join(workDir, 'backup.json');
-  await backupExport.download.saveAs(backupFile);
-  expect(await readFile(backupFile, 'utf8')).toContain('TOP_SECRET_PROMPT_PAYLOAD_12345');
-  await expect.poll(() => backupExport.runnerPage.isClosed(), { timeout: 5_000 }).toBe(true);
+  expect(backupExport.content).toContain('TOP_SECRET_PROMPT_PAYLOAD_12345');
 
   // Close Command Center.
   await commandCenter.getByRole('button', { name: 'Close' }).click();
@@ -177,31 +137,27 @@ test('routes backup, prompt, Markdown, HTML, and PDF exports through extension-o
   const menu = sidebar.locator('.ax-conv-menu');
   await expect(menu).toBeVisible();
 
-  const mdExport = await waitForRunnerDownload(isolated.context, () =>
-    menu.getByRole('menuitem', { name: /Export Markdown/ }).click(),
+  const mdExport = await waitForRunnerDownload(
+    isolated.context,
+    () => menu.getByRole('menuitem', { name: /Export Markdown/ }).click(),
+    workDir,
+    'chat.md',
   );
-  expect(mdExport.download.suggestedFilename()).toMatch(/^gemini-.*\.md$/);
-  expect(mdExport.runnerUrl).toMatch(new RegExp(`^chrome-extension://${id}/export-runner\\.html`));
-  const mdFile = join(workDir, 'chat.md');
-  await mdExport.download.saveAs(mdFile);
-  expect(await readFile(mdFile, 'utf8')).toContain('# Designing a local-first bookmark system');
-  await expect.poll(() => mdExport.runnerPage.isClosed(), { timeout: 5_000 }).toBe(true);
+  expect(mdExport.filename).toMatch(/^gemini-.*\.md$/);
+  expect(mdExport.content).toContain('# Designing a local-first bookmark system');
 
   await currentRow.hover();
   await currentRow.locator('.ax-conv-row__menu-btn').click();
   await expect(menu).toBeVisible();
 
-  const htmlExport = await waitForRunnerDownload(isolated.context, () =>
-    menu.getByRole('menuitem', { name: /Export HTML/ }).click(),
+  const htmlExport = await waitForRunnerDownload(
+    isolated.context,
+    () => menu.getByRole('menuitem', { name: /Export HTML/ }).click(),
+    workDir,
+    'chat.html',
   );
-  expect(htmlExport.download.suggestedFilename()).toMatch(/^gemini-.*\.html$/);
-  expect(htmlExport.runnerUrl).toMatch(
-    new RegExp(`^chrome-extension://${id}/export-runner\\.html`),
-  );
-  const htmlFile = join(workDir, 'chat.html');
-  await htmlExport.download.saveAs(htmlFile);
-  expect(await readFile(htmlFile, 'utf8')).toContain('Designing a local-first bookmark system');
-  await expect.poll(() => htmlExport.runnerPage.isClosed(), { timeout: 5_000 }).toBe(true);
+  expect(htmlExport.filename).toMatch(/^gemini-.*\.html$/);
+  expect(htmlExport.content).toContain('Designing a local-first bookmark system');
 
   // 3. Export open conversation as PDF via extension-origin print runner.
   // Stub window.print on extension pages so the native print dialog does not block Xvfb.
@@ -235,7 +191,10 @@ test('routes backup, prompt, Markdown, HTML, and PDF exports through extension-o
     .toBe(true);
 
   // Capture screenshot of the extension-origin print preview before afterprint closes it.
-  await printPage.screenshot({ path: '/tmp/export-runner-print-preview.png', fullPage: true });
+  await printPage.screenshot({
+    path: test.info().outputPath('export-runner-print-preview.png'),
+    fullPage: true,
+  });
 
   // Trigger afterprint and verify runner cleans up and closes itself.
   await printPage.evaluate(() => window.dispatchEvent(new Event('afterprint')));

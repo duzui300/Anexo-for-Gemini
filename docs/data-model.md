@@ -2,12 +2,14 @@
 
 ## Storage keys
 
-| Key                         | Contents                                                          |
-| --------------------------- | ----------------------------------------------------------------- |
-| `anexo:db`                  | Single user database document                                     |
-| `anexo:backup:<timestamp>`  | Raw documents preserved before recovery, import, or reset (max 3) |
-| `anexo:sessionKey`          | Session-only AI key when the user chooses that storage mode       |
-| `anexo-secrets` (IndexedDB) | AI keys stored by the extension origin, not chrome.storage        |
+| Key                               | Contents                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| `anexo:db`                        | Single user database document (`chrome.storage.local`)                    |
+| `anexo:gemini-conversation-cache` | Per-account conversation title cache, up to 500/account (`storage.local`) |
+| `anexo:backup:<timestamp>`        | Raw documents preserved before recovery, import, or reset (max 3)         |
+| `anexo:tabState:<tabId>`          | Ephemeral per-tab pending folder/jump state (`chrome.storage.session`)    |
+| `anexo:sessionKey`                | Session-only AI key when the user chooses that storage mode               |
+| `anexo-secrets` (IndexedDB)       | AI keys stored by the extension origin, not `chrome.storage`              |
 
 No user data or secrets in `chrome.storage.sync`.
 
@@ -35,9 +37,10 @@ type AnexoDb = {
 - `Prompt`: `{ id, label, content, source, sourceMessageId?, createdAt, updatedAt }`
 - `InstalledPack`: `{ id, name, slug, version, installedAt }`
 
-Conversation ids are Gemini path ids (`/app/<id>`). Message ids are `<containerId>:user` or
-`<containerId>:assistant` when Gemini renders a turn container, with the rendered
-`message-content` element id as the assistant fallback.
+Conversation ids are Gemini path ids (`/app/<id>`, `/gem/<gemId>/<id>`, or `/share/<id>`). Message
+ids are `<containerId>:user` or `<containerId>:assistant` when Gemini renders a turn container, with
+`data-message-id` / `data-turn-id` / `data-ve-uid`, the rendered `message-content` element id, or
+deterministic positional `turn-<index>:user|assistant` as fallbacks.
 
 There are no tier, plan, quota, or usage-counter fields anywhere.
 

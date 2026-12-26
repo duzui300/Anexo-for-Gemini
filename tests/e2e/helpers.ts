@@ -13,6 +13,7 @@ export interface CachedConversationRecord {
   id: string;
   title: string;
   lastSeen: number;
+  lastActiveAt?: number;
   account?: string;
   routeKind?: string;
   gemId?: string;
@@ -416,14 +417,6 @@ export async function ensureByokProvider(
   await options.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(options.locator('.ax-badge').filter({ hasText: 'Saved' })).toBeVisible();
   await options.close();
-}
-
-export async function setProviderModel(
-  context: BrowserContext,
-  _id: string,
-  model: string,
-): Promise<void> {
-  await ensureByokProvider(context, { model });
 }
 
 export async function lastMockRequest(): Promise<Record<string, unknown>> {

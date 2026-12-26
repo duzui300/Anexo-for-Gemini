@@ -10,14 +10,15 @@ client and no auth bridge.
 
 ## Entrypoints
 
-| Entrypoint                 | Purpose                                                                   |
-| -------------------------- | ------------------------------------------------------------------------- |
-| `background.ts`            | Database single writer, AI transport, commands, first-install welcome tab |
-| `gemini.content/index.tsx` | Content bootstrap: lifecycle, SPA watchers, theme sync, surface mounting  |
-| `popup`                    | Quick feature toggles, Command Center shortcut, AI status                 |
-| `welcome`                  | Three-step onboarding                                                     |
-| `options`                  | AI provider settings and the only API-key input                           |
-| `lab`                      | Internal UI gallery, not linked from production UI                        |
+| Entrypoint                 | Purpose                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------- |
+| `background.ts`            | Database single writer, AI transport, export jobs, tab state, commands, welcome |
+| `gemini.content/index.tsx` | Content bootstrap: lifecycle, SPA watchers, theme sync, surface mounting        |
+| `export-runner`            | Isolated extension-origin page for content-script downloads and Print-to-PDF    |
+| `popup`                    | Quick feature toggles, Command Center shortcut, AI status                       |
+| `welcome`                  | Three-step onboarding                                                           |
+| `options`                  | AI provider settings and the only API-key input                                 |
+| `lab`                      | Internal UI gallery, stripped from production builds by `wxt.config.ts`         |
 
 The content script matches `https://gemini.google.com/*` at `document_start` in the top frame
 only. The E2E build only pre-grants the local mock provider origin; Playwright serves the fixture
@@ -26,6 +27,7 @@ at the Gemini origin.
 ## Module boundaries
 
 ```
+src/app/       Injected surfaces (sidebar, right rail, overlay), lifecycle, jump, note highlights
 src/gemini/    Gemini selectors, navigation, composer, page context, DOM-backed conversation adapter
 src/data/      Schema, defaults, migrations, commands, background writer, repository
 src/domain/    Pure logic: folder tree, buckets, message refs, session board, exports
@@ -62,9 +64,13 @@ shared constructed `CSSStyleSheet` instead of parsing three copies of the styles
 
 ## Gemini adapter
 
-- The conversation id comes from the pathname `/app/<id>`; `/app` and `/app/` are new chats.
-- History is scraped from unique `/app/<id>` anchors inside `bard-sidenav`, plus the open
-  conversation. Search filters those loaded titles and cannot reach off-screen chats.
+- The conversation id comes from the pathname `/app/<id>`, `/u/<n>/app/<id>`, `/b/<n>/app/<id>`,
+  `/gem/<gemId>/<id>`, or `/share/<id>`; `/app` and `/app/` are new chats.
+- History is scraped from unique conversation rows (`jslog` / `data-conversation-id`, with
+  `/app/<id>` and `/gem/...` anchors as fallback) inside `bard-sidenav`, merged with the open
+  conversation and Anexo's per-account local cache (`anexo:gemini-conversation-cache`). Search
+  filters those loaded titles plus local folder paths, note text/anchors, and bookmark previews; it
+  cannot reach unrendered Gemini message bodies.
 - `getConversation` returns a detail only for the conversation currently in the URL. Export,
   Side Chat context, follow-ups, and the minimap use that detail or the rendered turns.
 - `patchConversation` and `deleteConversation` are no-ops. `hasNativeConversationActions()` always
@@ -78,8 +84,12 @@ shared constructed `CSSStyleSheet` instead of parsing three copies of the styles
 Typed runtime messages and ports:
 
 - `db:snapshot`, `db:command` — content reads and semantic mutations; background is the sole writer.
-- `anexo-ai` port — content sends semantic AI requests (`optimizer`, `sideChat`, `followups`) and
-  cancel messages; background streams `delta`, `done`, and `error` events.
+- `anexo-ai` port — content sends semantic AI requests (`optimizer`, `sideChat`, `followups`,
+  `sessionAgent`) and cancel messages; background streams `delta`, `done`, and `error` events.
+- `export:download`, `export:print`, `export:claim` — isolated extension-origin export job handoff
+  between content scripts, background, and `export-runner.html`.
+- `tabSession:*` — ephemeral per-tab pending folder assignment and pending message jump state in
+  `chrome.storage.session`.
 - `ai:test`, `ui:openCommandCenter`, `ui:openOptions` — connection checks and cross-context
   navigation.
 

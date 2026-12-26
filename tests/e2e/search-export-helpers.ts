@@ -9,16 +9,6 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { extensionId } from './helpers';
 
-export interface SeededConversationRecord {
-  id: string;
-  title: string;
-  lastSeen: number;
-  lastActiveAt?: number;
-  account?: string;
-  routeKind?: string;
-  gemId?: string;
-}
-
 export interface RecencyBucketTimestamps {
   today: number;
   yesterday: number;
@@ -77,32 +67,6 @@ export function buildRecencyBucketTimestamps(now = Date.now()): RecencyBucketTim
 }
 
 /**
- * Seed `anexo:gemini-conversation-cache` including `lastActiveAt` timestamps
- * used by `cachedConversationSummaries()` to populate recency buckets.
- */
-export async function seedConversationCacheWithActivity(
-  context: BrowserContext,
-  records: Record<string, SeededConversationRecord>,
-): Promise<void> {
-  const [worker] = context.serviceWorkers();
-  expect(worker).toBeDefined();
-  await worker!.evaluate(async (entries) => {
-    const api = (
-      globalThis as unknown as {
-        chrome: {
-          storage: {
-            local: {
-              set: (items: Record<string, unknown>) => Promise<void>;
-            };
-          };
-        };
-      }
-    ).chrome;
-    await api.storage.local.set({ 'anexo:gemini-conversation-cache': entries });
-  }, records);
-}
-
-/**
  * Stub `window.print` on extension-origin pages (including `export-runner.html`)
  * so Print-to-PDF tests never open a blocking native print dialog in Chromium/Xvfb.
  */
@@ -125,30 +89,33 @@ export async function installExtensionPrintSpy(context: BrowserContext): Promise
 
 /**
  * Trigger an export routed through the extension-origin `export-runner.html`,
- * save and read the downloaded file, and verify the runner tab closes itself.
+ * read the downloaded file (optionally saving it to `workDir/localFileName`),
+ * and verify the runner tab closes itself.
  */
 export async function waitForRunnerDownload(
   context: BrowserContext,
   trigger: () => Promise<void>,
-  workDir: string,
-  localFileName: string,
+  workDir?: string,
+  localFileName?: string,
 ): Promise<RunnerDownloadResult> {
   const id = extensionId(context);
   let capturedPage: Page | null = null;
   let capturedUrl = '';
+  let onPage: ((newPage: Page) => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   const downloadPromise = new Promise<Download>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      context.off('page', onPage);
+    timer = setTimeout(() => {
+      if (onPage) context.off('page', onPage);
       reject(new Error('Timed out waiting for extension-origin export download'));
     }, 15_000);
 
-    const onPage = (newPage: Page) => {
+    onPage = (newPage: Page) => {
       capturedPage = newPage;
       capturedUrl = newPage.url();
       newPage.once('download', (dl) => {
-        clearTimeout(timer);
-        context.off('page', onPage);
+        if (timer) clearTimeout(timer);
+        if (onPage) context.off('page', onPage);
         resolve(dl);
       });
     };
@@ -156,15 +123,29 @@ export async function waitForRunnerDownload(
     context.on('page', onPage);
   });
 
-  await trigger();
+  try {
+    await trigger();
+  } catch (error) {
+    if (timer) clearTimeout(timer);
+    if (onPage) context.off('page', onPage);
+    throw error;
+  }
+
   const download = await downloadPromise;
   const runnerPage = capturedPage!;
   const runnerUrl = capturedUrl || runnerPage.url();
   expect(runnerUrl).toMatch(new RegExp(`^chrome-extension://${id}/export-runner\\.html`));
 
-  const outputPath = join(workDir, localFileName);
-  await download.saveAs(outputPath);
-  const content = await readFile(outputPath, 'utf8');
+  let content: string;
+  if (workDir && localFileName) {
+    const outputPath = join(workDir, localFileName);
+    await download.saveAs(outputPath);
+    content = await readFile(outputPath, 'utf8');
+  } else {
+    const downloadPath = await download.path();
+    expect(downloadPath).toBeTruthy();
+    content = await readFile(downloadPath!, 'utf8');
+  }
 
   // Verify the extension-origin export runner tab closes itself after dispatching the download.
   await expect.poll(() => runnerPage.isClosed(), { timeout: 5_000 }).toBe(true);
