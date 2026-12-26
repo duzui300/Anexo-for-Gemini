@@ -11,17 +11,7 @@ import { useDbStore } from '@/stores/db-store';
 import { showUndoToast } from '@/stores/toast-store';
 import { useUiStore, type NoteTarget } from '@/stores/ui-store';
 import { jumpToMessage } from './jump';
-
-const PENDING_JUMP = 'anexo:pendingJump';
-
-interface PendingJump {
-  conversationId: string;
-  messageId?: string | null;
-  messageIndex: number;
-  preview: string;
-  role?: string | null;
-  passageAnchor?: boolean;
-}
+import { setPendingJump } from './pending-jump';
 
 function preview(text: string, length = 160): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, length);
@@ -206,17 +196,14 @@ export function NotesPanel() {
       });
       return;
     }
-    sessionStorage.setItem(
-      PENDING_JUMP,
-      JSON.stringify({
-        conversationId: note.conversationId,
-        messageId: note.messageId,
-        messageIndex: note.messageIndex,
-        preview: anchor,
-        role: note.role,
-        ...(passageAnchor ? { passageAnchor: true } : {}),
-      } satisfies PendingJump),
-    );
+    await setPendingJump({
+      conversationId: note.conversationId,
+      messageId: note.messageId,
+      messageIndex: note.messageIndex,
+      preview: anchor.slice(0, 2_000),
+      role: note.role,
+      ...(passageAnchor ? { passageAnchor: true } : {}),
+    });
     const cachedRoute = await cachedConversationRoute(note.conversationId);
     window.location.assign(
       buildConversationUrlForAccount(note.conversationId, cachedRoute?.account, cachedRoute),

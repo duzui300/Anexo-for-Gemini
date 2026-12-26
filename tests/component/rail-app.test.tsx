@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createDefaultDb } from '@/data/defaults';
 import type { Settings, UiSettings } from '@/data/schema';
 import type { ConversationDetail } from '@/types/conversation';
+import type { PendingJumpPayload } from '@/types/messages';
 
 const mocks = vi.hoisted(() => ({
   conversationId: 'conv-1' as string | null,
@@ -11,6 +12,11 @@ const mocks = vi.hoisted(() => ({
   updateSettings: vi.fn(async (_patch: { ui?: Partial<UiSettings> }) => undefined),
   dispatchAndCommit: vi.fn(async () => ({})),
   jumpToMessage: vi.fn(async () => true),
+  peekPendingJump: vi.fn(async (): Promise<PendingJumpPayload | null> => null),
+  takePendingJump: vi.fn(
+    async (_conversationId: string): Promise<PendingJumpPayload | null> => null,
+  ),
+  clearPendingJump: vi.fn(async () => undefined),
   exportOpenConversation: vi.fn(async () => ({ ok: true, format: 'md' })),
 }));
 
@@ -37,6 +43,12 @@ vi.mock('@/stores/actions', () => ({
 
 vi.mock('@/app/rail/jump', () => ({
   jumpToMessage: mocks.jumpToMessage,
+}));
+
+vi.mock('@/app/rail/pending-jump', () => ({
+  peekPendingJump: mocks.peekPendingJump,
+  takePendingJump: mocks.takePendingJump,
+  clearPendingJump: mocks.clearPendingJump,
 }));
 
 vi.mock('@/features/export/open-chat-export', () => ({
@@ -76,7 +88,6 @@ function dispatchPointerDown(target: EventTarget, button = 0): void {
 }
 
 beforeEach(() => {
-  sessionStorage.clear();
   mocks.conversationId = 'conv-1';
   mocks.detail = {
     id: 'conv-1',
@@ -90,6 +101,12 @@ beforeEach(() => {
   };
   mocks.useConversationDetail.mockClear();
   mocks.jumpToMessage.mockClear();
+  mocks.peekPendingJump.mockReset();
+  mocks.peekPendingJump.mockResolvedValue(null);
+  mocks.takePendingJump.mockReset();
+  mocks.takePendingJump.mockResolvedValue(null);
+  mocks.clearPendingJump.mockReset();
+  mocks.clearPendingJump.mockResolvedValue(undefined);
   mocks.dispatchAndCommit.mockClear();
   mocks.exportOpenConversation.mockReset();
   mocks.exportOpenConversation.mockResolvedValue({ ok: true, format: 'md' });
@@ -112,7 +129,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  sessionStorage.clear();
   document.body.innerHTML = '';
   vi.clearAllMocks();
 });
@@ -232,28 +248,45 @@ describe('RailApp shell behavior', () => {
     expect(mocks.updateSettings).toHaveBeenCalledWith({ ui: { railOpen: false } });
   });
 
-  it('replays sessionStorage anexo:pendingJump into jumpToMessage when conversation loads', async () => {
+  it('gates useConversationDetail until async pending-jump peek resolves, then consumes and jumps', async () => {
     const host = document.createElement('div');
     document.body.append(host);
 
-    sessionStorage.setItem(
-      'anexo:pendingJump',
-      JSON.stringify({
-        conversationId: 'conv-1',
-        messageId: 'm2',
-        messageIndex: 1,
-        preview: 'Answer 1',
-        role: 'assistant',
-      }),
+    const pendingJump: PendingJumpPayload = {
+      conversationId: 'conv-1',
+      messageId: 'm2',
+      messageIndex: 1,
+      preview: 'Answer 1',
+      role: 'assistant',
+    };
+
+    let resolvePeek!: (value: PendingJumpPayload | null) => void;
+    mocks.peekPendingJump.mockImplementationOnce(
+      () =>
+        new Promise<PendingJumpPayload | null>((resolve) => {
+          resolvePeek = resolve;
+        }),
     );
+    mocks.takePendingJump.mockResolvedValueOnce(pendingJump);
 
     seedRail({ railOpen: false, railTab: 'minimap' });
     render(<RailApp host={host} />);
 
-    // Even when railOpen is false, pending jump enables conversation detail fetching
-    expect(mocks.useConversationDetail).toHaveBeenCalledWith('conv-1', true);
+    // Before peek resolves, detail fetching remains gated while rail is closed.
+    expect(mocks.useConversationDetail).toHaveBeenCalledWith('conv-1', false);
+    expect(mocks.jumpToMessage).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolvePeek(pendingJump);
+    });
+
+    // Even when railOpen is false, matching pending jump enables conversation detail fetching.
+    await waitFor(() => {
+      expect(mocks.useConversationDetail).toHaveBeenCalledWith('conv-1', true);
+    });
 
     await waitFor(() => {
+      expect(mocks.takePendingJump).toHaveBeenCalledWith('conv-1');
       expect(mocks.jumpToMessage).toHaveBeenCalledWith({
         messageId: 'm2',
         index: 1,
@@ -262,36 +295,31 @@ describe('RailApp shell behavior', () => {
         role: 'assistant',
       });
     });
-    expect(sessionStorage.getItem('anexo:pendingJump')).toBeNull();
   });
 
-  it('ignores pending jump for another conversation and removes malformed pending jump JSON', () => {
+  it('clears mismatched pending jump once another conversation loads without fetching details', async () => {
     const host = document.createElement('div');
     document.body.append(host);
 
-    sessionStorage.setItem(
-      'anexo:pendingJump',
-      JSON.stringify({
-        conversationId: 'conv-other',
-        messageId: 'm9',
-        messageIndex: 4,
-        preview: 'Other chat',
-        role: 'user',
-      }),
-    );
+    mocks.peekPendingJump.mockResolvedValueOnce({
+      conversationId: 'conv-other',
+      messageId: 'm9',
+      messageIndex: 4,
+      preview: 'Other chat',
+      role: 'user',
+    });
 
     seedRail({ railOpen: false, railTab: 'minimap' });
-    const { unmount } = render(<RailApp host={host} />);
-
-    expect(mocks.jumpToMessage).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem('anexo:pendingJump')).not.toBeNull();
-    unmount();
-
-    // Malformed JSON is cleaned up safely
-    sessionStorage.setItem('anexo:pendingJump', '{invalid-json');
     render(<RailApp host={host} />);
+
+    await waitFor(() => {
+      expect(mocks.clearPendingJump).toHaveBeenCalledTimes(1);
+    });
+
+    expect(mocks.useConversationDetail).toHaveBeenCalledWith('conv-1', false);
+    expect(mocks.useConversationDetail).not.toHaveBeenCalledWith('conv-1', true);
+    expect(mocks.takePendingJump).not.toHaveBeenCalled();
     expect(mocks.jumpToMessage).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem('anexo:pendingJump')).toBeNull();
   });
 
   it('exports Markdown and HTML from the rail export menu and closes menu on outside click', async () => {

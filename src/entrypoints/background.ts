@@ -6,6 +6,34 @@ import { dispatchCommand, getDb, initDb } from '@/data/db-service';
 import { log } from '@/platform/logger';
 import { registerRequestHandler } from '@/platform/messaging';
 import { restrictSessionSecretAccess } from '@/platform/secrets';
+import {
+  clearPendingFolder,
+  clearPendingJump,
+  clearTabSessionState,
+  peekPendingFolder,
+  peekPendingJump,
+  setPendingFolder,
+  setPendingJump,
+  takePendingFolder,
+  takePendingJump,
+} from '@/platform/tab-session-state';
+import type { SenderInfo } from '@/types/messages';
+
+function requireGeminiTabId(sender: SenderInfo): number {
+  const runtimeId = browser.runtime.id;
+  if (runtimeId && sender.id !== runtimeId) {
+    throw new Error('Untrusted sender.');
+  }
+  const url = sender.url ?? '';
+  if (!url.startsWith('https://gemini.google.com/') || sender.frameId !== 0) {
+    throw new Error('Tab session state is only available to top-frame Gemini tabs.');
+  }
+  const tabId = sender.tab?.id;
+  if (typeof tabId !== 'number' || !Number.isInteger(tabId) || tabId < 0) {
+    throw new Error('Tab session state requires a valid sender tab id.');
+  }
+  return tabId;
+}
 
 function resetsDb(command: DbCommand | null | undefined, depth = 0): boolean {
   if (!command || typeof command !== 'object') return false;
@@ -100,7 +128,29 @@ export default defineBackground(() => {
         return true;
       case 'ui:openCommandCenter':
         return true;
+      case 'tabSession:setPendingFolder':
+        return setPendingFolder(requireGeminiTabId(sender), message.payload);
+      case 'tabSession:peekPendingFolder':
+        return peekPendingFolder(requireGeminiTabId(sender));
+      case 'tabSession:takePendingFolder':
+        return takePendingFolder(requireGeminiTabId(sender), message.conversationId);
+      case 'tabSession:clearPendingFolder':
+        return clearPendingFolder(requireGeminiTabId(sender));
+      case 'tabSession:setPendingJump':
+        return setPendingJump(requireGeminiTabId(sender), message.payload);
+      case 'tabSession:peekPendingJump':
+        return peekPendingJump(requireGeminiTabId(sender));
+      case 'tabSession:takePendingJump':
+        return takePendingJump(requireGeminiTabId(sender), message.conversationId);
+      case 'tabSession:clearPendingJump':
+        return clearPendingJump(requireGeminiTabId(sender));
     }
+  });
+
+  browser.tabs.onRemoved.addListener((tabId) => {
+    void clearTabSessionState(tabId).catch((error) =>
+      log.error('Failed to clear tab session state on tab removal', error),
+    );
   });
 
   browser.commands.onCommand.addListener(async (command) => {

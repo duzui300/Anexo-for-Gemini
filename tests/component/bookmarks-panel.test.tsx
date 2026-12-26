@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   dispatchAndCommit: vi.fn(async () => ({})),
   updateSettings: vi.fn(async () => undefined),
   jumpToMessage: vi.fn(async () => true),
+  setPendingJump: vi.fn(async () => undefined),
   cachedConversationRoute: vi.fn(async () => null as { account?: string | null } | null),
   buildConversationUrlForAccount: vi.fn((id: string, account?: string | null) =>
     account
@@ -32,6 +33,10 @@ vi.mock('@/stores/actions', () => ({
 
 vi.mock('@/app/rail/jump', () => ({
   jumpToMessage: mocks.jumpToMessage,
+}));
+
+vi.mock('@/app/rail/pending-jump', () => ({
+  setPendingJump: mocks.setPendingJump,
 }));
 
 vi.mock('@/gemini/conversation-cache', () => ({
@@ -80,7 +85,6 @@ function seedBookmarks(includeCurrent = true, includeOther = true) {
 let assignSpy: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  sessionStorage.clear();
   assignSpy = vi.fn();
   vi.stubGlobal('location', {
     ...window.location,
@@ -108,6 +112,8 @@ beforeEach(() => {
   mocks.dispatchAndCommit.mockResolvedValue({});
   mocks.updateSettings.mockClear();
   mocks.jumpToMessage.mockClear();
+  mocks.setPendingJump.mockReset();
+  mocks.setPendingJump.mockResolvedValue(undefined);
   mocks.cachedConversationRoute.mockReset();
   mocks.cachedConversationRoute.mockResolvedValue(null);
   mocks.buildConversationUrlForAccount.mockClear();
@@ -116,7 +122,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  sessionStorage.clear();
   vi.clearAllMocks();
 });
 
@@ -144,7 +149,7 @@ describe('BookmarksPanel', () => {
     expect(screen.getByText(new RegExp(t('rail.untitled')))).toBeInTheDocument();
   });
 
-  it('stores anexo:pendingJump and navigates via window.location.assign for cross-chat bookmarks', async () => {
+  it('stores pending jump via runtime messaging and navigates via window.location.assign for cross-chat bookmarks', async () => {
     mocks.cachedConversationRoute.mockResolvedValueOnce({ account: '2' });
 
     render(<BookmarksPanel />);
@@ -155,9 +160,7 @@ describe('BookmarksPanel', () => {
       expect(assignSpy).toHaveBeenCalledWith('https://gemini.google.com/u/2/app/conv-b');
     });
 
-    const raw = sessionStorage.getItem('anexo:pendingJump');
-    expect(raw).not.toBeNull();
-    expect(JSON.parse(raw!)).toEqual({
+    expect(mocks.setPendingJump).toHaveBeenCalledWith({
       conversationId: 'conv-b',
       messageId: 'm9',
       messageIndex: 4,

@@ -7,6 +7,14 @@ const REQUEST_TYPES = new Set<RuntimeRequest['type']>([
   'ui:openCommandCenter',
   'ui:openOptions',
   'ai:test',
+  'tabSession:setPendingFolder',
+  'tabSession:peekPendingFolder',
+  'tabSession:takePendingFolder',
+  'tabSession:clearPendingFolder',
+  'tabSession:setPendingJump',
+  'tabSession:peekPendingJump',
+  'tabSession:takePendingJump',
+  'tabSession:clearPendingJump',
 ]);
 
 export function isRuntimeRequest(value: unknown): value is RuntimeRequest {

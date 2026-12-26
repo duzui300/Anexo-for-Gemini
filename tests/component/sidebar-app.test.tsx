@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SidebarApp } from '@/app/sidebar/App';
 import { createDefaultDb } from '@/data/defaults';
 import { t } from '@/i18n';
@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   conversationId: null as string | null,
   pendingFolder: null as string | null,
   dispatchAndCommit: vi.fn(async () => undefined),
-  takePendingFolderAssignment: vi.fn((_id: string) => {
+  takePendingFolderAssignment: vi.fn(async (_id: string) => {
     const value = mocks.pendingFolder;
     mocks.pendingFolder = null;
     return value;
@@ -385,10 +385,12 @@ describe('SidebarApp', () => {
     rerender(<SidebarApp host={host} />);
 
     expect(mocks.takePendingFolderAssignment).toHaveBeenCalledWith('conv-new');
-    expect(mocks.dispatchAndCommit).toHaveBeenCalledWith({
-      kind: 'conversation/move',
-      conversationId: 'conv-new',
-      folderId: 'f1',
+    await waitFor(() => {
+      expect(mocks.dispatchAndCommit).toHaveBeenCalledWith({
+        kind: 'conversation/move',
+        conversationId: 'conv-new',
+        folderId: 'f1',
+      });
     });
 
     mocks.dispatchAndCommit.mockClear();
@@ -396,7 +398,7 @@ describe('SidebarApp', () => {
     // Invalid folder id -> ignored
     mocks.conversationId = 'conv-missing-folder';
     mocks.pendingFolder = 'non-existent';
-    act(() => {
+    await act(async () => {
       for (const listener of mocks.locationListeners) listener();
     });
     expect(mocks.dispatchAndCommit).not.toHaveBeenCalled();
@@ -410,7 +412,7 @@ describe('SidebarApp', () => {
     });
     mocks.conversationId = 'conv-assigned';
     mocks.pendingFolder = 'f1';
-    act(() => {
+    await act(async () => {
       for (const listener of mocks.locationListeners) listener();
     });
     expect(mocks.dispatchAndCommit).not.toHaveBeenCalled();

@@ -143,24 +143,31 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
 
   useEffect(() => {
     if (!hydrated) return;
+    let cancelled = false;
 
-    const assignPendingFolder = () => {
+    const assignPendingFolder = async () => {
       // Read the URL and the folder table at event time instead of from a
       // render snapshot. A pending record can outlive a stale render, and
       // reading them here keeps this subscription stable across DB writes.
       const conversationId = getConversationId();
       if (!conversationId) return;
-      const folderId = takePendingFolderAssignment(conversationId);
-      if (!folderId) return;
+      const folderId = await takePendingFolderAssignment(conversationId);
+      if (cancelled || !folderId) return;
       const db = useDbStore.getState().db;
       if (db.conversationFolders[conversationId] || !db.folders[folderId]) return;
-      void dispatchAndCommit({ kind: 'conversation/move', conversationId, folderId }).catch(
+      await dispatchAndCommit({ kind: 'conversation/move', conversationId, folderId }).catch(
         () => {},
       );
     };
 
-    assignPendingFolder();
-    return onLocationChange(assignPendingFolder);
+    void assignPendingFolder();
+    const unsubscribe = onLocationChange(() => {
+      void assignPendingFolder();
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [hydrated]);
 
   useEffect(() => {

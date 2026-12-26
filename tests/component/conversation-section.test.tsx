@@ -29,8 +29,9 @@ const mocks = vi.hoisted(() => ({
     ok: true,
     format: 'md',
   })),
-  rememberFolderForNewChat: vi.fn(),
-  clearPendingFolderForNewChat: vi.fn(),
+  rememberFolderForNewChat: vi.fn(async (): Promise<void> => {}),
+  clearPendingFolderForNewChat: vi.fn(async (): Promise<void> => {}),
+  locationAssign: vi.fn(),
   observerCallback: null as ((entries: IntersectionObserverEntry[]) => void) | null,
   observerDisconnect: vi.fn(),
 }));
@@ -156,9 +157,16 @@ beforeEach(() => {
   mocks.dispatchAndCommit.mockClear();
   mocks.exportOpenConversation.mockReset();
   mocks.exportOpenConversation.mockResolvedValue({ ok: true, format: 'md' });
-  mocks.rememberFolderForNewChat.mockClear();
-  mocks.clearPendingFolderForNewChat.mockClear();
+  mocks.rememberFolderForNewChat.mockReset();
+  mocks.rememberFolderForNewChat.mockResolvedValue(undefined);
+  mocks.clearPendingFolderForNewChat.mockReset();
+  mocks.clearPendingFolderForNewChat.mockResolvedValue(undefined);
+  mocks.locationAssign.mockClear();
 
+  vi.stubGlobal('location', {
+    ...window.location,
+    assign: mocks.locationAssign,
+  });
   vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
   Object.defineProperty(window, 'innerWidth', { value: 1280, configurable: true });
   Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
@@ -351,17 +359,32 @@ describe('ConversationSection', () => {
       container: mount,
     });
 
-    // New chat link in a folder records pending folder
+    // New chat link in a folder records pending folder and awaits persistence before navigating
+    let resolvePersist!: () => void;
+    mocks.rememberFolderForNewChat.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolvePersist = resolve;
+        }),
+    );
     const newChatLink = axRoot.querySelector(
       `a[aria-label="${t('sidebar.newChat')}"]`,
     ) as HTMLAnchorElement;
     fireEvent.click(newChatLink);
     expect(mocks.rememberFolderForNewChat).toHaveBeenCalledWith('f1', ['c1', 'c2'], 'c1');
+    expect(mocks.locationAssign).not.toHaveBeenCalled();
+    await act(async () => {
+      resolvePersist();
+    });
+    expect(mocks.locationAssign).toHaveBeenCalledTimes(1);
 
-    // New chat link in 'all' clears pending folder
+    // New chat link in 'all' clears pending folder before navigating
     rerender(<ConversationSection {...baseProps({ selected: 'all' })} />);
-    fireEvent.click(newChatLink);
+    await act(async () => {
+      fireEvent.click(newChatLink);
+    });
     expect(mocks.clearPendingFolderForNewChat).toHaveBeenCalledTimes(1);
+    expect(mocks.locationAssign).toHaveBeenCalledTimes(2);
 
     // Open menu on c1 near bottom of viewport -> portals to .ax-root and flips above
     const menuButtons = axRoot.querySelectorAll<HTMLButtonElement>('.ax-conv-row__menu-btn');

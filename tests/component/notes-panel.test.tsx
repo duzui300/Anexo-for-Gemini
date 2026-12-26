@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   detail: null as ConversationDetail | null,
   dispatchAndCommit: vi.fn(async () => ({})),
   jumpToMessage: vi.fn(async () => true),
+  setPendingJump: vi.fn(async () => undefined),
   cachedConversationRoute: vi.fn(async () => null as { account?: string | null } | null),
   buildConversationUrlForAccount: vi.fn((id: string, account?: string | null) =>
     account
@@ -30,6 +31,10 @@ vi.mock('@/stores/actions', () => ({
 
 vi.mock('@/app/rail/jump', () => ({
   jumpToMessage: mocks.jumpToMessage,
+}));
+
+vi.mock('@/app/rail/pending-jump', () => ({
+  setPendingJump: mocks.setPendingJump,
 }));
 
 vi.mock('@/gemini/conversation-cache', () => ({
@@ -84,7 +89,6 @@ function seedNotes(includeCurrent = true, includeOther = true) {
 let assignSpy: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  sessionStorage.clear();
   assignSpy = vi.fn();
   vi.stubGlobal('location', {
     ...window.location,
@@ -111,6 +115,8 @@ beforeEach(() => {
   mocks.dispatchAndCommit.mockReset();
   mocks.dispatchAndCommit.mockResolvedValue({});
   mocks.jumpToMessage.mockClear();
+  mocks.setPendingJump.mockReset();
+  mocks.setPendingJump.mockResolvedValue(undefined);
   mocks.cachedConversationRoute.mockReset();
   mocks.cachedConversationRoute.mockResolvedValue(null);
   mocks.buildConversationUrlForAccount.mockClear();
@@ -119,7 +125,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  sessionStorage.clear();
   vi.clearAllMocks();
 });
 
@@ -269,7 +274,7 @@ describe('NotesPanel', () => {
     await waitFor(() => {
       expect(assignSpy).toHaveBeenCalledWith('https://gemini.google.com/u/1/app/conv-b');
     });
-    expect(JSON.parse(sessionStorage.getItem('anexo:pendingJump')!)).toEqual({
+    expect(mocks.setPendingJump).toHaveBeenCalledWith({
       conversationId: 'conv-b',
       messageId: 'm8',
       messageIndex: 3,
