@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import { getSurfaceShadowRoot } from '@/app/surface-host';
+import { isTrustedUserEvent } from './trusted-events';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -206,6 +207,7 @@ function handleFocusIn(event: FocusEvent): void {
 }
 
 function handleCaptureKeyDown(event: KeyboardEvent): void {
+  if (!isTrustedUserEvent(event)) return;
   if (event.isComposing) return;
   const top = topLayer();
   if (!top || !top.trapFocus) return;
@@ -252,6 +254,7 @@ function handleCaptureKeyDown(event: KeyboardEvent): void {
 }
 
 function handleBubbleKeyDown(event: KeyboardEvent): void {
+  if (!isTrustedUserEvent(event)) return;
   if (event.isComposing || event.defaultPrevented || event.key !== 'Escape') return;
   const top = topLayer();
   if (!top || top.trapFocus) return;

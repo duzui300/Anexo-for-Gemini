@@ -46,6 +46,7 @@ import { updateSettings } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { showToast } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
+import { isTrustedUserEvent } from '@/ui/trusted-events';
 import { useDialogFocus } from '@/ui/use-dialog-focus';
 import { MATCH_SOURCE_KEYS } from '../sidebar/ConversationSection';
 
@@ -568,6 +569,7 @@ export function CommandPaletteShortcut() {
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (!isTrustedUserEvent(event)) return;
       if (event.defaultPrevented || event.repeat) return;
       if (!(event.ctrlKey || event.metaKey) || !event.shiftKey) return;
       if (event.key.toLowerCase() !== 'k') return;

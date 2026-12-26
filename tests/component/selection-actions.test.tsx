@@ -4,6 +4,9 @@ import { SelectionActions } from '@/app/overlay/SelectionActions';
 import type { ConversationDetail } from '@/types/conversation';
 import { useUiStore } from '@/stores/ui-store';
 import {
+  dispatchTrustedKeyDown,
+  dispatchTrustedKeyUp,
+  dispatchTrustedPointerUp,
   mountMessageFixture,
   resetDomFixtures,
   resetOverlayStores,
@@ -190,13 +193,23 @@ describe('SelectionActions', () => {
     const bubbleSpy = vi.fn();
     document.addEventListener('keydown', bubbleSpy);
 
-    const escapeEvent = new KeyboardEvent('keydown', {
+    // Untrusted Escape does not dismiss toolbar or call preventDefault.
+    const untrustedEscape = new KeyboardEvent('keydown', {
       key: 'Escape',
       bubbles: true,
       cancelable: true,
     });
     act(() => {
-      document.dispatchEvent(escapeEvent);
+      document.dispatchEvent(untrustedEscape);
+    });
+    expect(untrustedEscape.defaultPrevented).toBe(false);
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeInTheDocument();
+    bubbleSpy.mockClear();
+
+    const escapeEvent = dispatchTrustedKeyDown(document, {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
     });
 
     expect(escapeEvent.defaultPrevented).toBe(true);
@@ -205,6 +218,41 @@ describe('SelectionActions', () => {
     expect(window.getSelection()?.rangeCount).toBe(0);
 
     document.removeEventListener('keydown', bubbleSpy);
+  });
+
+  it('ignores untrusted pointerup and keyup events while responding to trusted ones', () => {
+    const assistant = mountMessageFixture({
+      containerId: 'turn-1',
+      role: 'assistant',
+      text: 'Trusted selection toolbar trigger',
+    });
+    selectTextInNode(assistant.textNode, 0, 17, { left: 200, top: 180, width: 120, height: 20 });
+    vi.runAllTimers();
+    render(<SelectionActions />);
+
+    act(() => {
+      document.dispatchEvent(new Event('pointerup', { bubbles: true }));
+      document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }));
+      vi.advanceTimersByTime(120);
+    });
+    expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).not.toBeInTheDocument();
+
+    act(() => {
+      dispatchTrustedPointerUp(document);
+      vi.advanceTimersByTime(120);
+    });
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(new Event('scroll'));
+    });
+    expect(screen.queryByRole('toolbar', { name: 'Selection actions' })).not.toBeInTheDocument();
+
+    act(() => {
+      dispatchTrustedKeyUp(document, { key: 'Shift' });
+      vi.advanceTimersByTime(120);
+    });
+    expect(screen.getByRole('toolbar', { name: 'Selection actions' })).toBeInTheDocument();
   });
 
   it('executes Note, Save prompt, and Copy actions and respects feature flags', () => {
