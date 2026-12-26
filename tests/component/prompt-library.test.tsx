@@ -209,9 +209,11 @@ describe('PromptLibrary CRUD, pack detachment, undo, and insert', () => {
     expect(submitBtn).toBeEnabled();
     fireEvent.click(submitBtn);
 
-    await waitFor(() => expect(screen.getByText('Daily Standup')).toBeInTheDocument());
-    expect(labelInput).toHaveValue('');
-    expect(contentInput).toHaveValue('');
+    await waitFor(() => {
+      expect(screen.getByText('Daily Standup')).toBeInTheDocument();
+      expect(labelInput).toHaveValue('');
+      expect(contentInput).toHaveValue('');
+    });
 
     // Edit manual prompt and cancel
     const standupRow = screen.getByText('Daily Standup').closest('.ax-prompt-row') as HTMLElement;
@@ -241,8 +243,8 @@ describe('PromptLibrary CRUD, pack detachment, undo, and insert', () => {
     await waitFor(() => {
       expect(useDbStore.getState().db.prompts.packPrompt?.source).toBe('manual');
       expect(useDbStore.getState().db.prompts.packPrompt?.content).toBe('Customized pack content');
+      expect(screen.queryByText(t('prompts.packEditDetachHint'))).toBeNull();
     });
-    expect(screen.queryByText(t('prompts.packEditDetachHint'))).toBeNull();
   });
 
   it('deletes prompts with undo toast, resets active edit form, and manages focus', async () => {
@@ -275,12 +277,13 @@ describe('PromptLibrary CRUD, pack detachment, undo, and insert', () => {
     // Delete the prompt currently being edited -> resets form and focuses next row's insert button
     fireEvent.click(within(firstRow).getByRole('button', { name: t('common.delete') }));
 
-    await waitFor(() => expect(screen.queryByText('First Prompt')).toBeNull());
-    expect(screen.getByLabelText(t('prompts.label'))).toHaveValue('');
-
-    const secondRow = screen.getByText('Second Prompt').closest('.ax-prompt-row') as HTMLElement;
-    const secondInsertBtn = within(secondRow).getByRole('button', { name: t('prompts.insert') });
-    expect(document.activeElement).toBe(secondInsertBtn);
+    await waitFor(() => {
+      expect(screen.queryByText('First Prompt')).toBeNull();
+      expect(screen.getByLabelText(t('prompts.label'))).toHaveValue('');
+      const secondRow = screen.getByText('Second Prompt').closest('.ax-prompt-row') as HTMLElement;
+      const secondInsertBtn = within(secondRow).getByRole('button', { name: t('prompts.insert') });
+      expect(document.activeElement).toBe(secondInsertBtn);
+    });
 
     // Undo restores the deleted prompt
     const undoBtn = await screen.findByRole('button', { name: /Undo/i });
@@ -302,8 +305,12 @@ describe('PromptLibrary CRUD, pack detachment, undo, and insert', () => {
         { name: t('common.delete') },
       ),
     );
-    await waitFor(() => expect(screen.queryByText('Second Prompt')).toBeNull());
-    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: t('prompts.search') }));
+    await waitFor(() => {
+      expect(screen.queryByText('Second Prompt')).toBeNull();
+      expect(document.activeElement).toBe(
+        screen.getByRole('textbox', { name: t('prompts.search') }),
+      );
+    });
   });
 
   it('surfaces errors when save or remove fails', async () => {
@@ -567,15 +574,14 @@ describe('PromptLibrary export, non-pack import, starter packs, and pack removal
     fireEvent.click(installBtn);
     await waitFor(() => {
       expect(useDbStore.getState().db.installedPacks[starter.id]).toBeDefined();
+      const installedStarterBtn = within(
+        screen.getAllByText(starter.name)[1]!.closest('.ax-pack-card') as HTMLElement,
+      ).getByRole('button', { name: t('prompts.packInstalled') });
+      expect(installedStarterBtn).toBeDisabled();
+      expect(
+        screen.getByRole('tab', { name: new RegExp(t('prompts.tabPacks')) }),
+      ).toHaveTextContent('1');
     });
-
-    const installedStarterBtn = within(
-      screen.getAllByText(starter.name)[1]!.closest('.ax-pack-card') as HTMLElement,
-    ).getByRole('button', { name: t('prompts.packInstalled') });
-    expect(installedStarterBtn).toBeDisabled();
-    expect(screen.getByRole('tab', { name: new RegExp(t('prompts.tabPacks')) })).toHaveTextContent(
-      '1',
-    );
 
     // Start editing a prompt from the installed pack
     fireEvent.click(screen.getByRole('tab', { name: t('prompts.tabPrompts') }));
@@ -601,7 +607,9 @@ describe('PromptLibrary export, non-pack import, starter packs, and pack removal
 
     // Switch back to Prompts tab -> edit form was reset because edited prompt belonged to removed pack
     fireEvent.click(screen.getByRole('tab', { name: t('prompts.tabPrompts') }));
-    expect(screen.getByLabelText(t('prompts.label'))).toHaveValue('');
-    expect(screen.getByLabelText(t('prompts.content'))).toHaveValue('');
+    await waitFor(() => {
+      expect(screen.getByLabelText(t('prompts.label'))).toHaveValue('');
+      expect(screen.getByLabelText(t('prompts.content'))).toHaveValue('');
+    });
   });
 });

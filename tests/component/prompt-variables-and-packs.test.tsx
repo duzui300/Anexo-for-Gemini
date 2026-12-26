@@ -344,7 +344,7 @@ describe('PromptLibrary Packs tab and JSON importer', () => {
     });
 
     // Importer switches to Packs tab and displays the installed pack.
-    const qaHeading = screen.getByText('QA Pack');
+    const qaHeading = await screen.findByText('QA Pack');
     const qaCard = qaHeading.closest('.ax-pack-card') as HTMLElement;
     expect(qaCard).not.toBeNull();
     expect(within(qaCard).getByText('v2.0.0')).toBeInTheDocument();
