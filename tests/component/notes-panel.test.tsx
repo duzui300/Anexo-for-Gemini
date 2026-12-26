@@ -275,6 +275,7 @@ describe('NotesPanel', () => {
       messageIndex: 3,
       preview: 'Other chat anchor',
       role: 'assistant',
+      passageAnchor: true,
     });
 
     // Same-chat jump calls jumpToMessage
@@ -300,6 +301,7 @@ describe('NotesPanel', () => {
         total: 1,
         preview: 'First user prompt',
         role: 'user',
+        passageAnchor: true,
       });
     });
   });

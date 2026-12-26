@@ -71,6 +71,7 @@ function resolveNoteRange(note: Note, messageCount: number): Range | null {
     total: messageCount || note.messageIndex + 1,
     preview: anchorText,
     role: note.role,
+    passageAnchor: true,
   });
   if (hit) {
     const range = findRange(hit.element, anchorText);

@@ -1083,4 +1083,187 @@ describe('jumpToMessage', () => {
       expect(findRange(actionBar, 'Export to Docs')).toBeNull();
     });
   });
+
+  describe('block-aware findRange and passage-anchor resolution', () => {
+    it('matches formatted text across inline code, strong, em, links, adjacent punctuation, and syntax spans without synthetic spaces', () => {
+      document.body.innerHTML = `
+        <div id="formatted-root">
+          <p id="p-inline">Call <code>useEffect()</code>, check <a href="https://example.com">the docs</a>, and toggle <strong><em>strict</em></strong>-mode!</p>
+          <p id="p-spaces"><span>Alpha</span> <span>Beta</span>\n\t<span>Gamma</span></p>
+          <pre id="pre-code"><code><span class="kw">const</span> <span class="id">x</span><span class="op">=</span><span class="num">42</span><span class="p">;</span></code></pre>
+          <p id="p-br">Line one<br />Line two</p>
+          <ul>
+            <li id="li-1">First item</li>
+            <li id="li-2">Second item</li>
+          </ul>
+        </div>
+      `;
+
+      const root = document.getElementById('formatted-root')!;
+
+      const inlineRange = findRange(
+        root,
+        'Call useEffect(), check the docs, and toggle strict-mode!',
+      );
+      expect(inlineRange).not.toBeNull();
+      expect(inlineRange?.toString()).toBe(
+        'Call useEffect(), check the docs, and toggle strict-mode!',
+      );
+
+      const whitespaceNodeRange = findRange(root, 'Alpha Beta Gamma');
+      expect(whitespaceNodeRange).not.toBeNull();
+      expect(whitespaceNodeRange?.toString()).toBe('Alpha Beta\n\tGamma');
+
+      const syntaxRange = findRange(root, 'const x=42;');
+      expect(syntaxRange).not.toBeNull();
+      expect(syntaxRange?.toString()).toBe('const x=42;');
+
+      const brRange = findRange(root, 'Line one Line two');
+      expect(brRange).not.toBeNull();
+      expect(brRange?.startContainer.nodeValue).toContain('Line one');
+      expect(brRange?.endContainer.nodeValue).toContain('Line two');
+
+      const crossParagraphRange = findRange(root, 'strict-mode! Alpha Beta');
+      expect(crossParagraphRange).not.toBeNull();
+      expect(
+        document.getElementById('p-inline')!.contains(crossParagraphRange!.startContainer),
+      ).toBe(true);
+      expect(document.getElementById('p-spaces')!.contains(crossParagraphRange!.endContainer)).toBe(
+        true,
+      );
+
+      const crossListRange = findRange(root, 'First item Second item');
+      expect(crossListRange).not.toBeNull();
+      expect(document.getElementById('li-1')!.contains(crossListRange!.startContainer)).toBe(true);
+      expect(document.getElementById('li-2')!.contains(crossListRange!.endContainer)).toBe(true);
+    });
+
+    it('resolves short passage anchors (<= 24 chars) on Island UI positional turn IDs and scrolls to the containing block', async () => {
+      document.body.innerHTML = `
+        <declared-route-island-page>
+          <article>
+            <section>
+              <div data-test-id="user-query">
+                <div data-test-id="user-prompt-content"><p>How do I fix ERR_TIMEOUT?</p></div>
+              </div>
+              <div data-test-id="model-response">
+                <div class="markdown">
+                  <p id="p-turn1-intro">Here is the first explanation.</p>
+                  <p id="p-turn1-anchor">Handle <code>ERR_TIMEOUT</code> with exponential backoff.</p>
+                </div>
+              </div>
+            </section>
+            <section>
+              <div data-test-id="user-query">
+                <div data-test-id="user-prompt-content"><p>Another question</p></div>
+              </div>
+              <div data-test-id="model-response">
+                <div class="markdown">
+                  <p id="p-turn3-anchor">Another mention of <code>ERR_TIMEOUT</code> later in the thread.</p>
+                </div>
+              </div>
+            </section>
+          </article>
+        </declared-route-island-page>
+      `;
+
+      const responses = document.querySelectorAll<HTMLElement>('[data-test-id="model-response"]');
+      const turn1AnchorP = document.getElementById('p-turn1-anchor')!;
+      const turn3AnchorP = document.getElementById('p-turn3-anchor')!;
+      responses.forEach((el) => mockLayout(el, { height: 120 }));
+      mockLayout(turn1AnchorP, { top: 200, height: 28 });
+      mockLayout(turn3AnchorP, { top: 500, height: 28 });
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(makeRect(200, 20));
+
+      // Positional turn ID turn-1:assistant contains ERR_TIMEOUT -> verified directly and preserves text.
+      const hit = findTarget({
+        messageId: 'turn-1:assistant',
+        index: 1,
+        total: 4,
+        preview: 'ERR_TIMEOUT',
+        role: 'assistant',
+        passageAnchor: true,
+      });
+      expect(hit).toEqual({
+        element: responses[0],
+        text: 'err_timeout',
+      });
+
+      const ok = await jumpToMessage({
+        messageId: 'turn-1:assistant',
+        index: 1,
+        total: 4,
+        preview: 'ERR_TIMEOUT',
+        role: 'assistant',
+        passageAnchor: true,
+      });
+      expect(ok).toBe(true);
+      expect(turn1AnchorP.scrollIntoView).toHaveBeenCalledWith({
+        block: 'center',
+        behavior: 'smooth',
+      });
+      expect(turn1AnchorP.style.outline).toContain('2px solid');
+      expect(responses[0]!.style.outline).toBe('');
+
+      // Without passageAnchor, a short whole-message preview does NOT substring-match a long reply.
+      const nonAnchorHit = findTarget({
+        messageId: 'turn-1:assistant',
+        index: 1,
+        total: 4,
+        preview: 'ERR_TIMEOUT',
+        role: 'assistant',
+      });
+      expect(nonAnchorHit).toBeNull();
+    });
+
+    it('falls back to substring matching with role and proximity disambiguation for drifted short passage anchors', async () => {
+      renderIslandTurn('Prepended prompt', 'Prepended reply without the target symbol.');
+      renderIslandTurn(
+        'Short user mention of useMemo',
+        'First assistant reply mentioning useMemo inside a longer explanation.',
+      );
+      renderIslandTurn(
+        'Later question',
+        'Second assistant reply also mentioning useMemo inside another explanation.',
+      );
+
+      const responses = document.querySelectorAll<HTMLElement>('[data-test-id="model-response"]');
+      const paragraphs = document.querySelectorAll<HTMLElement>(
+        '[data-test-id="model-response"] .markdown p',
+      );
+      responses.forEach((el) => mockLayout(el, { height: 80 }));
+      paragraphs.forEach((el, i) => mockLayout(el, { top: 100 + i * 100, height: 24 }));
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(makeRect(300, 20));
+
+      // Positional turn-1:assistant drifted (no longer contains useMemo), so findByText
+      // disambiguates the two matching assistant replies by proximity and preserves text.
+      const hit = findTarget({
+        messageId: 'turn-1:assistant',
+        index: 5,
+        total: 6,
+        preview: 'useMemo',
+        role: 'assistant',
+        passageAnchor: true,
+      });
+      expect(hit).toEqual({
+        element: responses[2],
+        text: 'usememo',
+      });
+
+      const ok = await jumpToMessage({
+        messageId: 'turn-1:assistant',
+        index: 5,
+        total: 6,
+        preview: 'useMemo',
+        role: 'assistant',
+        passageAnchor: true,
+      });
+      expect(ok).toBe(true);
+      expect(paragraphs[2]!.scrollIntoView).toHaveBeenCalledWith({
+        block: 'center',
+        behavior: 'smooth',
+      });
+      expect(paragraphs[2]!.style.outline).toContain('2px solid');
+    });
+  });
 });

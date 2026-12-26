@@ -45,6 +45,7 @@ interface PendingJump {
   messageIndex: number;
   preview: string;
   role?: string | null;
+  passageAnchor?: boolean;
 }
 
 type RailTab = UiSettings['railTab'];
@@ -132,6 +133,7 @@ export function RailApp({ host }: { host: HTMLElement }) {
         total: visibleCount || pending.messageIndex + 1,
         preview: pending.preview,
         role: pending.role ?? null,
+        ...(pending.passageAnchor ? { passageAnchor: true } : {}),
       });
     } catch {
       sessionStorage.removeItem(PENDING_JUMP);
