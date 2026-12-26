@@ -177,26 +177,59 @@ test('applies staged Copilot plan on Apply and clears undo toast on receipt Undo
   // Dismiss the "Restored." toast and verify Ctrl+Z does not re-trigger a stale undo entry (v0.4.0 regression check).
   await toast.locator('.ax-toast__close').click();
   await expect(toast).toHaveCount(0);
+  await page.bringToFront();
   await board.locator('#ax-board-title').click();
-  const undoKeyPromise = page.evaluate(
-    () =>
-      new Promise<{ key: string; ctrlKey: boolean; defaultPrevented: boolean }>((resolve) => {
-        const handler = (event: KeyboardEvent) => {
-          if (event.key.toLowerCase() !== 'z' || !event.ctrlKey) return;
-          window.removeEventListener('keydown', handler);
-          const result = {
-            key: event.key.toLowerCase(),
-            ctrlKey: event.ctrlKey,
-            defaultPrevented: event.defaultPrevented,
-          };
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve(result)));
-        };
-        window.addEventListener('keydown', handler);
-      }),
-  );
-  await page.keyboard.press('Control+z');
-  const undoKey = await undoKeyPromise;
-  expect(undoKey).toEqual({ key: 'z', ctrlKey: true, defaultPrevented: false });
+  await page.evaluate(() => {
+    type ObservedUndoKey = { key: string; ctrlKey: boolean; defaultPrevented: boolean };
+    const win = window as Window & {
+      __anexoObservedUndoKey?: ObservedUndoKey | null;
+      __anexoUndoKeyCleanup?: () => void;
+    };
+    win.__anexoUndoKeyCleanup?.();
+    win.__anexoObservedUndoKey = null;
+    const handler = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'z' || !event.ctrlKey) return;
+      win.__anexoObservedUndoKey = {
+        key: event.key.toLowerCase(),
+        ctrlKey: event.ctrlKey,
+        defaultPrevented: event.defaultPrevented,
+      };
+      window.removeEventListener('keydown', handler);
+    };
+    win.__anexoUndoKeyCleanup = () => {
+      window.removeEventListener('keydown', handler);
+      delete win.__anexoUndoKeyCleanup;
+    };
+    window.addEventListener('keydown', handler);
+  });
+  try {
+    await page.keyboard.press('Control+z');
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const win = window as Window & {
+              __anexoObservedUndoKey?: {
+                key: string;
+                ctrlKey: boolean;
+                defaultPrevented: boolean;
+              } | null;
+            };
+            return win.__anexoObservedUndoKey ?? null;
+          }),
+        { timeout: 5_000 },
+      )
+      .toEqual({ key: 'z', ctrlKey: true, defaultPrevented: false });
+  } finally {
+    await page.evaluate(() => {
+      const win = window as Window & {
+        __anexoObservedUndoKey?: unknown;
+        __anexoUndoKeyCleanup?: () => void;
+      };
+      win.__anexoUndoKeyCleanup?.();
+      delete win.__anexoObservedUndoKey;
+    });
+  }
   await expect(toast).toHaveCount(0);
   await expect(copilotFolder).toHaveCount(0);
 
