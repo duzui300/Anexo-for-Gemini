@@ -630,7 +630,7 @@ describe('collapsed sidebar reveal concurrency, rail restoration, and RTL toggle
     const viewportWidth = window.innerWidth || 1024;
     const visibleRect = (
       options.insideSidenav
-        ? { width: 40, height: 40, x: 500, y: 200, left: 500, top: 200, right: 540, bottom: 240 }
+        ? { width: 40, height: 40, x: 500, y: 20, left: 500, top: 20, right: 540, bottom: 60 }
         : dir === 'rtl'
           ? {
               width: 40,
@@ -908,5 +908,267 @@ describe('collapsed sidebar reveal concurrency, rail restoration, and RTL toggle
 
     expect(expandSpy).toHaveBeenCalledTimes(1);
     expect(page.items.map((item) => item.id)).toEqual(['scopedtoggle1111']);
+  });
+
+  it('keeps shared reveal alive when the first caller aborts while another caller remains active', async () => {
+    vi.useFakeTimers();
+    setPath('/app');
+    const expandClicks = vi.fn();
+    const collapseClicks = vi.fn();
+
+    const { expandBtn, collapseBtn, sidebar } = setupCollapsedShell({
+      onExpand: (sidenav) => {
+        window.setTimeout(() => {
+          sidenav.insertAdjacentHTML(
+            'beforeend',
+            `<div class="conversation" jslog='["c_survivingwaiter1"]'>
+              <span class="conversation-title">Surviving waiter chat</span>
+            </div>`,
+          );
+        }, 120);
+      },
+    });
+    expandBtn.addEventListener('click', expandClicks);
+    collapseBtn.addEventListener('click', collapseClicks);
+
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = listConversationPage({ signal: firstController.signal });
+    const second = searchConversationPage('surviving', null, { signal: secondController.signal });
+    const thirdWithoutSignal = listConversationPage();
+
+    // First caller aborts before rows mount.
+    await vi.advanceTimersByTimeAsync(40);
+    firstController.abort();
+
+    const firstPage = await first;
+    expect(firstPage.items).toEqual([]);
+    // Rail stays expanded because two other waiters are still active.
+    expect(collapseClicks).not.toHaveBeenCalled();
+    expect(sidebar.classList.contains('collapsed')).toBe(false);
+
+    // Even if the second caller also aborts, the caller without an AbortSignal keeps the reveal alive.
+    secondController.abort();
+    const secondPage = await second;
+    expect(secondPage.items).toEqual([]);
+    expect(collapseClicks).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(300);
+    const thirdPage = await thirdWithoutSignal;
+
+    expect(expandClicks).toHaveBeenCalledTimes(1);
+    expect(collapseClicks).toHaveBeenCalledTimes(1);
+    expect(sidebar.classList.contains('collapsed')).toBe(true);
+    expect(thirdPage.items.map((item) => item.id)).toEqual(['survivingwaiter1']);
+  });
+
+  it('aborts the shared reveal and restores the rail once all active waiters abort', async () => {
+    vi.useFakeTimers();
+    setPath('/app');
+    const expandClicks = vi.fn();
+    const collapseClicks = vi.fn();
+
+    const { expandBtn, collapseBtn, sidebar } = setupCollapsedShell({});
+    expandBtn.addEventListener('click', expandClicks);
+    collapseBtn.addEventListener('click', collapseClicks);
+
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = listConversationPage({ signal: firstController.signal });
+    const second = searchConversationPage('anything', null, { signal: secondController.signal });
+
+    await vi.advanceTimersByTimeAsync(40);
+    firstController.abort();
+    expect((await first).items).toEqual([]);
+    expect(collapseClicks).not.toHaveBeenCalled();
+
+    secondController.abort();
+    expect((await second).items).toEqual([]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(expandClicks).toHaveBeenCalledTimes(1);
+    expect(collapseClicks).toHaveBeenCalledTimes(1);
+    expect(sidebar.classList.contains('collapsed')).toBe(true);
+  });
+
+  it('prevents an outgoing account reveal from collapsing a rail newly expanded for another account', async () => {
+    vi.useFakeTimers();
+    setPath('/u/0/app');
+    const expandClicks = vi.fn();
+    const collapseClicks = vi.fn();
+    let expandCount = 0;
+
+    const { expandBtn, collapseBtn, sidebar, setExpanded } = setupCollapsedShell({
+      onExpand: (sidenav) => {
+        expandCount += 1;
+        if (expandCount === 2) {
+          window.setTimeout(() => {
+            sidenav.insertAdjacentHTML(
+              'beforeend',
+              `<div class="conversation" jslog='["c_account1chat1111"]'>
+                <span class="conversation-title">Account 1 chat</span>
+              </div>`,
+            );
+          }, 120);
+        }
+      },
+    });
+    expandBtn.addEventListener('click', expandClicks);
+    collapseBtn.addEventListener('click', collapseClicks);
+
+    // Account u/0 starts a reveal and expands the rail.
+    const account0Pending = listConversationPage({ account: 'u/0' });
+    await vi.advanceTimersByTimeAsync(40);
+    expect(expandClicks).toHaveBeenCalledTimes(1);
+    expect(sidebar.classList.contains('collapsed')).toBe(false);
+
+    // Switch to u/1 while u/0's reveal is still waiting; Gemini collapses the rail on swap.
+    setPath('/u/1/app');
+    resetHistoryReveal();
+    setExpanded(false);
+
+    // Account u/1 immediately starts its own reveal and expands the rail (new generation).
+    const account1Pending = listConversationPage({ account: 'u/1' });
+    await vi.advanceTimersByTimeAsync(20);
+
+    // Outgoing u/0 reveal settles empty and must NOT collapse u/1's newly expanded rail.
+    const account0Page = await account0Pending;
+    expect(account0Page.items).toEqual([]);
+    expect(expandClicks).toHaveBeenCalledTimes(2);
+    expect(collapseClicks).not.toHaveBeenCalled();
+    expect(sidebar.classList.contains('collapsed')).toBe(false);
+
+    // Account u/1's reveal finishes, populates its row, and restores its own rail once.
+    await vi.advanceTimersByTimeAsync(300);
+    const account1Page = await account1Pending;
+    expect(account1Page.items.map((item) => item.id)).toEqual(['account1chat1111']);
+    expect(collapseClicks).toHaveBeenCalledTimes(1);
+    expect(sidebar.classList.contains('collapsed')).toBe(true);
+  });
+
+  it('skips popup, history-container, and lower-sidebar buttons while matching offset sidenav header toggles', async () => {
+    vi.useFakeTimers();
+    setPath('/app');
+    const menuClick = vi.fn();
+    const historyClick = vi.fn();
+    const lowerClick = vi.fn();
+    const realExpandClick = vi.fn();
+    const realCollapseClick = vi.fn();
+
+    document.body.innerHTML = `
+      <bard-sidenav class="collapsed">
+        <button class="popup-menu" aria-expanded="false" aria-haspopup="menu">Menu</button>
+        <div class="chat-history">
+          <div class="conversation">
+            <button class="row-toggle" aria-expanded="false">Row toggle</button>
+          </div>
+        </div>
+        <button class="lower-section" aria-expanded="false">Gems</button>
+        <button class="real-expand" aria-expanded="false" aria-haspopup="false">Expand</button>
+        <button class="real-collapse" aria-expanded="true" aria-haspopup="false">Collapse</button>
+      </bard-sidenav>
+    `;
+
+    const sidebar = document.querySelector<HTMLElement>('bard-sidenav')!;
+    const popupMenu = document.querySelector<HTMLButtonElement>('.popup-menu')!;
+    const rowToggle = document.querySelector<HTMLButtonElement>('.row-toggle')!;
+    const lowerSection = document.querySelector<HTMLButtonElement>('.lower-section')!;
+    const realExpand = document.querySelector<HTMLButtonElement>('.real-expand')!;
+    const realCollapse = document.querySelector<HTMLButtonElement>('.real-collapse')!;
+
+    let expanded = false;
+    const hiddenRect = {
+      width: 0,
+      height: 0,
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+    } as DOMRect;
+    // Offset/floating bard-sidenav starting at top: 160.
+    sidebar.getBoundingClientRect = () =>
+      ({ width: expanded ? 280 : 52, height: 600, top: 160, left: 400 }) as DOMRect;
+    // Within top 80px header band of sidebar (top 180 - 160 = 20), but has aria-haspopup="menu".
+    popupMenu.getBoundingClientRect = () =>
+      ({
+        width: 40,
+        height: 40,
+        x: 410,
+        y: 180,
+        left: 410,
+        top: 180,
+        right: 450,
+        bottom: 220,
+      }) as DOMRect;
+    // Within top 80px header band, but inside .chat-history / .conversation.
+    rowToggle.getBoundingClientRect = () =>
+      ({
+        width: 40,
+        height: 40,
+        x: 410,
+        y: 185,
+        left: 410,
+        top: 185,
+        right: 450,
+        bottom: 225,
+      }) as DOMRect;
+    // Below top 80px header band of sidebar (top 260 - 160 = 100 >= 80).
+    lowerSection.getBoundingClientRect = () =>
+      ({
+        width: 40,
+        height: 40,
+        x: 410,
+        y: 260,
+        left: 410,
+        top: 260,
+        right: 450,
+        bottom: 300,
+      }) as DOMRect;
+    // Real toggle inside offset sidebar header band (top 200 - 160 = 40 < 80) with aria-haspopup="false".
+    const headerRect = {
+      width: 40,
+      height: 40,
+      x: 410,
+      y: 200,
+      left: 410,
+      top: 200,
+      right: 450,
+      bottom: 240,
+    } as DOMRect;
+    realExpand.getBoundingClientRect = () => (expanded ? hiddenRect : headerRect);
+    realCollapse.getBoundingClientRect = () => (expanded ? headerRect : hiddenRect);
+
+    popupMenu.addEventListener('click', menuClick);
+    rowToggle.addEventListener('click', historyClick);
+    lowerSection.addEventListener('click', lowerClick);
+    realExpand.addEventListener('click', () => {
+      realExpandClick();
+      expanded = true;
+      sidebar.classList.remove('collapsed');
+      sidebar.insertAdjacentHTML(
+        'beforeend',
+        `<div class="conversation" jslog='["c_filteredtoggle11"]'>
+          <span class="conversation-title">Filtered toggle chat</span>
+        </div>`,
+      );
+    });
+    realCollapse.addEventListener('click', () => {
+      realCollapseClick();
+      expanded = false;
+      sidebar.classList.add('collapsed');
+    });
+
+    const pending = listConversationPage();
+    await vi.advanceTimersByTimeAsync(300);
+    const page = await pending;
+
+    expect(menuClick).not.toHaveBeenCalled();
+    expect(historyClick).not.toHaveBeenCalled();
+    expect(lowerClick).not.toHaveBeenCalled();
+    expect(realExpandClick).toHaveBeenCalledTimes(1);
+    expect(realCollapseClick).toHaveBeenCalledTimes(1);
+    expect(page.items.map((item) => item.id)).toEqual(['filteredtoggle11']);
   });
 });

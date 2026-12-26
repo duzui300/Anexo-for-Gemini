@@ -107,6 +107,15 @@ const HISTORY_EXHAUSTION_SETTLE_MS = 350;
 const HISTORY_EXHAUSTION_CONFIRM_MS = 500;
 const SCROLLER_BOTTOM_TOLERANCE_PX = 4;
 const SIDEBAR_EXPANDED_MIN_WIDTH = 100;
+const SIDEBAR_HEADER_MAX_TOP_PX = 80;
+const HISTORY_CONTAINER_SELECTOR = [
+  HISTORY_ROW_SELECTOR,
+  '.chat-history',
+  'infinite-scroller',
+  'conversations-list',
+  '.conversations-container',
+  '.conversation-items-container',
+].join(', ');
 const CACHE_CURSOR_PREFIX = 'cache:';
 const NATIVE_LOADING_SELECTOR = [
   '[aria-busy="true"]',
@@ -323,17 +332,34 @@ function isRtlDirection(element?: Element | null): boolean {
   return false;
 }
 
+function rectTop(rect: DOMRect): number {
+  if (Number.isFinite(rect.top)) return rect.top;
+  if (Number.isFinite(rect.y)) return rect.y;
+  return 0;
+}
+
+function isHeaderToggleCandidate(toggle: HTMLElement, state: string): boolean {
+  if (toggle.getAttribute('aria-expanded') !== state || !isVisibleElement(toggle)) return false;
+  const hasPopup = toggle.getAttribute('aria-haspopup');
+  if (hasPopup !== null && hasPopup.trim().toLowerCase() !== 'false') return false;
+  if (toggle.closest(HISTORY_CONTAINER_SELECTOR) !== null) return false;
+  return true;
+}
+
 /**
  * Gemini's header toggle carries `aria-expanded` in every locale we have seen.
- * Prefer sidenav-scoped toggles first, then fall back to a direction-aware
+ * Prefer sidenav-scoped header toggles first, then fall back to a direction-aware
  * leading-edge header check so menus and other expanders are ignored in both
  * LTR and RTL layouts.
  */
 function headerToggle(expanded: boolean): HTMLElement | null {
   const state = String(expanded);
   for (const sidebar of document.querySelectorAll<HTMLElement>('bard-sidenav')) {
+    const sidebarTop = rectTop(sidebar.getBoundingClientRect());
     for (const toggle of sidebar.querySelectorAll<HTMLElement>('button[aria-expanded]')) {
-      if (toggle.getAttribute('aria-expanded') === state && isVisibleElement(toggle)) {
+      if (!isHeaderToggleCandidate(toggle, state)) continue;
+      const top = rectTop(toggle.getBoundingClientRect());
+      if (top - sidebarTop < SIDEBAR_HEADER_MAX_TOP_PX) {
         return toggle;
       }
     }
@@ -341,12 +367,12 @@ function headerToggle(expanded: boolean): HTMLElement | null {
   const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 1024;
   const toggles = Array.from(document.querySelectorAll<HTMLElement>('button[aria-expanded]'));
   for (const toggle of toggles) {
-    if (toggle.getAttribute('aria-expanded') !== state || !isVisibleElement(toggle)) continue;
+    if (!isHeaderToggleCandidate(toggle, state)) continue;
     const rect = toggle.getBoundingClientRect();
     const left = Number.isFinite(rect.left) ? rect.left : rect.x;
-    const top = Number.isFinite(rect.top) ? rect.top : rect.y;
+    const top = rectTop(rect);
     const right = Number.isFinite(rect.right) ? rect.right : left + rect.width;
-    if (top >= 80) continue;
+    if (top >= SIDEBAR_HEADER_MAX_TOP_PX) continue;
     if (isRtlDirection(toggle)) {
       if (viewportWidth - right < 320) return toggle;
     } else if (left < 320) {
@@ -418,24 +444,42 @@ function waitForHistoryRows(guard?: ReadGuard): Promise<boolean> {
   });
 }
 
+interface ActiveReveal {
+  account: string;
+  epoch: number;
+  controller: AbortController;
+  waiters: number;
+  promise: Promise<boolean>;
+}
+
 let railRestoreTimer: number | null = null;
 let railExpandedByAnexo = false;
-let revealInFlight: Promise<boolean> | null = null;
+let railExpansionGeneration = 0;
+let revealInFlight: ActiveReveal | null = null;
 
-function expandRailForHistory(): boolean {
-  if (!collapsedSidebar()) return false;
+function abortActiveReveal(): void {
+  if (!revealInFlight) return;
+  const active = revealInFlight;
+  revealInFlight = null;
+  active.controller.abort();
+}
+
+function expandRailForHistory(): number | null {
+  if (!collapsedSidebar()) return null;
   const expand = sidebarExpandButton();
-  if (!expand) return false;
+  if (!expand) return null;
   if (railRestoreTimer !== null) {
     window.clearTimeout(railRestoreTimer);
     railRestoreTimer = null;
   }
   expand.click();
   railExpandedByAnexo = true;
-  return true;
+  railExpansionGeneration += 1;
+  return railExpansionGeneration;
 }
 
-function restoreRailNow(): void {
+function restoreRailNow(generation?: number): void {
+  if (generation !== undefined && generation !== railExpansionGeneration) return;
   if (railRestoreTimer !== null) {
     window.clearTimeout(railRestoreTimer);
     railRestoreTimer = null;
@@ -452,12 +496,14 @@ function restoreRailNow(): void {
   collapse.click();
 }
 
-function restoreRailSoon(delayMs: number): void {
+function restoreRailSoon(delayMs: number, generation?: number): void {
   if (!railExpandedByAnexo) return;
+  if (generation !== undefined && generation !== railExpansionGeneration) return;
+  const expectedGeneration = generation ?? railExpansionGeneration;
   if (railRestoreTimer !== null) window.clearTimeout(railRestoreTimer);
   railRestoreTimer = window.setTimeout(() => {
     railRestoreTimer = null;
-    restoreRailNow();
+    restoreRailNow(expectedGeneration);
   }, delayMs);
 }
 
@@ -466,23 +512,26 @@ async function runRevealSidebarHistory(guard?: ReadGuard): Promise<boolean> {
   const sidebars = Array.from(document.querySelectorAll<HTMLElement>('bard-sidenav'));
   if (sidebars.length === 0) return false;
   if (!collapsedSidebar()) return true;
-  if (!expandRailForHistory()) return false;
+  const generation = expandRailForHistory();
+  if (generation === null) return false;
   const found = await waitForHistoryRows(guard);
   if (guard && !isReadValid(guard)) {
-    restoreRailNow();
+    restoreRailNow(generation);
     return false;
   }
   const expanded = isSidebarExpanded();
   // The click did not expand anything; do not touch whatever else it opened.
   if (!found && !expanded) {
-    railExpandedByAnexo = false;
+    if (railExpansionGeneration === generation) {
+      railExpandedByAnexo = false;
+    }
     return true;
   }
   if (found) {
     // Let the expansion finish so the close control is mounted.
     await waitWithGuard(120, guard);
   }
-  restoreRailNow();
+  restoreRailNow(generation);
   return !guard || isReadValid(guard);
 }
 
@@ -491,22 +540,85 @@ async function runRevealSidebarHistory(guard?: ReadGuard): Promise<boolean> {
  * organizer would show nothing on a fresh load. Expand the sidebar just long
  * enough to read the rows, then put it back the way the user had it. Rows stay
  * mounted after the collapse, so one successful attempt per page load is enough.
- * Concurrent callers share a single in-flight reveal promise; returns false only
- * when the shell is not ready, letting a later query retry.
+ * Concurrent callers share a single in-flight reveal backed by an internal
+ * AbortController so one caller aborting does not disrupt remaining waiters;
+ * returns false only when the shell is not ready, letting a later query retry.
  */
 async function revealSidebarHistory(guard?: ReadGuard): Promise<boolean> {
   if (guard && !isReadValid(guard)) return false;
-  if (revealInFlight) {
-    const result = await revealInFlight;
-    return result && (!guard || isReadValid(guard));
+  const account = guard?.account ?? currentAccountKey();
+  const epoch = guard?.epoch ?? syncAccountEpoch(account);
+
+  let active = revealInFlight;
+  if (active && (active.account !== account || active.epoch !== epoch)) {
+    abortActiveReveal();
+    active = null;
   }
-  const promise = runRevealSidebarHistory(guard).finally(() => {
-    if (revealInFlight === promise) {
-      revealInFlight = null;
+  if (!active) {
+    const controller = new AbortController();
+    const sharedGuard: ReadGuard = { account, epoch, signal: controller.signal };
+    const created: ActiveReveal = {
+      account,
+      epoch,
+      controller,
+      waiters: 0,
+      promise: Promise.resolve(false),
+    };
+    created.promise = runRevealSidebarHistory(sharedGuard).finally(() => {
+      if (revealInFlight === created) {
+        revealInFlight = null;
+      }
+    });
+    revealInFlight = created;
+    active = created;
+  }
+
+  active.waiters += 1;
+  const currentActive = active;
+
+  return await new Promise<boolean>((resolve) => {
+    let settled = false;
+    const signal = guard?.signal;
+
+    const releaseWaiter = (aborted: boolean) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      currentActive.waiters = Math.max(0, currentActive.waiters - 1);
+      if (aborted && currentActive.waiters === 0) {
+        if (revealInFlight === currentActive) {
+          revealInFlight = null;
+        }
+        currentActive.controller.abort();
+      }
+    };
+
+    const onAbort = () => {
+      releaseWaiter(true);
+      resolve(false);
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
     }
+
+    void currentActive.promise.then(
+      (result) => {
+        if (settled) return;
+        releaseWaiter(false);
+        resolve(result && (!guard || isReadValid(guard)));
+      },
+      () => {
+        if (settled) return;
+        releaseWaiter(false);
+        resolve(false);
+      },
+    );
   });
-  revealInFlight = promise;
-  return promise;
 }
 
 function hasScrollableOverflowY(element: HTMLElement): boolean {
@@ -663,12 +775,13 @@ function canConfirmScrollerExhaustion(scroller: HTMLElement): boolean {
  * organizer's sentinel page naturally instead of blocking on the whole history.
  */
 async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> {
+  const initialGeneration = railExpandedByAnexo ? railExpansionGeneration : undefined;
   if (guard && !isReadValid(guard)) {
-    restoreRailNow();
+    if (initialGeneration !== undefined) restoreRailNow(initialGeneration);
     return 'unavailable';
   }
   if (!isBrowserOnline()) {
-    restoreRailNow();
+    if (initialGeneration !== undefined) restoreRailNow(initialGeneration);
     return 'offline';
   }
   // A batch is in flight; postpone any pending restore of the native rail.
@@ -676,24 +789,27 @@ async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> 
     window.clearTimeout(railRestoreTimer);
     railRestoreTimer = null;
   }
+  let expansionGeneration = initialGeneration;
   let scroller = nativeHistoryScroller();
   if (!scroller) {
-    if (!expandRailForHistory()) {
+    const expandedGeneration = expandRailForHistory();
+    if (expandedGeneration === null) {
       return isSidebarExpanded() && scrapeSidebarItems().length > 0 ? 'exhausted' : 'unavailable';
     }
+    expansionGeneration = expandedGeneration;
     if (!(await waitWithGuard(250, guard))) {
-      restoreRailNow();
+      restoreRailNow(expansionGeneration);
       return 'unavailable';
     }
     if (!isBrowserOnline()) {
-      restoreRailNow();
+      restoreRailNow(expansionGeneration);
       return 'offline';
     }
     scroller = nativeHistoryScroller();
     if (!scroller) {
       const expanded = isSidebarExpanded() && scrapeSidebarItems().length > 0;
       // Nothing scrollable here; do not leave the rail expanded.
-      restoreRailNow();
+      restoreRailNow(expansionGeneration);
       return expanded ? 'exhausted' : 'unavailable';
     }
   }
@@ -752,16 +868,18 @@ async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> 
     nativeHistoryGrowingDepth = Math.max(0, nativeHistoryGrowingDepth - 1);
   }
   if (result === 'unavailable' || (guard && !isReadValid(guard))) {
-    restoreRailNow();
+    if (expansionGeneration !== undefined) restoreRailNow(expansionGeneration);
     return 'unavailable';
   }
   if (result === 'offline') {
-    restoreRailNow();
+    if (expansionGeneration !== undefined) restoreRailNow(expansionGeneration);
     return 'offline';
   }
   // Keep the rail open while the user pages through history, then restore the
   // collapsed state after a quiet moment.
-  if (railExpandedByAnexo) restoreRailSoon(HISTORY_SCROLL_SETTLE_MS);
+  if (railExpandedByAnexo && expansionGeneration !== undefined) {
+    restoreRailSoon(HISTORY_SCROLL_SETTLE_MS, expansionGeneration);
+  }
   return result;
 }
 
@@ -841,6 +959,7 @@ export function syncAccountEpoch(
     const baselineIds = previousBaselineIds ?? fallbackIds;
     trackedAccount = account;
     accountEpoch += 1;
+    abortActiveReveal();
     lastObservedSidebar = null;
     if (baselineIds && baselineIds.length > 0) {
       deferredBaseline = {
@@ -862,6 +981,7 @@ export function syncAccountEpoch(
     baselineInstalledForEpoch = true;
     lastObservedSidebar = null;
     accountEpoch += 1;
+    abortActiveReveal();
   }
   return accountEpoch;
 }
@@ -1011,8 +1131,10 @@ export function isNativeHistoryGrowing(): boolean {
 /** Let the next index read try Gemini's native sidebar again. */
 export function resetHistoryReveal(): void {
   revealAttempted = false;
-  revealInFlight = null;
-  restoreRailSoon(0);
+  abortActiveReveal();
+  if (railExpandedByAnexo) {
+    restoreRailSoon(0, railExpansionGeneration);
+  }
 }
 
 /** Cheap identity for the rendered history, used to invalidate the index. */
