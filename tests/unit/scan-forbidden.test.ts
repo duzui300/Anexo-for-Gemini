@@ -216,6 +216,69 @@ describe('scripts/scan-forbidden.mjs', () => {
         },
         expectedError: 'externally_connectable must be absent or empty',
       },
+      {
+        name: 'extra optional_host_permissions entry',
+        overrides: {
+          optional_host_permissions: [
+            'https://api.openai.com/*',
+            'https://api.anthropic.com/*',
+            'https://openrouter.ai/*',
+            'https://api.groq.com/*',
+            'https://*/*',
+            'http://localhost/*',
+            'http://127.0.0.1/*',
+            'http://*/*',
+          ],
+        },
+        expectedError: 'optional_host_permissions must equal',
+      },
+      {
+        name: 'missing optional_host_permissions entry',
+        overrides: {
+          optional_host_permissions: ['https://api.openai.com/*'],
+        },
+        expectedError: 'optional_host_permissions must equal',
+      },
+      {
+        name: 'content_scripts all_frames set to true',
+        overrides: {
+          content_scripts: [
+            {
+              matches: ['https://gemini.google.com/*'],
+              js: ['content-scripts/gemini.js'],
+              all_frames: true,
+            },
+          ],
+        },
+        expectedError: 'content_scripts[0].all_frames must be absent or false',
+      },
+      {
+        name: 'content_scripts world set to MAIN',
+        overrides: {
+          content_scripts: [
+            {
+              matches: ['https://gemini.google.com/*'],
+              js: ['content-scripts/gemini.js'],
+              world: 'MAIN',
+            },
+          ],
+        },
+        expectedError: 'content_scripts[0].world must be absent or "ISOLATED"',
+      },
+      {
+        name: 'non-empty sandbox',
+        overrides: {
+          sandbox: { pages: ['sandbox.html'] },
+        },
+        expectedError: 'sandbox must be absent or empty',
+      },
+      {
+        name: 'non-empty devtools_page',
+        overrides: {
+          devtools_page: 'devtools.html',
+        },
+        expectedError: 'devtools_page must be absent or empty',
+      },
     ];
 
     for (const testCase of cases) {
@@ -227,15 +290,59 @@ describe('scripts/scan-forbidden.mjs', () => {
     }
   });
 
-  it('allows explicitly empty optional_permissions, web_accessible_resources, and externally_connectable', async () => {
+  it('allows explicitly empty optional_permissions, web_accessible_resources, externally_connectable, sandbox, devtools_page, and safe content_scripts flags', async () => {
     const rootDir = await createFixtureRepo({
       optional_permissions: [],
       web_accessible_resources: [],
       externally_connectable: {},
+      sandbox: {},
+      devtools_page: '',
+      content_scripts: [
+        {
+          matches: ['https://gemini.google.com/*'],
+          js: ['content-scripts/gemini.js'],
+          all_frames: false,
+          world: 'ISOLATED',
+        },
+      ],
     });
 
     const result = runScanner(rootDir);
     expect(result.status).toBe(0);
+  });
+
+  it('rejects .map sourcemap files in built .output/chrome-mv3/ output', async () => {
+    for (const relPath of [
+      '.output/chrome-mv3/background.js.map',
+      '.output/chrome-mv3/chunks/popup-abc123.js.map',
+      '.output/chrome-mv3/assets/popup.css.map',
+    ]) {
+      const rootDir = await createFixtureRepo();
+      await writeFixtureFile(rootDir, relPath, '{"version":3,"sources":[]}');
+
+      const result = runScanner(rootDir);
+      expect(result.status, relPath).toBe(1);
+      expect(result.stderr, relPath).toContain(
+        `${relPath}: forbidden sourcemap file in production build`,
+      );
+    }
+  });
+
+  it('rejects internal lab entrypoint assets in built .output/chrome-mv3/ output', async () => {
+    for (const relPath of [
+      '.output/chrome-mv3/lab.html',
+      '.output/chrome-mv3/chunks/lab-abc123.js',
+      '.output/chrome-mv3/assets/lab-abc123.css',
+    ]) {
+      const rootDir = await createFixtureRepo();
+      await writeFixtureFile(rootDir, relPath, '/* internal lab */');
+
+      const result = runScanner(rootDir);
+      expect(result.status, relPath).toBe(1);
+      expect(result.stderr, relPath).toContain(
+        `${relPath}: forbidden internal lab asset in production build`,
+      );
+    }
   });
 
   it('rejects open Shadow DOM attachShadow calls in built .output/chrome-mv3/ bundles while allowing closed mode', async () => {
