@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { extractEnhanced } from '../../src/ai/prompts/optimizer';
 import { parseFollowups } from '../../src/ai/prompts/followups';
-import { extractChatChunk, parseSseJson, SseDecoder } from '../../src/ai/sse';
+import { extractChatChunk, parseSseJson, SseBufferLimitError, SseDecoder } from '../../src/ai/sse';
 
 const encoder = new TextEncoder();
 
@@ -26,6 +26,29 @@ describe('SseDecoder', () => {
     ]);
   });
 
+  it('handles LF-LF delimiters split across chunk boundaries', () => {
+    const decoder = new SseDecoder();
+    expect(decoder.push(encoder.encode('data: first\n'))).toEqual([]);
+    expect(decoder.push(encoder.encode('\ndata: second\n'))).toEqual(['first']);
+    expect(decoder.push(encoder.encode('\n'))).toEqual(['second']);
+  });
+
+  it('handles CRLF-CRLF delimiters split across single-byte and empty chunks', () => {
+    const decoder = new SseDecoder();
+    expect(decoder.push(encoder.encode('data: one\r'))).toEqual([]);
+    expect(decoder.push(new Uint8Array())).toEqual([]);
+    expect(decoder.push(encoder.encode('\n'))).toEqual([]);
+    expect(decoder.push(encoder.encode('\r'))).toEqual([]);
+    expect(decoder.push(encoder.encode('\n'))).toEqual(['one']);
+  });
+
+  it('handles standalone CR line endings split across chunks', () => {
+    const decoder = new SseDecoder();
+    expect(decoder.push(encoder.encode('data: one\r'))).toEqual([]);
+    expect(decoder.push(encoder.encode('data: two\r\r'))).toEqual([]);
+    expect(decoder.flush()).toEqual(['one\ntwo']);
+  });
+
   it('flushes a final frame without a trailing blank line', () => {
     const decoder = new SseDecoder();
     decoder.push(encoder.encode('data: last'));
@@ -35,6 +58,30 @@ describe('SseDecoder', () => {
   it('preserves the [DONE] marker', () => {
     const decoder = new SseDecoder();
     expect(decoder.push(encoder.encode('data: [DONE]\n\n'))).toEqual(['[DONE]']);
+  });
+
+  it('throws SseBufferLimitError when an undelimited frame exceeds maxBufferChars', () => {
+    const decoder = new SseDecoder({ maxBufferChars: 32 });
+    expect(decoder.push(encoder.encode('data: ' + 'a'.repeat(20)))).toEqual([]);
+    expect(() => decoder.push(encoder.encode('b'.repeat(10)))).toThrow(SseBufferLimitError);
+  });
+
+  it('throws SseBufferLimitError when a single delimited frame exceeds maxBufferChars', () => {
+    const decoder = new SseDecoder({ maxBufferChars: 16 });
+    expect(() => decoder.push(encoder.encode('data: ' + 'x'.repeat(20) + '\n\n'))).toThrow(
+      SseBufferLimitError,
+    );
+  });
+
+  it('allows multiple small frames in one chunk whose combined size exceeds maxBufferChars', () => {
+    const decoder = new SseDecoder({ maxBufferChars: 16 });
+    const events = decoder.push(encoder.encode('data: 1111\n\ndata: 2222\n\ndata: 3333\n\n'));
+    expect(events).toEqual(['1111', '2222', '3333']);
+  });
+
+  it('rejects non-positive maxBufferChars', () => {
+    expect(() => new SseDecoder({ maxBufferChars: 0 })).toThrow(RangeError);
+    expect(() => new SseDecoder({ maxBufferChars: -5 })).toThrow(RangeError);
   });
 });
 
