@@ -20,12 +20,30 @@ export interface PendingJumpPayload {
   passageAnchor?: boolean;
 }
 
+export interface ExportDownloadPayload {
+  filename: string;
+  content: string;
+  mime: string;
+}
+
+export interface ExportPrintPayload {
+  html: string;
+  title?: string;
+}
+
+export type ExportJob =
+  | { kind: 'download'; filename: string; content: string; mime: string }
+  | { kind: 'print'; html: string; title?: string };
+
 export type RuntimeRequest =
   | { type: 'db:snapshot' }
   | { type: 'db:command'; command: DbCommand }
   | { type: 'ui:openCommandCenter' }
   | { type: 'ui:openOptions' }
   | { type: 'ai:test' }
+  | { type: 'export:download'; payload: ExportDownloadPayload }
+  | { type: 'export:print'; payload: ExportPrintPayload }
+  | { type: 'export:claim'; token: string }
   | { type: 'tabSession:setPendingFolder'; payload: PendingFolderPayload }
   | { type: 'tabSession:peekPendingFolder' }
   | { type: 'tabSession:takePendingFolder'; conversationId: string; account: string }

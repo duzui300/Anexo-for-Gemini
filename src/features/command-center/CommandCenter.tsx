@@ -14,7 +14,7 @@ import { browser } from 'wxt/browser';
 import { GeminiApiError, checkBackend, resetHistoryReveal } from '@/gemini/conversations';
 import { getConversationId, probeCapabilities, type Capabilities } from '@/gemini/selectors';
 import { useCurrentAccountKey } from '@/gemini/use-current-conversation';
-import { downloadText, exportFileName, serializeDb } from '@/data/import-export';
+import { exportFileName, serializeDb } from '@/data/import-export';
 import type { DeepPartial, Settings } from '@/data/schema';
 import { conversationIndexQueryOptions } from '@/features/conversations/hooks';
 import { setLocale, t, type MessageKey } from '@/i18n';
@@ -22,6 +22,7 @@ import { request } from '@/platform/messaging';
 import { getLocalBytesInUse } from '@/platform/storage';
 import { updateSettings } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
+import { showToast } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
 import { Segmented } from '@/ui/primitives/Segmented';
 import { SettingRow } from '@/ui/primitives/SettingRow';
@@ -133,8 +134,22 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
     }
   };
 
-  const onExport = () => {
-    downloadText(exportFileName(), serializeDb(db));
+  const onExport = async () => {
+    try {
+      setError(null);
+      await request({
+        type: 'export:download',
+        payload: {
+          filename: exportFileName(),
+          content: serializeDb(db),
+          mime: 'application/json',
+        },
+      });
+    } catch (exportError) {
+      const message = exportError instanceof Error ? exportError.message : String(exportError);
+      setError(message);
+      showToast({ message, tone: 'error', durationMs: 3600 });
+    }
   };
 
   const openOptions = () => {
@@ -372,7 +387,7 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
                     <h4 className="ax-settings-subhead">{t('settings.data')}</h4>
                     <p className="ax-settings-copy">{t('settings.dataDesc')}</p>
                     <div className="ax-inline ax-settings-actions">
-                      <button type="button" className="ax-btn" onClick={onExport}>
+                      <button type="button" className="ax-btn" onClick={() => void onExport()}>
                         <Download size={14} />
                         {t('settings.exportData')}
                       </button>

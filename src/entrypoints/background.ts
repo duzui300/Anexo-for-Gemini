@@ -7,6 +7,12 @@ import { log } from '@/platform/logger';
 import { registerRequestHandler } from '@/platform/messaging';
 import { restrictSessionSecretAccess } from '@/platform/secrets';
 import {
+  claimExportJob,
+  createDownloadExportJob,
+  createPrintExportJob,
+  removeExportJob,
+} from './export-runner/jobs';
+import {
   clearPendingFolder,
   clearPendingJump,
   clearTabSessionState,
@@ -128,6 +134,33 @@ export default defineBackground(() => {
         return true;
       case 'ui:openCommandCenter':
         return true;
+      case 'export:download': {
+        const { token } = await createDownloadExportJob(message.payload);
+        const url = `${browser.runtime.getURL('/export-runner.html')}#token=${encodeURIComponent(token)}`;
+        try {
+          await browser.tabs.create({ url, active: false });
+        } catch (error) {
+          await removeExportJob(token).catch(() => {});
+          throw error;
+        }
+        return true;
+      }
+      case 'export:print': {
+        const { token } = await createPrintExportJob(message.payload);
+        const url = `${browser.runtime.getURL('/export-runner.html')}#token=${encodeURIComponent(token)}`;
+        try {
+          await browser.tabs.create({ url, active: true });
+        } catch (error) {
+          await removeExportJob(token).catch(() => {});
+          throw error;
+        }
+        return true;
+      }
+      case 'export:claim':
+        if (!isExtensionPage) {
+          throw new Error('Export jobs can only be claimed from extension pages.');
+        }
+        return claimExportJob(message.token);
       case 'tabSession:setPendingFolder':
         return setPendingFolder(requireGeminiTabId(sender), message.payload);
       case 'tabSession:peekPendingFolder':

@@ -473,7 +473,7 @@ describe('PromptLibrary AI optimization', () => {
 });
 
 describe('PromptLibrary export, non-pack import, starter packs, and pack removal', () => {
-  it('exports prompts as JSON with version, timestamp, and label/content entries', () => {
+  it('exports prompts as JSON with version, timestamp, and label/content entries', async () => {
     seedOverlayDb((db) => {
       db.prompts.p1 = makePrompt({ id: 'p1', label: 'Summarize', content: 'TL;DR this' });
     });
@@ -481,10 +481,16 @@ describe('PromptLibrary export, non-pack import, starter packs, and pack removal
     render(<PromptLibrary />);
     fireEvent.click(screen.getByRole('button', { name: t('prompts.export') }));
 
-    expect(mocks.downloadText).toHaveBeenCalledTimes(1);
-    const [filename, raw] = mocks.downloadText.mock.calls[0] as [string, string];
-    expect(filename).toBe('anexo-prompts.json');
-    const parsed = JSON.parse(raw) as {
+    await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1));
+    expect(mocks.downloadText).not.toHaveBeenCalled();
+    const message = mocks.request.mock.calls[0]?.[0] as {
+      type: string;
+      payload: { filename: string; content: string; mime: string };
+    };
+    expect(message.type).toBe('export:download');
+    expect(message.payload.filename).toBe('anexo-prompts.json');
+    expect(message.payload.mime).toBe('application/json');
+    const parsed = JSON.parse(message.payload.content) as {
       version: number;
       exportedAt: string;
       prompts: { label: string; content: string }[];
@@ -492,6 +498,10 @@ describe('PromptLibrary export, non-pack import, starter packs, and pack removal
     expect(parsed.version).toBe(1);
     expect(typeof parsed.exportedAt).toBe('string');
     expect(parsed.prompts).toEqual([{ label: 'Summarize', content: 'TL;DR this' }]);
+
+    mocks.request.mockRejectedValueOnce(new Error('Prompt export failed'));
+    fireEvent.click(screen.getByRole('button', { name: t('prompts.export') }));
+    await waitFor(() => expect(screen.getByText('Prompt export failed')).toBeInTheDocument());
   });
 
   it('imports single and multi-prompt non-pack JSON files and surfaces malformed import errors', async () => {
