@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { cachedConversationRoute } from '@/gemini/conversation-cache';
 import { buildConversationUrlForAccount } from '@/gemini/navigation';
@@ -10,8 +10,15 @@ import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore } from '@/stores/db-store';
 import { showUndoToast } from '@/stores/toast-store';
 import { useUiStore, type NoteTarget } from '@/stores/ui-store';
+import { isValidReturnTarget } from '@/ui/use-dialog-focus';
 import { jumpToMessage } from './jump';
 import { setPendingJump } from './pending-jump';
+
+type NotesFocusTarget =
+  | { kind: 'filter' }
+  | { kind: 'compose' }
+  | { kind: 'noteEdit'; id: string }
+  | { kind: 'noteRow'; id: string | null };
 
 function preview(text: string, length = 160): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, length);
@@ -42,6 +49,52 @@ export function NotesPanel() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const composeTriggerRef = useRef<HTMLButtonElement>(null);
+  const draftInputRef = useRef<HTMLTextAreaElement>(null);
+  const noteRowButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const noteEditButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const pendingFocusRef = useRef<NotesFocusTarget | null>(null);
+  const [focusSeq, setFocusSeq] = useState(0);
+
+  const requestFocus = (nextTarget: NotesFocusTarget) => {
+    pendingFocusRef.current = nextTarget;
+    setFocusSeq((current) => current + 1);
+  };
+
+  useEffect(() => {
+    if (focusSeq === 0) return;
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    pendingFocusRef.current = null;
+
+    let candidates: Array<HTMLElement | null>;
+    if (pending.kind === 'filter') {
+      candidates = [filterInputRef.current];
+    } else if (pending.kind === 'compose') {
+      candidates = [composeTriggerRef.current, draftInputRef.current, filterInputRef.current];
+    } else if (pending.kind === 'noteEdit') {
+      candidates = [
+        noteEditButtonRefs.current[pending.id] ?? null,
+        noteRowButtonRefs.current[pending.id] ?? null,
+        composeTriggerRef.current,
+        draftInputRef.current,
+        filterInputRef.current,
+      ];
+    } else {
+      candidates = [
+        pending.id ? (noteRowButtonRefs.current[pending.id] ?? null) : null,
+        composeTriggerRef.current,
+        draftInputRef.current,
+        filterInputRef.current,
+      ];
+    }
+
+    const destination = candidates.find(isValidReturnTarget);
+    if (destination) {
+      destination.focus();
+    }
+  }, [focusSeq]);
 
   const messages = useMemo(
     () =>
@@ -102,6 +155,11 @@ export function NotesPanel() {
   const showComposer =
     Boolean(target) && (composerOpen || Boolean(noteTarget) || scopedNotes.length === 0);
 
+  const clearQuery = () => {
+    setQuery('');
+    requestFocus({ kind: 'filter' });
+  };
+
   const save = async () => {
     const text = draft.trim().slice(0, 20_000);
     if (!text || !target) return;
@@ -126,6 +184,7 @@ export function NotesPanel() {
       setDraft('');
       setComposerOpen(false);
       closeNoteTarget();
+      requestFocus({ kind: 'compose' });
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));
     }
@@ -139,6 +198,7 @@ export function NotesPanel() {
       await dispatchAndCommit({ kind: 'note/update', id, patch: { text } });
       setEditingId(null);
       setEditText('');
+      requestFocus({ kind: 'noteEdit', id });
     } catch (editError) {
       setError(editError instanceof Error ? editError.message : String(editError));
     }
@@ -147,9 +207,12 @@ export function NotesPanel() {
   const remove = async (id: string) => {
     const removed = db.notes[id];
     if (!removed) return;
+    const index = notes.findIndex((note) => note.id === id);
+    const nextId = index >= 0 ? (notes[index + 1]?.id ?? notes[index - 1]?.id ?? null) : null;
     try {
       setError(null);
       await dispatchAndCommit({ kind: 'note/remove', id });
+      requestFocus({ kind: 'noteRow', id: nextId });
       showUndoToast(t('toast.noteDeleted'), () =>
         dispatchAndCommit({ kind: 'note/add', note: removed }).then(() => {}),
       );
@@ -166,6 +229,7 @@ export function NotesPanel() {
       event.preventDefault();
       setComposerOpen(false);
       closeNoteTarget();
+      requestFocus({ kind: 'compose' });
     }
   };
 
@@ -177,6 +241,7 @@ export function NotesPanel() {
       event.preventDefault();
       setEditingId(null);
       setEditText('');
+      requestFocus({ kind: 'noteEdit', id });
     }
   };
 
@@ -235,6 +300,7 @@ export function NotesPanel() {
         <div className="ax-rail__search-wrap">
           <Search className="ax-rail__search-icon" size={14} />
           <input
+            ref={filterInputRef}
             className="ax-input ax-rail__search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -247,7 +313,7 @@ export function NotesPanel() {
               className="ax-icon-btn ax-rail__search-clear"
               aria-label={t('rail.clearFilter')}
               title={t('rail.clearFilter')}
-              onClick={() => setQuery('')}
+              onClick={clearQuery}
             >
               <X size={13} />
             </button>
@@ -265,6 +331,7 @@ export function NotesPanel() {
               <span>{preview(target.anchorText ?? '', 120)}</span>
             </div>
             <textarea
+              ref={draftInputRef}
               className="ax-input ax-note-editor__input"
               rows={3}
               maxLength={20_000}
@@ -291,6 +358,7 @@ export function NotesPanel() {
                   onClick={() => {
                     setComposerOpen(false);
                     closeNoteTarget();
+                    requestFocus({ kind: 'compose' });
                   }}
                 >
                   {t('common.cancel')}
@@ -300,6 +368,7 @@ export function NotesPanel() {
           </div>
         ) : (
           <button
+            ref={composeTriggerRef}
             type="button"
             className="ax-btn ax-notes__compose-trigger"
             onClick={() => setComposerOpen(true)}
@@ -316,7 +385,7 @@ export function NotesPanel() {
         needle ? (
           <div className="ax-empty-state ax-empty-state--compact">
             <span>{t('rail.notesNoMatch')}</span>
-            <button type="button" className="ax-btn" onClick={() => setQuery('')}>
+            <button type="button" className="ax-btn" onClick={clearQuery}>
               {t('rail.clearFilter')}
             </button>
           </div>
@@ -362,6 +431,7 @@ export function NotesPanel() {
                     onClick={() => {
                       setEditingId(null);
                       setEditText('');
+                      requestFocus({ kind: 'noteEdit', id: note.id });
                     }}
                   >
                     {t('common.cancel')}
@@ -371,6 +441,10 @@ export function NotesPanel() {
             ) : (
               <>
                 <button
+                  ref={(node) => {
+                    if (node) noteRowButtonRefs.current[note.id] = node;
+                    else delete noteRowButtonRefs.current[note.id];
+                  }}
                   type="button"
                   className="ax-outline-row__main ax-outline-row__main--stacked"
                   onClick={() => void open(note.id)}
@@ -386,6 +460,10 @@ export function NotesPanel() {
                 </button>
                 <div className="ax-outline-row__actions">
                   <button
+                    ref={(node) => {
+                      if (node) noteEditButtonRefs.current[note.id] = node;
+                      else delete noteEditButtonRefs.current[note.id];
+                    }}
                     type="button"
                     className="ax-icon-btn"
                     title={t('rail.editNote')}

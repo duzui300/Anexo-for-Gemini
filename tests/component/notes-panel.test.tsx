@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { applyCommand, type DbCommand } from '@/data/commands';
 import { createDefaultDb } from '@/data/defaults';
 import type { ConversationDetail } from '@/types/conversation';
 
 const mocks = vi.hoisted(() => ({
   conversationId: 'conv-a' as string | null,
   detail: null as ConversationDetail | null,
-  dispatchAndCommit: vi.fn(async () => ({})),
+  dispatchAndCommit: vi.fn(async (_command?: DbCommand) => ({})),
   jumpToMessage: vi.fn(async () => true),
   setPendingJump: vi.fn(async () => undefined),
   cachedConversationRoute: vi.fn(async () => null as { account?: string | null } | null),
@@ -308,6 +309,182 @@ describe('NotesPanel', () => {
         role: 'user',
         passageAnchor: true,
       });
+    });
+  });
+
+  it('restores focus to the filter input after clicking inline and empty-state clear buttons', () => {
+    render(<NotesPanel />);
+
+    const filterInput = screen.getByRole('textbox', { name: t('rail.notesFilter') });
+    fireEvent.change(filterInput, { target: { value: 'benchmark' } });
+
+    const inlineClear = document.querySelector<HTMLButtonElement>('.ax-rail__search-clear')!;
+    inlineClear.focus();
+    fireEvent.click(inlineClear);
+    expect(document.activeElement).toBe(filterInput);
+
+    fireEvent.change(filterInput, { target: { value: 'no-such-note' } });
+    const emptyClear = screen
+      .getAllByRole('button', { name: t('rail.clearFilter') })
+      .find((button) => !button.classList.contains('ax-rail__search-clear'))!;
+    emptyClear.focus();
+    fireEvent.click(emptyClear);
+    expect(document.activeElement).toBe(filterInput);
+  });
+
+  it('restores focus to compose trigger after draft save, cancel, and Escape, and to edit button after inline edit save, cancel, and Escape', async () => {
+    mocks.dispatchAndCommit.mockImplementation(async (command?: DbCommand) => {
+      if (command) {
+        const current = useDbStore.getState().db;
+        useDbStore.setState({ db: applyCommand(current, command) });
+      }
+      return {};
+    });
+
+    render(<NotesPanel />);
+
+    // Draft cancel restores focus to compose trigger
+    fireEvent.click(screen.getByRole('button', { name: t('rail.addNote') }));
+    const cancelDraftBtn = screen.getByRole('button', { name: t('common.cancel') });
+    cancelDraftBtn.focus();
+    fireEvent.click(cancelDraftBtn);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: t('rail.addNote') }));
+
+    // Draft Escape restores focus to compose trigger
+    fireEvent.click(screen.getByRole('button', { name: t('rail.addNote') }));
+    const draftBox = screen.getByRole('textbox', { name: t('rail.notesPlaceholder') });
+    draftBox.focus();
+    fireEvent.keyDown(draftBox, { key: 'Escape' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: t('rail.addNote') }));
+
+    // Draft save restores focus to compose trigger
+    fireEvent.click(screen.getByRole('button', { name: t('rail.addNote') }));
+    const draftBox2 = screen.getByRole('textbox', { name: t('rail.notesPlaceholder') });
+    fireEvent.change(draftBox2, { target: { value: 'Saved focus note' } });
+    const addBtn = screen.getByRole('button', { name: t('rail.addNote') });
+    addBtn.focus();
+    fireEvent.click(addBtn);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        document.querySelector<HTMLButtonElement>('.ax-notes__compose-trigger'),
+      );
+    });
+
+    // Inline edit cancel restores focus to that note's edit button
+    const editButtons = screen.getAllByRole('button', { name: t('rail.editNote') });
+    fireEvent.click(editButtons[0]!);
+    const cancelEditBtn = screen.getByRole('button', { name: t('common.cancel') });
+    cancelEditBtn.focus();
+    fireEvent.click(cancelEditBtn);
+    expect(document.activeElement).toBe(
+      screen.getAllByRole('button', { name: t('rail.editNote') })[0],
+    );
+
+    // Inline edit Escape restores focus to that note's edit button
+    fireEvent.click(screen.getAllByRole('button', { name: t('rail.editNote') })[0]!);
+    const editBox = screen.getByRole('textbox', { name: t('rail.notesPlaceholder') });
+    editBox.focus();
+    fireEvent.keyDown(editBox, { key: 'Escape' });
+    expect(document.activeElement).toBe(
+      screen.getAllByRole('button', { name: t('rail.editNote') })[0],
+    );
+
+    // Inline edit save restores focus to that note's edit button
+    fireEvent.click(screen.getAllByRole('button', { name: t('rail.editNote') })[0]!);
+    const editBox2 = screen.getByRole('textbox', { name: t('rail.notesPlaceholder') });
+    fireEvent.change(editBox2, { target: { value: 'Edited focus note' } });
+    const saveEditBtn = screen.getByRole('button', { name: t('common.save') });
+    saveEditBtn.focus();
+    fireEvent.click(saveEditBtn);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getAllByRole('button', { name: t('rail.editNote') })[0],
+      );
+    });
+  });
+
+  it('restores focus to neighbor row, draft textarea, or filter input on note deletion and keeps focus on failed actions', async () => {
+    const db = createDefaultDb(1_000);
+    db.notes.n1 = {
+      id: 'n1',
+      conversationId: 'conv-a',
+      messageId: 'm1',
+      messageIndex: 0,
+      role: 'user',
+      anchorText: 'First',
+      text: 'Newest note',
+      conversationTitle: 'Design Doc',
+      createdAt: 100,
+      updatedAt: 300,
+      orphaned: false,
+    };
+    db.notes.n2 = {
+      id: 'n2',
+      conversationId: 'conv-a',
+      messageId: 'm2',
+      messageIndex: 1,
+      role: 'assistant',
+      anchorText: 'Second',
+      text: 'Older note',
+      conversationTitle: 'Design Doc',
+      createdAt: 100,
+      updatedAt: 200,
+      orphaned: false,
+    };
+    useDbStore.setState({ db, hydrated: true, error: null });
+
+    mocks.dispatchAndCommit.mockImplementation(async (command?: DbCommand) => {
+      if (command) {
+        const current = useDbStore.getState().db;
+        useDbStore.setState({ db: applyCommand(current, command) });
+      }
+      return {};
+    });
+
+    const { rerender } = render(<NotesPanel />);
+
+    // Failed delete keeps focus on the retryable delete button
+    mocks.dispatchAndCommit.mockRejectedValueOnce(new Error('Delete failed'));
+    const firstDeleteBtn = screen.getAllByRole('button', { name: t('common.delete') })[0]!;
+    firstDeleteBtn.focus();
+    fireEvent.click(firstDeleteBtn);
+    await waitFor(() => {
+      expect(screen.getByText('Delete failed')).toBeInTheDocument();
+    });
+    expect(document.activeElement).toBe(firstDeleteBtn);
+
+    // Deleting first note moves focus to the next surviving note row
+    fireEvent.click(firstDeleteBtn);
+    await waitFor(() => {
+      expect(screen.queryByText('Newest note')).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(screen.getByText('Older note').closest('button'));
+    });
+
+    // Deleting the last note flips showComposer to true and focuses the draft textarea
+    const lastDeleteBtn = screen.getByRole('button', { name: t('common.delete') });
+    lastDeleteBtn.focus();
+    fireEvent.click(lastDeleteBtn);
+    await waitFor(() => {
+      expect(screen.queryByText('Older note')).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(
+        screen.getByRole('textbox', { name: t('rail.notesPlaceholder') }),
+      );
+    });
+
+    // When there is no note target (no active conversation), deleting the last visible note falls back to filter input
+    mocks.conversationId = null;
+    mocks.detail = null;
+    seedNotes(false, true);
+    rerender(<NotesPanel />);
+    fireEvent.click(screen.getByRole('button', { name: t('rail.all') }));
+    const crossChatDeleteBtn = screen.getByRole('button', { name: t('common.delete') });
+    crossChatDeleteBtn.focus();
+    fireEvent.click(crossChatDeleteBtn);
+    await waitFor(() => {
+      expect(screen.queryByText('Follow up with infra team')).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(
+        screen.getByRole('textbox', { name: t('rail.notesFilter') }),
+      );
     });
   });
 });

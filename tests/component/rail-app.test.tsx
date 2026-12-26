@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { applyCommand, type DbCommand } from '@/data/commands';
 import { createDefaultDb } from '@/data/defaults';
 import type { Settings, UiSettings } from '@/data/schema';
 import type { ConversationDetail } from '@/types/conversation';
@@ -10,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   detail: null as ConversationDetail | null,
   useConversationDetail: vi.fn(),
   updateSettings: vi.fn(async (_patch: { ui?: Partial<UiSettings> }) => undefined),
-  dispatchAndCommit: vi.fn(async () => ({})),
+  dispatchAndCommit: vi.fn(async (_command?: DbCommand) => ({})),
   jumpToMessage: vi.fn(async () => true),
   peekPendingJump: vi.fn(async (): Promise<PendingJumpPayload | null> => null),
   takePendingJump: vi.fn(
@@ -58,6 +59,7 @@ vi.mock('@/features/export/open-chat-export', () => ({
 import { RailApp } from '@/app/rail/App';
 import { t } from '@/i18n';
 import { useDbStore } from '@/stores/db-store';
+import { useSideChatStore } from '@/stores/sidechat-store';
 import { useUiStore } from '@/stores/ui-store';
 
 function seedRail(
@@ -356,5 +358,115 @@ describe('RailApp shell behavior', () => {
     const titleEl = screen.getByText(t('rail.minimap'));
     dispatchPointerDown(titleEl, 0);
     expect(screen.queryByRole('menu', { name: t('rail.export') })).toBeNull();
+  });
+
+  it('keeps Escape dismissal working after unmounting controls in Notes, Bookmarks, and Side Chat panels', async () => {
+    mocks.dispatchAndCommit.mockImplementation(async (command?: DbCommand) => {
+      if (command) {
+        const current = useDbStore.getState().db;
+        useDbStore.setState({ db: applyCommand(current, command) });
+      }
+      return {};
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+
+    // 1) NotesPanel: canceling draft composer restores focus inside rail so Escape closes rail
+    seedRail({ railOpen: true, railTab: 'notes' });
+    const dbWithNote = useDbStore.getState().db;
+    dbWithNote.notes.n1 = {
+      id: 'n1',
+      conversationId: 'conv-1',
+      messageId: 'm1',
+      messageIndex: 0,
+      role: 'user',
+      anchorText: 'Question 1',
+      text: 'Existing rail note',
+      conversationTitle: 'Active Conversation',
+      createdAt: 100,
+      updatedAt: 200,
+      orphaned: false,
+    };
+    useDbStore.setState({ db: { ...dbWithNote } });
+
+    render(<RailApp host={host} />);
+
+    fireEvent.click(screen.getByRole('button', { name: t('rail.addNote') }));
+    const cancelDraftBtn = screen.getByRole('button', { name: t('common.cancel') });
+    cancelDraftBtn.focus();
+    fireEvent.click(cancelDraftBtn);
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({ ui: { railOpen: false } });
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: t('rail.notes') }));
+
+    // 2) BookmarksPanel: deleting the last bookmark restores focus inside rail so Escape closes rail
+    act(() => {
+      const db = useDbStore.getState().db;
+      db.bookmarks.b1 = {
+        id: 'b1',
+        conversationId: 'conv-1',
+        messageId: 'm2',
+        messageIndex: 1,
+        role: 'assistant',
+        preview: 'Answer 1',
+        conversationTitle: 'Active Conversation',
+        createdAt: 200,
+      };
+      useDbStore.setState({
+        db: {
+          ...db,
+          settings: {
+            ...db.settings,
+            ui: { ...db.settings.ui, railOpen: true, railTab: 'bookmarks' },
+          },
+        },
+      });
+    });
+
+    const deleteBookmarkBtn = screen.getByRole('button', { name: t('common.delete') });
+    deleteBookmarkBtn.focus();
+    fireEvent.click(deleteBookmarkBtn);
+    await waitFor(() => {
+      expect(screen.queryByText('Answer 1')).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(
+        screen.getByRole('textbox', { name: t('rail.bookmarksFilter') }),
+      );
+    });
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({ ui: { railOpen: false } });
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: t('rail.bookmarks') }));
+
+    // 3) SideChatPanel: clicking Clear restores focus to textarea so Escape closes rail
+    act(() => {
+      const db = useDbStore.getState().db;
+      useDbStore.setState({
+        db: {
+          ...db,
+          settings: {
+            ...db.settings,
+            ai: { ...db.settings.ai, enabled: true },
+            ui: { ...db.settings.ui, railOpen: true, railTab: 'sideChat' },
+          },
+        },
+      });
+      useSideChatStore.setState({
+        conversationId: 'conv-1',
+        messages: [{ role: 'user', content: 'Hello side chat' }],
+      });
+    });
+
+    const clearChatBtn = screen.getByRole('button', { name: t('sidechat.clear') });
+    clearChatBtn.focus();
+    fireEvent.click(clearChatBtn);
+    expect(document.activeElement).toBe(screen.getByLabelText(t('sidechat.placeholder')));
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({ ui: { railOpen: false } });
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: t('rail.sideChat') }));
+
+    useSideChatStore.setState({ conversationId: null, messages: [] });
   });
 });

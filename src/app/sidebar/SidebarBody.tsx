@@ -53,6 +53,7 @@ export function SidebarBody({ open }: { open: boolean }) {
   const [focusFolderRequest, setFocusFolderRequest] = useState<FolderFocusRequest | null>(null);
   const focusSeqRef = useRef(0);
   const folderFormOpenerRef = useRef<HTMLElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const index = useConversationIndex(open);
   const rawItems = useMemo(() => conversationItems(index.data), [index.data]);
@@ -232,6 +233,7 @@ export function SidebarBody({ open }: { open: boolean }) {
         <div className="ax-sidebar__search-wrap">
           <Search className="ax-sidebar__search-icon" size={14} />
           <input
+            ref={searchInputRef}
             className="ax-input ax-sidebar__search"
             value={search}
             placeholder={t('sidebar.search')}
@@ -243,7 +245,12 @@ export function SidebarBody({ open }: { open: boolean }) {
               type="button"
               className="ax-icon-btn ax-sidebar__search-clear"
               aria-label={t('common.cancel')}
-              onClick={() => setSearch('')}
+              onClick={() => {
+                setSearch('');
+                if (isValidReturnTarget(searchInputRef.current)) {
+                  searchInputRef.current.focus();
+                }
+              }}
             >
               <X size={13} />
             </button>
