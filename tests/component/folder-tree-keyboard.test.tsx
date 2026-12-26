@@ -182,7 +182,9 @@ describe('FolderSection ARIA tree and roving focus', () => {
 
     // Initially first folder (Alpha) has tabIndex=0
     expect(getItems()[0]).toHaveAttribute('tabindex', '0');
-    getItems()[0]!.focus();
+    act(() => {
+      getItems()[0]!.focus();
+    });
     expect(document.activeElement).toBe(getItems()[0]);
 
     // ArrowDown -> Beta
@@ -262,7 +264,9 @@ describe('FolderSection ARIA tree and roving focus', () => {
       tree.querySelector<HTMLDivElement>(`[role="treeitem"][data-folder-id="${id}"]`)!;
 
     // Focus Gamma and Alt+ArrowUp -> moves before Beta
-    itemById('f3').focus();
+    act(() => {
+      itemById('f3').focus();
+    });
     await act(async () => {
       fireEvent.keyDown(itemById('f3'), { key: 'ArrowUp', altKey: true });
       await Promise.resolve();
@@ -279,7 +283,9 @@ describe('FolderSection ARIA tree and roving focus', () => {
     expect(document.activeElement).toBe(itemById('f3'));
 
     // Focus Beta and Alt+ArrowRight -> nests inside collapsed Alpha, expanding Alpha
-    itemById('f2').focus();
+    act(() => {
+      itemById('f2').focus();
+    });
     await act(async () => {
       fireEvent.keyDown(itemById('f2'), { key: 'ArrowRight', altKey: true });
       await Promise.resolve();
