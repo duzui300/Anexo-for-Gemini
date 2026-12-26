@@ -57,6 +57,29 @@ describe('Markdown', () => {
       }
     });
 
+    it('strips nested form payloads and prevents template-bypass reassembly', () => {
+      const payload = [
+        '<form><form><input name="x" /><button>Steal</button></form></form>',
+        '',
+        'Before',
+        '',
+        '<form><form><math><mtext></form><form><mglyph><style></math><img src=x onerror=alert(1)></form></form>',
+      ].join('\n');
+
+      const { container } = render(<Markdown text={payload} />);
+
+      for (const forbidden of ['form', 'input', 'button', 'math', 'style', 'img']) {
+        expect(container.querySelector(forbidden)).toBeNull();
+      }
+      expect(container.innerHTML).not.toContain('onerror');
+      expect(container.textContent).toContain('Before');
+
+      const templateSanitized = DOMPurify.sanitize('<form>{<form></form>{7*7}}</form>', {
+        SAFE_FOR_TEMPLATES: true,
+      });
+      expect(templateSanitized).not.toContain('{{');
+    });
+
     it('strips popover, download, class, id, style, data-*, and aria-* attributes', () => {
       const payload = [
         '<p class="ax-error" id="fake-error" style="color:red" popover="auto" data-testid="spoof" aria-label="Spoofed">Alert text</p>',
