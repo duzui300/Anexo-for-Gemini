@@ -277,7 +277,7 @@ export const zhCN: Record<MessageKey, string> = {
   'prompts.tabPrompts': '提示词',
   'prompts.tabPacks': '提示词包',
   'prompts.variablesTitle': '填写提示词变量',
-  'prompts.variablesHint': 'Tab 切换字段 · Enter 或 Ctrl/Cmd+Enter 插入 · Esc 取消',
+  'prompts.variablesHint': 'Tab 切换字段 · Ctrl/Cmd+Enter 插入 · Esc 取消',
   'prompts.variablesPreview': '预览',
   'prompts.variablesPlaceholder': '输入 {name}…',
   'prompts.packsInstalled': '已安装的提示词包',

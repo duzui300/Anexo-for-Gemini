@@ -960,7 +960,7 @@ describe('cross-surface focus handoff and modal containment', () => {
     const topicInput = screen.getByLabelText('topic');
     fireEvent.change(topicInput, { target: { value: 'Shadow DOM' } });
     await act(async () => {
-      fireEvent.keyDown(topicInput, { key: 'Enter' });
+      fireEvent.keyDown(topicInput, { key: 'Enter', ctrlKey: true });
       await Promise.resolve();
     });
 
