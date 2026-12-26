@@ -734,9 +734,15 @@ async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> 
   return result;
 }
 
+export const POST_SWITCH_DEFERRAL_TTL_MS = 5_000;
+
 let accountEpoch = 0;
 let trackedAccount: string | null = null;
-let deferredBaseline: { account: string; ids: ReadonlySet<string> } | null = null;
+let deferredBaseline: {
+  account: string;
+  ids: ReadonlySet<string>;
+  expiresAt: number;
+} | null = null;
 let baselineInstalledForEpoch = false;
 let lastObservedSidebar: { account: string; ids: readonly string[] } | null = null;
 let revealAttempted = false;
@@ -757,6 +763,9 @@ function recordObservedSidebar(
   collapsed: boolean,
   hasSidebar: boolean,
 ): void {
+  if (deferredBaseline !== null && Date.now() >= deferredBaseline.expiresAt) {
+    deferredBaseline = null;
+  }
   if (
     !hasSidebar ||
     collapsed ||
@@ -803,14 +812,22 @@ export function syncAccountEpoch(
     accountEpoch += 1;
     lastObservedSidebar = null;
     if (baselineIds && baselineIds.length > 0) {
-      deferredBaseline = { account, ids: new Set(baselineIds) };
+      deferredBaseline = {
+        account,
+        ids: new Set(baselineIds),
+        expiresAt: Date.now() + POST_SWITCH_DEFERRAL_TTL_MS,
+      };
       baselineInstalledForEpoch = true;
     } else {
       deferredBaseline = null;
       baselineInstalledForEpoch = false;
     }
   } else if (previousBaselineIds && previousBaselineIds.length > 0 && !baselineInstalledForEpoch) {
-    deferredBaseline = { account, ids: new Set(previousBaselineIds) };
+    deferredBaseline = {
+      account,
+      ids: new Set(previousBaselineIds),
+      expiresAt: Date.now() + POST_SWITCH_DEFERRAL_TTL_MS,
+    };
     baselineInstalledForEpoch = true;
     lastObservedSidebar = null;
     accountEpoch += 1;
@@ -838,7 +855,7 @@ function sameIdSet(expected: ReadonlySet<string>, actual: readonly string[]): bo
 
 function isDeferredPostSwitchScrape(account: string): boolean {
   if (!deferredBaseline) return false;
-  if (deferredBaseline.account !== account) {
+  if (deferredBaseline.account !== account || Date.now() >= deferredBaseline.expiresAt) {
     deferredBaseline = null;
     return false;
   }

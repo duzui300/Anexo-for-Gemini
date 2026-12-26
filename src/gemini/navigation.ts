@@ -7,13 +7,15 @@ export interface ConversationUrlRoute {
   gemId?: string | null;
 }
 
-/** Account key for the active Gemini path: `default`, `u/<n>`, or `b/<n>`. */
+const ACCOUNT_PATH_RE = /^\/([ub]\/\d+)(?:\/|$)/;
+
+/** Account key for the active Gemini path: `u/<n>` (defaulting bare paths to `u/0`) or `b/<n>`. */
 export function accountKeyFromPath(pathname: string = location.pathname): string {
-  const match = pathname.match(/^\/([ub]\/\d+)(?:\/|$)/);
-  return match?.[1] ?? 'default';
+  const match = pathname.match(ACCOUNT_PATH_RE);
+  return match?.[1] ?? 'u/0';
 }
 
-/** URL prefix for a known account key; unknown or default accounts stay at the root. */
+/** URL prefix for a known account key; unknown or legacy default accounts stay at the root. */
 export function accountPrefixFor(account?: string | null): string {
   return account && /^[ub]\/\d+$/.test(account) ? `/${account}` : '';
 }
@@ -25,7 +27,8 @@ export function currentAccountKey(): string {
 
 /** Preserve the active `/u/<n>` or `/b/<n>` account prefix when building Gemini URLs. */
 export function accountPrefix(pathname: string = location.pathname): string {
-  return accountPrefixFor(accountKeyFromPath(pathname));
+  const match = pathname.match(ACCOUNT_PATH_RE);
+  return match ? `/${match[1]}` : '';
 }
 
 function conversationPath(id: string, route?: ConversationUrlRoute | null): string {

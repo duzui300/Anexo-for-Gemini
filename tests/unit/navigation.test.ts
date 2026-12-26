@@ -76,15 +76,16 @@ describe('Gemini navigation URLs', () => {
 });
 
 describe('Gemini account keys', () => {
-  it('reads the account key from the pathname', () => {
+  it('reads the account key from the pathname and canonicalizes bare paths to u/0', () => {
     expect(accountKeyFromPath('/u/0/app/abc')).toBe('u/0');
     expect(accountKeyFromPath('/u/12/app')).toBe('u/12');
     expect(accountKeyFromPath('/b/0/app/abc')).toBe('b/0');
     expect(accountKeyFromPath('/b/3')).toBe('b/3');
-    expect(accountKeyFromPath('/app/abc')).toBe('default');
-    expect(accountKeyFromPath('/gem/gem-id/abc')).toBe('default');
-    expect(accountKeyFromPath('/')).toBe('default');
-    expect(accountKeyFromPath('/u/0extra/app')).toBe('default');
+    expect(accountKeyFromPath('/app/abc')).toBe('u/0');
+    expect(accountKeyFromPath('/gem/gem-id/abc')).toBe('u/0');
+    expect(accountKeyFromPath('/share/share-id')).toBe('u/0');
+    expect(accountKeyFromPath('/')).toBe('u/0');
+    expect(accountKeyFromPath('/u/0extra/app')).toBe('u/0');
   });
 
   it('maps account keys to URL prefixes', () => {
@@ -99,6 +100,7 @@ describe('Gemini account keys', () => {
   it('builds links for the summary account rather than the open account', () => {
     history.replaceState({}, '', '/u/0/app/current');
 
+    expect(buildConversationUrlForAccount('conversation', 'u/0')).toBe('/u/0/app/conversation');
     expect(buildConversationUrlForAccount('conversation', 'u/1')).toBe('/u/1/app/conversation');
     expect(buildConversationUrlForAccount('conversation', 'default')).toBe('/app/conversation');
     expect(buildConversationUrlForAccount('a/b', 'b/0')).toBe('/b/0/app/a%2Fb');
@@ -106,6 +108,13 @@ describe('Gemini account keys', () => {
     // Legacy summaries have no account and keep the open account prefix.
     expect(buildConversationUrlForAccount('conversation')).toBe('/u/0/app/conversation');
     expect(currentAccountKey()).toBe('u/0');
+
+    // Bare /app pages keep relative /app URLs while still resolving currentAccountKey() to u/0.
+    history.replaceState({}, '', '/app/current');
+    expect(currentAccountKey()).toBe('u/0');
+    expect(buildConversationUrl('abc', '/app/old')).toBe('/app/abc');
+    expect(buildConversationUrlForAccount('abc')).toBe('/app/abc');
+    expect(buildConversationUrlForAccount('abc', 'u/0')).toBe('/u/0/app/abc');
   });
 
   it('preserves Gem and Share routes across account prefixes and legacy fallbacks', () => {

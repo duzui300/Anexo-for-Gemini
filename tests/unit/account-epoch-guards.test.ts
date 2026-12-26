@@ -30,6 +30,7 @@ import {
   getAccountEpoch,
   getSidebarSnapshot,
   listConversationPage,
+  POST_SWITCH_DEFERRAL_TTL_MS,
   resetHistoryReveal,
   searchConversationPage,
   setOnCompleteHistoryReconciled,
@@ -158,6 +159,28 @@ describe('monotonic account epoch', () => {
     setPath('/u/0/app');
     const afterReturn = getAccountEpoch();
     expect(afterReturn).toBe(afterB + 1);
+  });
+
+  it('treats /app and /u/0/app transitions as the same primary account without incrementing epoch or deferring live rows', async () => {
+    setPath('/app/chat_a');
+    syncAccountEpoch();
+    renderExpandedSidebar([{ id: 'chat_a', title: 'Primary Chat A' }]);
+    const initialPage = await listConversationPage();
+    expect(initialPage.items.map((item) => [item.id, item.account])).toEqual([['chat_a', 'u/0']]);
+
+    const epochBefore = getAccountEpoch();
+
+    // SPA transition from bare /app to /u/0/app keeps the same epoch and live rows.
+    setPath('/u/0/app/chat_a');
+    expect(getAccountEpoch()).toBe(epochBefore);
+    const u0Page = await listConversationPage();
+    expect(u0Page.items.map((item) => [item.id, item.account])).toEqual([['chat_a', 'u/0']]);
+
+    // Transition back to bare /app also stays on u/0 without deferral.
+    setPath('/app/chat_a');
+    expect(getAccountEpoch()).toBe(epochBefore);
+    const barePage = await listConversationPage();
+    expect(barePage.items.map((item) => [item.id, item.account])).toEqual([['chat_a', 'u/0']]);
   });
 });
 
@@ -519,6 +542,34 @@ describe('post-switch deferred live scrape', () => {
     expect(immediatePage.items.map((item) => item.id)).toEqual(['next_c']);
     expect(rememberSpy).toHaveBeenCalledTimes(1);
     expect(await conversationCache.cachedConversationAccount('next_c')).toBe('u/2');
+  });
+
+  it('expires deferredBaseline after POST_SWITCH_DEFERRAL_TTL_MS when sidebar IDs stay unchanged', async () => {
+    vi.useFakeTimers();
+    const rememberSpy = vi.spyOn(conversationCache, 'rememberConversations');
+    renderExpandedSidebar([{ id: 'shared_id', title: 'Unchanged Row' }]);
+
+    // Real account switch where the sidebar IDs happen to stay identical.
+    setPath('/u/1/app');
+    syncAccountEpoch('u/1', ['shared_id']);
+
+    // Before expiry, deferral protects outgoing rows.
+    const deferredPage = await listConversationPage({ account: 'u/1' });
+    expect(deferredPage.items).toEqual([]);
+    expect(rememberSpy).not.toHaveBeenCalled();
+
+    // Still deferred just before the TTL boundary.
+    await vi.advanceTimersByTimeAsync(POST_SWITCH_DEFERRAL_TTL_MS - 1);
+    const stillDeferred = await listConversationPage({ account: 'u/1' });
+    expect(stillDeferred.items).toEqual([]);
+    expect(rememberSpy).not.toHaveBeenCalled();
+
+    // Once the TTL elapses, deferral clears automatically instead of deadlocking forever.
+    await vi.advanceTimersByTimeAsync(1);
+    const recoveredPage = await listConversationPage({ account: 'u/1' });
+    expect(recoveredPage.items.map((item) => item.id)).toEqual(['shared_id']);
+    expect(rememberSpy).toHaveBeenCalledTimes(1);
+    expect(await conversationCache.cachedConversationAccount('shared_id')).toBe('u/1');
   });
 });
 

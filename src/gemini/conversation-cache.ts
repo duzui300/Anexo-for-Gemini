@@ -136,7 +136,12 @@ function isCachedConversation(value: unknown): value is CachedConversation {
 }
 
 function normalizeAccount(account: unknown): string | undefined {
-  return typeof account === 'string' && ACCOUNT_KEY.test(account) ? account : undefined;
+  if (typeof account !== 'string' || !ACCOUNT_KEY.test(account)) return undefined;
+  return account === 'default' ? 'u/0' : account;
+}
+
+function canonicalAccount(account: string): string {
+  return account === 'default' ? 'u/0' : account;
 }
 
 function normalizeRouteKind(routeKind: unknown): ConversationRouteKind | undefined {
@@ -274,6 +279,7 @@ export async function rememberConversations(
   account: string = currentAccountKey(),
 ): Promise<void> {
   if (items.length === 0 || !storageArea()) return;
+  const scopedAccount = canonicalAccount(account);
   const entries = await loadCache();
   const now = Date.now();
   let changed = false;
@@ -295,7 +301,7 @@ export async function rememberConversations(
     if (
       !existing ||
       existing.title !== nextTitle ||
-      existing.account !== account ||
+      existing.account !== scopedAccount ||
       existing.routeKind !== nextRouteKind ||
       existing.gemId !== nextGemId ||
       now - existing.lastSeen >= TOUCH_INTERVAL_MS
@@ -304,7 +310,7 @@ export async function rememberConversations(
         id: item.id,
         title: nextTitle,
         lastSeen: now,
-        account,
+        account: scopedAccount,
         ...(nextRouteKind ? { routeKind: nextRouteKind } : {}),
         ...(nextGemId ? { gemId: nextGemId } : {}),
       };
@@ -323,8 +329,9 @@ export async function cachedConversationSummaries(
   account?: string,
 ): Promise<ConversationSummary[]> {
   const entries = await loadCache();
+  const targetAccount = account === undefined ? undefined : canonicalAccount(account);
   return Object.values(entries)
-    .filter((entry) => account === undefined || entry.account === account)
+    .filter((entry) => targetAccount === undefined || entry.account === targetAccount)
     .sort((a, b) => b.lastSeen - a.lastSeen)
     .map((entry) => ({
       id: entry.id,
@@ -424,12 +431,13 @@ export async function forgetConversations(
 ): Promise<string[]> {
   const unique = [...new Set(ids.filter((id) => id.length > 0))];
   if (unique.length === 0) return [];
+  const targetAccount = account === undefined ? undefined : canonicalAccount(account);
   const entries = await loadCache();
   const removed: string[] = [];
   let touched = false;
   for (const id of unique) {
     const existing = entries[id];
-    if (account !== undefined && existing?.account !== account) continue;
+    if (targetAccount !== undefined && existing?.account !== targetAccount) continue;
     touched = true;
     pendingUpserts.delete(id);
     pendingDeletes.add(id);
@@ -454,12 +462,13 @@ export async function retainConversations(
   liveIds: ReadonlySet<string>,
   account: string = currentAccountKey(),
 ): Promise<string[]> {
+  const targetAccount = canonicalAccount(account);
   const entries = await loadCache();
   const stale = Object.values(entries)
-    .filter((entry) => entry.account === account && !liveIds.has(entry.id))
+    .filter((entry) => entry.account === targetAccount && !liveIds.has(entry.id))
     .map((entry) => entry.id);
   if (stale.length === 0) return [];
-  return forgetConversations(stale, account);
+  return forgetConversations(stale, targetAccount);
 }
 
 /** Clear the cache with the rest of Anexo's local data. */
