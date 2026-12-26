@@ -309,3 +309,91 @@ test('preserves saved folders and assignments across disjoint sidebar reconcilia
 
   await page.close();
 });
+
+test('handles bare /app to /u/0/app transitions and account-prefixed Gem and Share routes', async () => {
+  await clearConversationCache(context);
+
+  // 1. Bare /app route keeps unprefixed links while scoping cache entries to u/0.
+  const page = await newGeminiPage(context, {
+    url: 'https://gemini.google.com/app/conv-1?theme=dark',
+    preserveCache: true,
+  });
+  const sidebar = page.locator('#anexo-sidebar-host');
+  await expect(sidebar.locator('a.ax-conv-row__link[href="/app/conv-1"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(sidebar.locator('a.ax-conv-row__link[href="/u/0/app/conv-1"]')).toHaveCount(0);
+  await expect
+    .poll(async () => (await readConversationCache(context))['conv-1']?.account, {
+      timeout: 10_000,
+    })
+    .toBe('u/0');
+
+  // 2. Transition from bare /app to explicit /u/0/app without clearing storage.
+  await page.goto('https://gemini.google.com/u/0/app/u0-conv-1?theme=dark', {
+    waitUntil: 'domcontentloaded',
+  });
+  await openSidebar(page);
+  await expect(sidebar.locator('a.ax-conv-row__link[href="/u/0/app/u0-conv-1"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(sidebar.locator('a.ax-conv-row__link[href="/u/0/app/u0-conv-1"]')).toContainText(
+    'Personal trip itinerary',
+  );
+  await expect
+    .poll(async () => (await readConversationCache(context))['u0-conv-1']?.account, {
+      timeout: 10_000,
+    })
+    .toBe('u/0');
+
+  // 3. Account-prefixed Gem route (/u/1/gem/...) preserves /u/1 prefix and Gem metadata.
+  await page.goto('https://gemini.google.com/u/1/gem/work-gem/u1-conv-1?theme=dark', {
+    waitUntil: 'domcontentloaded',
+  });
+  await openSidebar(page);
+  await expect(
+    sidebar.locator('a.ax-conv-row__link[href="/u/1/gem/work-gem/u1-conv-1"]'),
+  ).toBeVisible({ timeout: 20_000 });
+  await expect
+    .poll(
+      async () => {
+        const record = (await readConversationCache(context))['u1-conv-1'];
+        return record
+          ? { account: record.account, routeKind: record.routeKind, gemId: record.gemId }
+          : null;
+      },
+      { timeout: 10_000 },
+    )
+    .toEqual({ account: 'u/1', routeKind: 'gem', gemId: 'work-gem' });
+
+  // 4. Account-prefixed Share route (/b/1/share/...) preserves /b/1 prefix and Share metadata.
+  await page.goto('https://gemini.google.com/b/1/share/b1-conv-1?theme=dark', {
+    waitUntil: 'domcontentloaded',
+  });
+  await openSidebar(page);
+  await expect(sidebar.locator('a.ax-conv-row__link[href="/b/1/share/b1-conv-1"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect
+    .poll(
+      async () => {
+        const record = (await readConversationCache(context))['b1-conv-1'];
+        return record ? { account: record.account, routeKind: record.routeKind } : null;
+      },
+      { timeout: 10_000 },
+    )
+    .toEqual({ account: 'b/1', routeKind: 'share' });
+
+  // Account-scoped search on /b/1/share/... does not leak /u/1 or /u/0 entries.
+  const searchInput = sidebar.locator('.ax-sidebar__search');
+  await searchInput.fill('Work Q4');
+  await expect(
+    sidebar.locator('a.ax-conv-row__link[href="/u/1/gem/work-gem/u1-conv-1"]'),
+  ).toHaveCount(0);
+  await searchInput.fill('Brand workspace');
+  await expect(sidebar.locator('a.ax-conv-row__link[href="/b/1/share/b1-conv-1"]')).toBeVisible({
+    timeout: 10_000,
+  });
+
+  await page.close();
+});

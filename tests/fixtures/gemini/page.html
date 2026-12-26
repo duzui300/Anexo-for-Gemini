@@ -260,7 +260,8 @@
         gap: 24px;
         padding: 24px 32px 120px;
       }
-      declared-route-island-page [data-testid='spark-thinking-steps'] {
+      declared-route-island-page [data-testid='spark-thinking-steps'],
+      declared-route-island-page [data-test-id='spark-thinking-steps'] {
         margin-bottom: 10px;
         padding: 8px 12px;
         border-radius: 12px;
@@ -273,13 +274,15 @@
         width: min(100%, 900px);
         margin: 0 auto;
       }
-      declared-route-island-page section[data-testid='user-query'] {
+      declared-route-island-page section[data-testid='user-query'],
+      declared-route-island-page section[data-test-id='user-query'] {
         display: flex;
         flex-direction: column;
         align-items: flex-end;
         gap: 6px;
       }
-      declared-route-island-page [data-testid='user-prompt-content'] {
+      declared-route-island-page [data-testid='user-prompt-content'],
+      declared-route-island-page [data-test-id='user-prompt-content'] {
         max-width: 72%;
         border-radius: 24px;
         padding: 12px 18px;
@@ -287,23 +290,29 @@
         font-size: 16px;
         line-height: 24px;
       }
-      declared-route-island-page [data-testid='user-prompt-content'] p {
+      declared-route-island-page [data-testid='user-prompt-content'] p,
+      declared-route-island-page [data-test-id='user-prompt-content'] p {
         margin: 0;
       }
-      declared-route-island-page [data-testid='user-prompt-collapse-pill'] {
+      declared-route-island-page [data-testid='user-prompt-collapse-pill'],
+      declared-route-island-page [data-test-id='user-prompt-collapse-pill'] {
         display: inline-block;
         margin-top: 6px;
         color: var(--m-muted);
         font-size: 12px;
       }
       declared-route-island-page [data-testid='user-turn-actions'],
-      declared-route-island-page [data-testid='chat-response-action-bar'] {
+      declared-route-island-page [data-test-id='user-turn-actions'],
+      declared-route-island-page [data-testid='chat-response-action-bar'],
+      declared-route-island-page [data-test-id='chat-response-action-bar'] {
         display: flex;
         gap: 8px;
         margin-top: 8px;
       }
       declared-route-island-page [data-testid='user-turn-actions'] button,
-      declared-route-island-page [data-testid='chat-response-action-bar'] button {
+      declared-route-island-page [data-test-id='user-turn-actions'] button,
+      declared-route-island-page [data-testid='chat-response-action-bar'] button,
+      declared-route-island-page [data-test-id='chat-response-action-bar'] button {
         border: 1px solid var(--m-border);
         border-radius: 999px;
         padding: 4px 10px;
@@ -312,14 +321,17 @@
         font-size: 12px;
         cursor: pointer;
       }
-      declared-route-island-page section[data-testid='model-response'] .markdown {
+      declared-route-island-page section[data-testid='model-response'] .markdown,
+      declared-route-island-page section[data-test-id='model-response'] .markdown {
         font-size: 16px;
         line-height: 26px;
       }
-      declared-route-island-page section[data-testid='model-response'] .markdown p {
+      declared-route-island-page section[data-testid='model-response'] .markdown p,
+      declared-route-island-page section[data-test-id='model-response'] .markdown p {
         margin: 0 0 10px;
       }
-      declared-route-island-page section[data-testid='model-response'] pre {
+      declared-route-island-page section[data-testid='model-response'] pre,
+      declared-route-island-page section[data-test-id='model-response'] pre {
         margin: 12px 0;
         padding: 12px 14px;
         border-radius: 12px;
@@ -554,6 +566,11 @@
       const lazy = lazyMode === '1' || lazyMode === 'stall';
       const lazyStall = lazyMode === 'stall';
       const islandUi = params.get('ui') === 'island';
+      const useHyphenTestId = params.get('testid') === 'hyphen';
+      const testIdAttr = useHyphenTestId ? 'data-test-id' : 'data-testid';
+      function setTestId(element, value) {
+        element.setAttribute(testIdAttr, value);
+      }
 
       function decodeId(raw) {
         let id = raw;
@@ -585,10 +602,12 @@
       function appendRow(id, chatTitle) {
         const row = document.createElement('div');
         row.className = 'conversation';
+        if (useHyphenTestId) setTestId(row, 'conversation');
         row.setAttribute('jslog', JSON.stringify([`c_${id}`]));
         if (id === currentId) row.setAttribute('aria-current', 'page');
         const title = document.createElement('span');
         title.className = 'conversation-title';
+        if (useHyphenTestId) setTestId(title, 'conversation-title');
         title.textContent = chatTitle;
         row.append(title);
         nav.append(row);
@@ -643,14 +662,34 @@
           }
         });
       } else if (lazyStall) {
-        // Keep an active loading indicator mounted without appending older rows so
-        // the adapter's 2,500ms scroll timeout path runs without prematurely exhausting.
+        // Keep an active loading indicator mounted on the initial bottom scroll so
+        // the adapter's 2,500ms scroll timeout path runs without prematurely exhausting,
+        // then recover on a subsequent scroll/Retry trigger by clearing the progressbar
+        // and appending the next batch.
         const indicator = document.createElement('div');
         indicator.className = 'loading-indicator';
         indicator.setAttribute('role', 'progressbar');
         indicator.setAttribute('aria-label', 'Loading older conversations');
         indicator.textContent = 'Loading older conversations…';
         sideScroll.append(indicator);
+
+        let lastStallAttemptAt = 0;
+        let stallAttempts = 0;
+        let stallRecovered = false;
+        sideScroll.addEventListener('scroll', (event) => {
+          const scroller = event.currentTarget;
+          if (scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 40) return;
+          if (!stallRecovered) {
+            const now = Date.now();
+            if (lastStallAttemptAt > 0 && now - lastStallAttemptAt < 500) return;
+            lastStallAttemptAt = now;
+            stallAttempts += 1;
+            if (stallAttempts <= 2) return;
+            stallRecovered = true;
+            indicator.remove();
+          }
+          appendOlderRows(20);
+        });
       }
 
       if (collapsed) sidenav.classList.add('collapsed');
@@ -695,7 +734,7 @@
       if (islandUi) {
         const scrollContainer = document.createElement('div');
         scrollContainer.className = 'island-scroll-container';
-        scrollContainer.setAttribute('data-testid', 'island-scroll-container');
+        setTestId(scrollContainer, 'island-scroll-container');
         const islandPage = document.createElement('declared-route-island-page');
         scrollContainer.append(islandPage);
         chatWindow.replaceWith(scrollContainer);
@@ -714,20 +753,20 @@
         for (const turn of current.turns) {
           if (turn.user !== null) {
             const query = document.createElement('section');
-            query.setAttribute('data-testid', 'user-query');
+            setTestId(query, 'user-query');
             query.setAttribute('data-turn-id', turn.id);
 
             const promptContent = document.createElement('div');
-            promptContent.setAttribute('data-testid', 'user-prompt-content');
+            setTestId(promptContent, 'user-prompt-content');
             const p = document.createElement('p');
             p.textContent = turn.user;
             const collapsePill = document.createElement('span');
-            collapsePill.setAttribute('data-testid', 'user-prompt-collapse-pill');
+            setTestId(collapsePill, 'user-prompt-collapse-pill');
             collapsePill.textContent = 'Show less';
             promptContent.append(p, collapsePill);
 
             const actions = document.createElement('div');
-            actions.setAttribute('data-testid', 'user-turn-actions');
+            setTestId(actions, 'user-turn-actions');
             const editBtn = document.createElement('button');
             editBtn.type = 'button';
             editBtn.textContent = 'Edit';
@@ -738,11 +777,11 @@
           }
 
           const response = document.createElement('section');
-          response.setAttribute('data-testid', 'model-response');
+          setTestId(response, 'model-response');
           response.setAttribute('data-turn-id', turn.id);
 
           const thinkingSteps = document.createElement('div');
-          thinkingSteps.setAttribute('data-testid', 'spark-thinking-steps');
+          setTestId(thinkingSteps, 'spark-thinking-steps');
           const thinkingMarkdown = document.createElement('div');
           thinkingMarkdown.className = 'markdown';
           const thinkingP = document.createElement('p');
@@ -765,7 +804,7 @@
           markdown.append(pre);
 
           const actionBar = document.createElement('div');
-          actionBar.setAttribute('data-testid', 'chat-response-action-bar');
+          setTestId(actionBar, 'chat-response-action-bar');
           const copyBtn = document.createElement('button');
           copyBtn.type = 'button';
           copyBtn.textContent = 'Copy';
@@ -831,10 +870,10 @@
       if (islandUi) {
         inputArea = document.createElement('div');
         inputArea.className = 'island-composer';
-        inputArea.setAttribute('data-testid', 'composer');
+        setTestId(inputArea, 'composer');
         inputArea.innerHTML =
           '<div class="island-editor" contenteditable="true" role="textbox" aria-label="Enter a prompt for Gemini"></div>' +
-          '<button type="button" data-testid="send-button" aria-label="Send message">Send</button>';
+          `<button type="button" ${testIdAttr}="send-button" aria-label="Send message">Send</button>`;
         inputContainer.append(inputArea);
         transcriptOuter.after(inputContainer);
         editor = inputArea.querySelector('.island-editor');
