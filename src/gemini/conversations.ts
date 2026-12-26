@@ -57,6 +57,8 @@ export interface ConversationPage {
   limit: number;
   cursor: string | null;
   status?: ConversationPageStatus;
+  /** Number of leading items on this page from the live phase (remainder are cached-only). */
+  liveItemCount?: number;
 }
 
 export interface ConversationListOptions {
@@ -64,6 +66,12 @@ export interface ConversationListOptions {
   offset?: number;
   /** Id of the last item already returned; the next page starts after it. */
   cursor?: string | null;
+  /**
+   * Ordered recent conversation IDs from loaded pages in the active phase.
+   * Searched in reverse if `cursor` has vanished so pagination resumes after
+   * the nearest surviving anchor instead of jumping to the end.
+   */
+  fallbackAnchors?: readonly string[];
   archived?: boolean;
   /** Target account key for this read; defaults to currentAccountKey(). */
   account?: string;
@@ -891,6 +899,28 @@ function encodeCacheCursor(id: string | null): string {
   return id ? `${CACHE_CURSOR_PREFIX}${id}` : CACHE_CURSOR_PREFIX;
 }
 
+function resolveStartIndexAfterCursor(
+  items: readonly ConversationSummary[],
+  afterId: string | null,
+  fallbackAnchors?: readonly string[],
+): number {
+  if (!afterId) return 0;
+  const directIndex = items.findIndex((item) => item.id === afterId);
+  if (directIndex >= 0) return directIndex + 1;
+  if (fallbackAnchors && fallbackAnchors.length > 0) {
+    const indexById = new Map<string, number>();
+    for (let i = 0; i < items.length; i += 1) {
+      const id = items[i]!.id;
+      if (!indexById.has(id)) indexById.set(id, i);
+    }
+    for (let i = fallbackAnchors.length - 1; i >= 0; i -= 1) {
+      const anchorIndex = indexById.get(fallbackAnchors[i]!);
+      if (anchorIndex !== undefined) return anchorIndex + 1;
+    }
+  }
+  return 0;
+}
+
 /**
  * Subscribe to complete-history reconciliation when native paging reaches the
  * end. The adapter reports the account it reconciled plus the cached ids it
@@ -1080,11 +1110,11 @@ export async function listConversationPage(
 
   // Phase 2: cached-only tail (only entered after live rows are exhausted or unavailable).
   if (parsedCursor.phase === 'cache') {
-    let cacheStart = 0;
-    if (parsedCursor.afterId) {
-      const index = cachedOnly.findIndex((item) => item.id === parsedCursor.afterId);
-      cacheStart = index >= 0 ? index + 1 : cachedOnly.length;
-    }
+    const cacheStart = resolveStartIndexAfterCursor(
+      cachedOnly,
+      parsedCursor.afterId,
+      options.fallbackAnchors,
+    );
     const items = cachedOnly.slice(cacheStart, cacheStart + limit);
     const hasMoreCache = cacheStart + items.length < cachedOnly.length;
     const cursor =
@@ -1096,6 +1126,7 @@ export async function listConversationPage(
       limit,
       cursor,
       status: cursor ? 'ok' : 'exhausted',
+      liveItemCount: 0,
     };
   }
 
@@ -1103,9 +1134,11 @@ export async function listConversationPage(
   // cached-only rows ahead of future live batches.
   let start = startOffset;
   if (parsedCursor.afterId) {
-    const index = hydratedLive.findIndex((item) => item.id === parsedCursor.afterId);
-    // A vanished cursor means the list is gone or reset; treat it as the end of live rows.
-    start = index >= 0 ? index + 1 : hydratedLive.length;
+    start = resolveStartIndexAfterCursor(
+      hydratedLive,
+      parsedCursor.afterId,
+      options.fallbackAnchors,
+    );
   }
 
   // Transient timeout or offline failure: preserve the live cursor so the user
@@ -1123,6 +1156,7 @@ export async function listConversationPage(
       limit,
       cursor: preservedCursor,
       status: olderResult,
+      liveItemCount: unreadLive.length,
     };
   }
 
@@ -1140,6 +1174,7 @@ export async function listConversationPage(
       limit,
       cursor,
       status: cursor ? 'ok' : hasSidebar ? 'ok' : 'exhausted',
+      liveItemCount: 0,
     };
   }
 
@@ -1156,7 +1191,7 @@ export async function listConversationPage(
       liveItems.length > 0
         ? (liveItems[liveItems.length - 1]?.id ?? null)
         : olderResult === 'grew'
-          ? (options.cursor ?? hydratedLive[hydratedLive.length - 1]?.id ?? null)
+          ? (hydratedLive[hydratedLive.length - 1]?.id ?? null)
           : null;
     return {
       items: liveItems,
@@ -1165,6 +1200,7 @@ export async function listConversationPage(
       limit,
       cursor,
       status: 'ok',
+      liveItemCount: liveItems.length,
     };
   }
 
@@ -1185,6 +1221,7 @@ export async function listConversationPage(
       limit,
       cursor,
       status: cursor ? 'ok' : historyExhausted ? 'exhausted' : 'ok',
+      liveItemCount: liveItems.length,
     };
   }
 
@@ -1195,6 +1232,7 @@ export async function listConversationPage(
     limit,
     cursor: null,
     status: historyExhausted || !hasSidebar ? 'exhausted' : 'ok',
+    liveItemCount: liveItems.length,
   };
 }
 
