@@ -2,6 +2,16 @@ import { z } from 'zod';
 
 export const SCHEMA_VERSION = 1;
 
+export const DB_LIMITS = {
+  folders: 1_000,
+  conversationFolders: 10_000,
+  bookmarks: 5_000,
+  notes: 2_000,
+  prompts: 1_000,
+  installedPacks: 200,
+  collapsedFolderIds: 1_000,
+} as const;
+
 const FORBIDDEN_IDS = new Set(['__proto__', 'constructor', 'prototype']);
 const idSchema = z
   .string()
@@ -115,7 +125,7 @@ export const UiSettingsSchema = z.object({
   minimapDepth: z.enum(['prompts', 'all']),
   minimapCodeOnly: z.boolean(),
   sidebarShowCounts: z.boolean(),
-  collapsedFolderIds: z.array(idSchema),
+  collapsedFolderIds: z.array(idSchema).max(DB_LIMITS.collapsedFolderIds),
 });
 export type UiSettings = z.infer<typeof UiSettingsSchema>;
 
@@ -157,26 +167,36 @@ export const LocalFlagsSchema = z.object({
 });
 export type LocalFlags = z.infer<typeof LocalFlagsSchema>;
 
-function idRecord<T extends z.ZodType>(valueSchema: T) {
-  return z
+function idRecord<T extends z.ZodType>(valueSchema: T, maxEntries?: number) {
+  let input = z
     .unknown()
     .refine(
       (value) => value === null || typeof value !== 'object' || !Object.hasOwn(value, '__proto__'),
       'Reserved identifier',
-    )
-    .pipe(z.record(idSchema, valueSchema));
+    );
+  if (maxEntries !== undefined) {
+    input = input.refine(
+      (value) =>
+        value === null ||
+        typeof value !== 'object' ||
+        Array.isArray(value) ||
+        Object.keys(value).length <= maxEntries,
+      `Too many entries (max ${maxEntries})`,
+    );
+  }
+  return input.pipe(z.record(idSchema, valueSchema));
 }
 
 export const DbSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
   revision: z.number().int().nonnegative(),
   updatedAt: timestampSchema,
-  folders: idRecord(FolderSchema),
-  conversationFolders: idRecord(idSchema),
-  bookmarks: idRecord(BookmarkSchema),
-  notes: idRecord(NoteSchema),
-  prompts: idRecord(PromptSchema),
-  installedPacks: idRecord(InstalledPackSchema),
+  folders: idRecord(FolderSchema, DB_LIMITS.folders),
+  conversationFolders: idRecord(idSchema, DB_LIMITS.conversationFolders),
+  bookmarks: idRecord(BookmarkSchema, DB_LIMITS.bookmarks),
+  notes: idRecord(NoteSchema, DB_LIMITS.notes),
+  prompts: idRecord(PromptSchema, DB_LIMITS.prompts),
+  installedPacks: idRecord(InstalledPackSchema, DB_LIMITS.installedPacks),
   settings: SettingsSchema,
   flags: LocalFlagsSchema,
 });

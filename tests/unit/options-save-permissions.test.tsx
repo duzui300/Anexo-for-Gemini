@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultDb } from '@/data/defaults';
+import { MAX_IMPORT_BYTES } from '@/data/import-export';
 import type { AnexoDb } from '@/data/schema';
 
 const mocks = vi.hoisted(() => {
@@ -171,5 +172,24 @@ describe('Options save failure host permission reconciliation', () => {
     });
     expect([...mocks.grantedOrigins]).toEqual(['https://gemini.google.com/*']);
     expect(mocks.request).not.toHaveBeenCalled();
+  });
+
+  it('rejects oversized backup files before calling file.text()', async () => {
+    mocks.fetchDbSnapshot.mockResolvedValue(createDefaultDb(1000));
+    const { container } = render(<Options />);
+    await screen.findByLabelText(/preset/i);
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput).not.toBeNull();
+
+    const oversizedFile = new File(['{}'], 'huge.json', { type: 'application/json' });
+    Object.defineProperty(oversizedFile, 'size', { value: MAX_IMPORT_BYTES + 1 });
+    const textSpy = vi.spyOn(oversizedFile, 'text');
+
+    fireEvent.change(fileInput, { target: { files: [oversizedFile] } });
+
+    expect(await screen.findByText(/import limit/i)).toBeInTheDocument();
+    expect(textSpy).not.toHaveBeenCalled();
+    expect(mocks.dispatchDbCommand).not.toHaveBeenCalled();
   });
 });
