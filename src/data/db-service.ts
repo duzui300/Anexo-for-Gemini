@@ -89,17 +89,21 @@ function shouldReconcileHostPermissions(command: DbCommand): boolean {
 export async function dispatchCommand(command: DbCommand): Promise<AnexoDb> {
   return enqueue(async () => {
     const current = cached ?? (await readStored()).db;
+    let sanitizedCommand = command;
     if (command.kind === 'db/replace') {
-      await backupRaw(current);
+      const normalized = normalizeDb(command.db);
+      if (!normalized) {
+        throw new Error('Replacement database payload is required');
+      }
+      sanitizedCommand = { ...command, db: normalized };
     }
-    const sanitizedCommand =
-      command.kind === 'db/replace'
-        ? { ...command, db: normalizeDb(command.db) ?? createDefaultDb() }
-        : command;
     const next = applyCommand(current, sanitizedCommand);
     next.revision = current.revision + 1;
     next.updatedAt = Date.now();
     const validated = DbSchema.parse(next);
+    if (command.kind === 'db/replace') {
+      await backupRaw(current);
+    }
     await browser.storage.local.set({ [DB_KEY]: validated });
     cached = validated;
     if (command.kind === 'db/reset') {

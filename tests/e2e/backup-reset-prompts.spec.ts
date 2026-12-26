@@ -3,13 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  closeCommandCenter,
   extensionId,
   hasStoredApiKey,
   launchIsolatedExtensionContext,
   newGeminiPage,
   openCommandCenter,
-  openSidebar,
   readLocalStorage,
   seedConversationCache,
   settingToggle,
@@ -95,7 +93,7 @@ async function readAnexoDb(): Promise<StoredAnexoDb> {
   return stored['anexo:db'] as StoredAnexoDb;
 }
 
-test('exports, validates, and restores JSON backups from the Command Center', async () => {
+test('exports JSON backups and routes Import data to options.html from the Command Center', async () => {
   const page = await newGeminiPage(isolated.context);
   const sidebar = page.locator('#anexo-sidebar-host');
   await expect(sidebar.locator('.ax-conv-row__link')).toHaveCount(3, { timeout: 20_000 });
@@ -142,69 +140,29 @@ test('exports, validates, and restores JSON backups from the Command Center', as
   expect(Object.values(exported.db.prompts).some((p) => p.label === 'Backup Prompt')).toBe(true);
   expect(exported.db.settings.features.minimap).toBe(false);
 
-  // Mutate workspace state so valid import must actually replace it.
-  await minimapToggle.click();
-  await expect(minimapToggle).toHaveAttribute('aria-checked', 'true');
-  await closeCommandCenter(page);
-  await openSidebar(page);
-  await createFolder(page, 'Ephemeral Drift Folder');
+  // Command Center no longer renders an in-page file input for full DB import.
+  await expect(commandCenter.locator('input[type="file"]')).toHaveCount(0);
 
-  // Reopen Command Center and verify malformed JSON and non-Anexo JSON are rejected cleanly.
-  await openCommandCenter(page);
-  const fileInput = commandCenter.locator('input[type="file"]');
-
-  const malformedPath = join(workDir, 'malformed.json');
-  await writeFile(malformedPath, '{not valid json', 'utf8');
-  await fileInput.setInputFiles(malformedPath);
-  await expect(commandCenter.locator('.ax-error')).toHaveText(
-    'The selected file is not valid JSON',
+  // Clicking Import data routes to the extension options page without mutating workspace data.
+  const id = extensionId(isolated.context);
+  const actions = commandCenter.locator('.ax-settings-actions');
+  const [optionsPage] = await Promise.all([
+    isolated.context.waitForEvent('page'),
+    actions.getByRole('button', { name: 'Import data' }).click(),
+  ]);
+  await optionsPage.waitForLoadState('load');
+  expect(optionsPage.url()).toMatch(
+    new RegExp(`^(chrome-extension://${id}/options\\.html|chrome://extensions/\\?options=${id})$`),
   );
 
-  const nonAnexoPath = join(workDir, 'non-anexo.json');
-  await writeFile(nonAnexoPath, JSON.stringify({ app: 'other', items: [1, 2, 3] }), 'utf8');
-  await fileInput.setInputFiles(nonAnexoPath);
-  await expect(commandCenter.locator('.ax-error')).toHaveText(
-    'The selected file is not an Anexo backup',
+  const dbAfterClick = await readAnexoDb();
+  expect(Object.values(dbAfterClick.folders).some((f) => f.name === 'Backup Anchor Folder')).toBe(
+    true,
   );
+  expect(Object.values(dbAfterClick.prompts).some((p) => p.label === 'Backup Prompt')).toBe(true);
+  expect(dbAfterClick.settings.features.minimap).toBe(false);
 
-  // Confirm existing workspace data survived both invalid imports.
-  const dbBeforeRestore = await readAnexoDb();
-  expect(
-    Object.values(dbBeforeRestore.folders).some((f) => f.name === 'Ephemeral Drift Folder'),
-  ).toBe(true);
-  expect(dbBeforeRestore.settings.features.minimap).toBe(true);
-
-  // Import the valid backup and confirm db/replace restores the exported snapshot.
-  await fileInput.setInputFiles(backupPath);
-  await expect(commandCenter.locator('.ax-error')).toHaveCount(0);
-  await expect(settingToggle(page, 'Minimap')).toHaveAttribute('aria-checked', 'false');
-
-  await expect
-    .poll(async () => {
-      const db = await readAnexoDb();
-      return {
-        hasAnchor: Object.values(db.folders).some((f) => f.name === 'Backup Anchor Folder'),
-        hasDrift: Object.values(db.folders).some((f) => f.name === 'Ephemeral Drift Folder'),
-        hasPrompt: Object.values(db.prompts).some((p) => p.label === 'Backup Prompt'),
-        minimap: db.settings.features.minimap,
-      };
-    })
-    .toEqual({
-      hasAnchor: true,
-      hasDrift: false,
-      hasPrompt: true,
-      minimap: false,
-    });
-
-  await closeCommandCenter(page);
-  await openSidebar(page);
-  await expect(
-    sidebar.locator('.ax-folder-row').filter({ hasText: 'Backup Anchor Folder' }),
-  ).toBeVisible();
-  await expect(
-    sidebar.locator('.ax-folder-row').filter({ hasText: 'Ephemeral Drift Folder' }),
-  ).toHaveCount(0);
-
+  await optionsPage.close();
   await page.close();
 });
 

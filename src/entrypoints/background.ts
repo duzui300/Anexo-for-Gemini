@@ -22,6 +22,21 @@ function resetsDb(command: DbCommand | null | undefined, depth = 0): boolean {
   return false;
 }
 
+function replacesDb(command: DbCommand | null | undefined, depth = 0): boolean {
+  if (!command || typeof command !== 'object') return false;
+  if (command.kind === 'db/replace') return true;
+  if (command.kind === 'batch/apply') {
+    if (depth >= MAX_BATCH_DEPTH) {
+      throw new Error(`Batch nesting depth exceeds limit (${MAX_BATCH_DEPTH})`);
+    }
+    return (
+      Array.isArray(command.commands) &&
+      command.commands.some((subcommand) => replacesDb(subcommand, depth + 1))
+    );
+  }
+  return false;
+}
+
 function changesAiSettings(command: DbCommand | null | undefined, depth = 0): boolean {
   if (!command || typeof command !== 'object') return false;
   if (command.kind === 'settings/patch') {
@@ -67,6 +82,9 @@ export default defineBackground(() => {
       case 'db:command':
         if (!isExtensionPage && resetsDb(message.command)) {
           throw new Error('Database reset can only be run from extension pages.');
+        }
+        if (!isExtensionPage && replacesDb(message.command)) {
+          throw new Error('Database replace can only be run from extension pages.');
         }
         if (!isExtensionPage && changesAiSettings(message.command)) {
           throw new Error('AI settings can only be changed from extension pages.');

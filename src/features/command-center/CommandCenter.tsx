@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
@@ -14,8 +14,7 @@ import { browser } from 'wxt/browser';
 import { GeminiApiError, checkBackend, resetHistoryReveal } from '@/gemini/conversations';
 import { getConversationId, probeCapabilities, type Capabilities } from '@/gemini/selectors';
 import { useCurrentAccountKey } from '@/gemini/use-current-conversation';
-import { downloadText, exportFileName, parseDbFile, serializeDb } from '@/data/import-export';
-import { dispatchDbCommand } from '@/data/repository';
+import { downloadText, exportFileName, serializeDb } from '@/data/import-export';
 import type { DeepPartial, Settings } from '@/data/schema';
 import { conversationIndexQueryOptions } from '@/features/conversations/hooks';
 import { setLocale, t, type MessageKey } from '@/i18n';
@@ -91,7 +90,6 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
   const [backendStatus, setBackendStatus] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const importRef = useRef<HTMLInputElement>(null);
 
   const focusLayer = useDialogFocus(dialogRef, onClose, closeRef);
   const queryClient = useQueryClient();
@@ -137,21 +135,6 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
 
   const onExport = () => {
     downloadText(exportFileName(), serializeDb(db));
-  };
-
-  const onImport = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    try {
-      setError(null);
-      const imported = parseDbFile(await file.text());
-      const next = await dispatchDbCommand({ kind: 'db/replace', db: imported });
-      useDbStore.getState().setDb(next);
-    } catch (importError) {
-      setError(importError instanceof Error ? importError.message : String(importError));
-    } finally {
-      event.target.value = '';
-    }
   };
 
   const openOptions = () => {
@@ -393,22 +376,10 @@ export function CommandCenter({ onClose }: { onClose: () => void }) {
                         <Download size={14} />
                         {t('settings.exportData')}
                       </button>
-                      <button
-                        type="button"
-                        className="ax-btn"
-                        onClick={() => importRef.current?.click()}
-                      >
+                      <button type="button" className="ax-btn" onClick={openOptions}>
                         <Upload size={14} />
                         {t('settings.importData')}
                       </button>
-                      <input
-                        ref={importRef}
-                        type="file"
-                        accept="application/json"
-                        tabIndex={-1}
-                        className="ax-visually-hidden"
-                        onChange={(event) => void onImport(event)}
-                      />
                       <button type="button" className="ax-btn ax-btn--danger" onClick={openOptions}>
                         <Trash2 size={14} />
                         {t('settings.resetData')}
