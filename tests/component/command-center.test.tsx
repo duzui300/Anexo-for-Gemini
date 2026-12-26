@@ -367,15 +367,25 @@ describe('CommandCenter export, options handoff, composer insert, and About diag
 
     fireEvent.click(screen.getByRole('button', { name: t('settings.exportData') }));
 
-    expect(mocks.downloadText).toHaveBeenCalledTimes(1);
-    const [filename, payload] = mocks.downloadText.mock.calls[0] as [string, string];
-    expect(filename).toBe('anexo-backup-2026.json');
-    const parsed = JSON.parse(payload) as {
+    await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1));
+    expect(mocks.downloadText).not.toHaveBeenCalled();
+    const message = mocks.request.mock.calls[0]?.[0] as {
+      type: string;
+      payload: { filename: string; content: string; mime: string };
+    };
+    expect(message.type).toBe('export:download');
+    expect(message.payload.filename).toBe('anexo-backup-2026.json');
+    expect(message.payload.mime).toBe('application/json');
+    const parsed = JSON.parse(message.payload.content) as {
       app: string;
       db: { prompts: Record<string, { label: string }> };
     };
     expect(parsed.app).toBe('anexo');
     expect(parsed.db.prompts.p1?.label).toBe('Saved');
+
+    mocks.request.mockRejectedValueOnce(new Error('Export handoff failed'));
+    fireEvent.click(screen.getByRole('button', { name: t('settings.exportData') }));
+    await waitFor(() => expect(screen.getByText('Export handoff failed')).toBeInTheDocument());
   });
 
   it('sends ui:openOptions from AI settings, Import Data, and Reset Data buttons and reports failures', async () => {

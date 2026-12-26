@@ -1,4 +1,4 @@
-import { expect, test, type Download, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Download, type Page } from '@playwright/test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -53,6 +53,31 @@ async function saveDownload(download: Download, filenamePrefix: string): Promise
   const destination = join(workDir, `${filenamePrefix}-${download.suggestedFilename()}`);
   await download.saveAs(destination);
   return destination;
+}
+
+async function waitForRunnerDownload(
+  context: BrowserContext,
+  trigger: () => Promise<void>,
+): Promise<Download> {
+  const downloadPromise = new Promise<Download>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      context.off('page', onPage);
+      reject(new Error('Timed out waiting for extension-origin download'));
+    }, 15_000);
+
+    const onPage = (newPage: Page) => {
+      newPage.once('download', (dl) => {
+        clearTimeout(timer);
+        context.off('page', onPage);
+        resolve(dl);
+      });
+    };
+
+    context.on('page', onPage);
+  });
+
+  await trigger();
+  return downloadPromise;
 }
 
 async function createFolder(page: Page, name: string): Promise<void> {
@@ -121,10 +146,9 @@ test('exports JSON backups and routes Import data to options.html from the Comma
 
   // Export JSON backup from Command Center General tab.
   await commandCenter.locator('.ax-nav-item').filter({ hasText: 'General' }).click();
-  const [download] = await Promise.all([
-    page.waitForEvent('download'),
+  const download = await waitForRunnerDownload(isolated.context, () =>
     commandCenter.getByRole('button', { name: 'Export data' }).click(),
-  ]);
+  );
   expect(download.suggestedFilename()).toMatch(/^anexo-backup-\d{4}-\d{2}-\d{2}\.json$/);
   const backupPath = await saveDownload(download, 'cc');
   const exported = JSON.parse(await readFile(backupPath, 'utf8')) as {
@@ -321,10 +345,9 @@ test('edits prompts, restores deleted prompts via undo toast, and exports/import
   await expect(editedRow).toContainText('Summarize weekly milestones and risks for {{team}}.');
 
   // Export prompts to anexo-prompts.json.
-  const [download] = await Promise.all([
-    page.waitForEvent('download'),
+  const download = await waitForRunnerDownload(isolated.context, () =>
     library.locator('.ax-prompt-library__tools').getByRole('button', { name: 'Export' }).click(),
-  ]);
+  );
   expect(download.suggestedFilename()).toBe('anexo-prompts.json');
   const promptsPath = await saveDownload(download, 'library');
   const exportedPrompts = JSON.parse(await readFile(promptsPath, 'utf8')) as {

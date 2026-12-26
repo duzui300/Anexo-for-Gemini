@@ -7,7 +7,7 @@ import type { ConversationDetail } from '@/types/conversation';
 const mocks = vi.hoisted(() => ({
   getConversation: vi.fn<(id: string) => Promise<ConversationDetail | null>>(),
   getConversationId: vi.fn<() => string | null>(),
-  downloadText: vi.fn<(filename: string, text: string, mime?: string) => void>(),
+  request: vi.fn<(message: unknown) => Promise<unknown>>(async () => true),
 }));
 
 vi.mock('@/gemini/conversations', () => ({
@@ -18,8 +18,8 @@ vi.mock('@/gemini/selectors', () => ({
   getConversationId: mocks.getConversationId,
 }));
 
-vi.mock('@/data/import-export', () => ({
-  downloadText: mocks.downloadText,
+vi.mock('@/platform/messaging', () => ({
+  request: mocks.request,
 }));
 
 import { exportOpenConversation } from '@/features/export/open-chat-export';
@@ -69,7 +69,8 @@ beforeEach(() => {
   mocks.getConversation.mockResolvedValue(sampleDetail);
   mocks.getConversationId.mockReset();
   mocks.getConversationId.mockReturnValue('conv-1');
-  mocks.downloadText.mockReset();
+  mocks.request.mockReset();
+  mocks.request.mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -149,7 +150,7 @@ describe('exportOpenConversation', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe('disabled');
     expect(mocks.getConversation).not.toHaveBeenCalled();
-    expect(mocks.downloadText).not.toHaveBeenCalled();
+    expect(mocks.request).not.toHaveBeenCalled();
   });
 
   it('returns an error and shows a toast when no conversation is open', async () => {
@@ -163,37 +164,33 @@ describe('exportOpenConversation', () => {
   it('downloads annotated Markdown and HTML with matching notes and bookmarks', async () => {
     const mdResult = await exportOpenConversation({ format: 'md' });
     expect(mdResult.ok).toBe(true);
-    expect(mocks.downloadText).toHaveBeenCalledTimes(1);
-    const [mdFile, mdText, mdMime] = mocks.downloadText.mock.calls[0]!;
-    expect(mdFile).toMatch(/\.md$/);
-    expect(mdMime).toBe('text/markdown;charset=utf-8');
-    expect(mdText).toContain('Keep this key point.');
-    expect(mdText).toContain('Summarize our plan');
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    const mdMsg = mocks.request.mock.calls[0]![0] as {
+      type: string;
+      payload: { filename: string; content: string; mime: string };
+    };
+    expect(mdMsg.type).toBe('export:download');
+    expect(mdMsg.payload.filename).toMatch(/\.md$/);
+    expect(mdMsg.payload.mime).toBe('text/markdown;charset=utf-8');
+    expect(mdMsg.payload.content).toContain('Keep this key point.');
+    expect(mdMsg.payload.content).toContain('Summarize our plan');
 
     const htmlResult = await exportOpenConversation({ format: 'html' });
     expect(htmlResult.ok).toBe(true);
-    expect(mocks.downloadText).toHaveBeenCalledTimes(2);
-    const [htmlFile, htmlText, htmlMime] = mocks.downloadText.mock.calls[1]!;
-    expect(htmlFile).toMatch(/\.html$/);
-    expect(htmlMime).toBe('text/html;charset=utf-8');
-    expect(htmlText).toContain('@media print');
-    expect(htmlText).toContain('Keep this key point.');
+    expect(mocks.request).toHaveBeenCalledTimes(2);
+    const htmlMsg = mocks.request.mock.calls[1]![0] as {
+      type: string;
+      payload: { filename: string; content: string; mime: string };
+    };
+    expect(htmlMsg.type).toBe('export:download');
+    expect(htmlMsg.payload.filename).toMatch(/\.html$/);
+    expect(htmlMsg.payload.mime).toBe('text/html;charset=utf-8');
+    expect(htmlMsg.payload.content).toContain('@media print');
+    expect(htmlMsg.payload.content).toContain('Keep this key point.');
   });
 
-  it('surfaces a print_blocked toast when PDF printing is blocked', async () => {
-    const originalAppend = document.body.appendChild.bind(document.body);
-    vi.spyOn(document.body, 'appendChild').mockImplementation((node) => {
-      const appended = originalAppend(node);
-      if (node instanceof HTMLIFrameElement && node.contentWindow) {
-        Object.defineProperty(node.contentWindow, 'print', {
-          value: () => {
-            throw new Error('Blocked');
-          },
-          configurable: true,
-        });
-      }
-      return appended;
-    });
+  it('surfaces a print_blocked toast when PDF printing handoff fails', async () => {
+    mocks.request.mockRejectedValueOnce(new Error('Blocked'));
 
     const result = await exportOpenConversation({ format: 'pdf' });
     expect(result.ok).toBe(false);

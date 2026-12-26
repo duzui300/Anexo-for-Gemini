@@ -10,7 +10,6 @@ import { Download, Package, Pencil, Plus, Sparkles, Trash2, Upload } from 'lucid
 import { extractEnhanced } from '@/ai/prompts/optimizer';
 import { useAiStream } from '@/ai/use-ai-stream';
 import type { DbCommand } from '@/data/commands';
-import { downloadText } from '@/data/import-export';
 import type { Prompt } from '@/data/schema';
 import { newId } from '@/domain/id';
 import {
@@ -304,7 +303,7 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
     }
   };
 
-  const exportPrompts = () => {
+  const exportPrompts = async () => {
     const payload = {
       version: 1,
       exportedAt: new Date().toISOString(),
@@ -313,7 +312,21 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
         content: prompt.content,
       })),
     };
-    downloadText('anexo-prompts.json', JSON.stringify(payload, null, 2));
+    try {
+      setError(null);
+      await request({
+        type: 'export:download',
+        payload: {
+          filename: 'anexo-prompts.json',
+          content: JSON.stringify(payload, null, 2),
+          mime: 'application/json',
+        },
+      });
+    } catch (exportError) {
+      const message = exportError instanceof Error ? exportError.message : String(exportError);
+      setError(message);
+      showToast({ message, tone: 'error', durationMs: 3600 });
+    }
   };
 
   const onImport = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -569,7 +582,7 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
               placeholder={t('prompts.search')}
               aria-label={t('prompts.search')}
             />
-            <button type="button" className="ax-btn" onClick={exportPrompts}>
+            <button type="button" className="ax-btn" onClick={() => void exportPrompts()}>
               <Download size={13} />
               {t('prompts.export')}
             </button>
