@@ -23,6 +23,9 @@ const MODEL_MESSAGE_SELECTOR =
 const MESSAGE_SELECTOR = `${USER_MESSAGE_SELECTOR}, ${MODEL_MESSAGE_SELECTOR}`;
 const THINKING_STEPS_SELECTOR =
   '[data-test-id="spark-thinking-steps"], [data-testid="spark-thinking-steps"]';
+const ACTION_BAR_SELECTOR =
+  '[data-test-id="chat-response-action-bar"], [data-testid="chat-response-action-bar"]';
+const ASSISTANT_NOISE_SELECTOR = `${THINKING_STEPS_SELECTOR}, ${ACTION_BAR_SELECTOR}`;
 
 const COMPOSER_SELECTORS = [
   'rich-textarea .ql-editor[contenteditable="true"][role="textbox"]',
@@ -72,10 +75,11 @@ const ASSISTANT_PARAGRAPH_SELECTOR = [
 ].join(', ');
 
 const FLASH_TARGET_SELECTOR = [
-  USER_MESSAGE_SELECTOR,
+  MESSAGE_SELECTOR,
   '.conversation-container',
   'declared-route-island-page section',
 ].join(', ');
+const FLASH_INNER_BLOCK_SELECTOR = 'p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table';
 
 function decodeId(raw) {
   let id = raw;
@@ -276,31 +280,39 @@ try {
     }
   }
   await page.waitForFunction(
-    ({ contentSelectors, thinkingSelector }) => {
+    ({ contentSelectors, noiseSelector }) => {
       for (const selector of contentSelectors) {
         for (const node of globalThis.document.querySelectorAll(selector)) {
-          if (node.closest(thinkingSelector)) continue;
-          if ((node.textContent ?? '').trim().length > 0) return true;
+          if (node.closest(noiseSelector)) continue;
+          const clone = node.cloneNode(true);
+          for (const noise of clone.querySelectorAll(noiseSelector)) {
+            noise.remove();
+          }
+          if ((clone.textContent ?? '').trim().length > 0) return true;
         }
       }
       return false;
     },
-    { contentSelectors: ASSISTANT_CONTENT_SELECTORS, thinkingSelector: THINKING_STEPS_SELECTOR },
+    { contentSelectors: ASSISTANT_CONTENT_SELECTORS, noiseSelector: ASSISTANT_NOISE_SELECTOR },
     { timeout: 120_000 },
   );
   await page.waitForTimeout(2_000);
   const responseText = await page.evaluate(
-    ({ contentSelectors, thinkingSelector }) => {
+    ({ contentSelectors, noiseSelector }) => {
       for (const selector of contentSelectors) {
         for (const node of globalThis.document.querySelectorAll(selector)) {
-          if (node.closest(thinkingSelector)) continue;
-          const text = (node.textContent ?? '').trim();
+          if (node.closest(noiseSelector)) continue;
+          const clone = node.cloneNode(true);
+          for (const noise of clone.querySelectorAll(noiseSelector)) {
+            noise.remove();
+          }
+          const text = (clone.textContent ?? '').trim();
           if (text.length > 0) return text;
         }
       }
       return '';
     },
-    { contentSelectors: ASSISTANT_CONTENT_SELECTORS, thinkingSelector: THINKING_STEPS_SELECTOR },
+    { contentSelectors: ASSISTANT_CONTENT_SELECTORS, noiseSelector: ASSISTANT_NOISE_SELECTOR },
   );
   const quotaReply =
     /encounter(?:ed|ing) an error|try again|something went wrong|could you try/i.test(responseText);
@@ -421,24 +433,59 @@ try {
   );
   await outlineRows.first().locator('.ax-outline-row__main').click();
   await page.waitForTimeout(500);
-  const flash = await page.evaluate((selector) => {
-    const nodes = [...globalThis.document.querySelectorAll(selector)];
-    return nodes
-      .map((node) => globalThis.getComputedStyle(node).outlineColor)
-      .find((color) => color !== 'rgba(0, 0, 0, 0)' && color !== 'rgb(0, 0, 0)');
-  }, FLASH_TARGET_SELECTOR);
+  const flash = await page.evaluate(
+    ({ selector, innerBlockSelector }) => {
+      const candidates = new Set();
+      for (const root of globalThis.document.querySelectorAll(selector)) {
+        candidates.add(root);
+        for (const block of root.querySelectorAll(innerBlockSelector)) {
+          candidates.add(block);
+        }
+      }
+      for (const node of candidates) {
+        const style = globalThis.getComputedStyle(node);
+        if (
+          style.outlineStyle !== 'none' &&
+          style.outlineColor !== 'rgba(0, 0, 0, 0)' &&
+          style.outlineColor !== 'rgb(0, 0, 0)'
+        ) {
+          return style.outlineColor;
+        }
+      }
+      return null;
+    },
+    { selector: FLASH_TARGET_SELECTOR, innerBlockSelector: FLASH_INNER_BLOCK_SELECTOR },
+  );
   check(Boolean(flash), 'minimap jump flashes a Gemini message', String(flash));
   await page.screenshot({ path: resolve(shots, 'rail-light.png') });
 
   console.log('6b. Text selection toolbar on a Gemini reply');
-  const assistantParagraph = page.locator(ASSISTANT_PARAGRAPH_SELECTOR).first();
-  await assistantParagraph.selectText();
-  const selectionToolbar = page.locator('#anexo-overlay-host .ax-selection-actions');
-  await selectionToolbar.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
-  check(
-    await selectionToolbar.isVisible().catch(() => false),
-    'selection toolbar appears on Gemini text',
+  const assistantParagraphs = page.locator(ASSISTANT_PARAGRAPH_SELECTOR);
+  const paragraphIndex = await assistantParagraphs.evaluateAll(
+    (nodes, noiseSelector) =>
+      nodes.findIndex((node) => {
+        if (node.closest(noiseSelector)) return false;
+        if ((node.textContent ?? '').trim().length === 0) return false;
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      }),
+    ASSISTANT_NOISE_SELECTOR,
   );
+  if (paragraphIndex >= 0) {
+    await assistantParagraphs.nth(paragraphIndex).selectText();
+    const selectionToolbar = page.locator('#anexo-overlay-host .ax-selection-actions');
+    await selectionToolbar.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
+    check(
+      await selectionToolbar.isVisible().catch(() => false),
+      'selection toolbar appears on Gemini text',
+    );
+  } else {
+    check(
+      false,
+      'selection toolbar appears on Gemini text',
+      'no non-thinking assistant paragraph found',
+    );
+  }
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
 

@@ -958,6 +958,8 @@ test('handles multi-account, Gem, and Share routes in the fixture', async () => 
     { path: '/b/0/app/conv-1', expectedHref: '/b/0/app/conv-1' },
     { path: '/gem/my-gem/conv-1', expectedHref: '/gem/my-gem/conv-1' },
     { path: '/share/conv-1', expectedHref: '/share/conv-1' },
+    { path: '/u/1/gem/my-gem/conv-1', expectedHref: '/u/1/gem/my-gem/conv-1' },
+    { path: '/b/1/share/conv-1', expectedHref: '/b/1/share/conv-1' },
   ];
 
   for (const { path, expectedHref } of routes) {
@@ -986,7 +988,7 @@ test('handles multi-account, Gem, and Share routes in the fixture', async () => 
   }
 });
 
-test('handles stalled sidebar paging timeout without hanging', async () => {
+test('handles stalled sidebar paging timeout without hanging and recovers on Retry', async () => {
   const page = await newGeminiPage({
     url: 'https://gemini.google.com/app?theme=dark&lazy=stall',
   });
@@ -1004,6 +1006,30 @@ test('handles stalled sidebar paging timeout without hanging', async () => {
   const retryButton = sidebar.locator('.ax-conv-sentinel').getByRole('button', { name: 'Retry' });
   await expect(retryButton).toBeVisible({ timeout: 10_000 });
   await expect(sidebar.locator('.ax-conv-row__link')).toHaveCount(initialCount);
+
+  await retryButton.click();
+  await expect(page.locator('.side-scroll [role="progressbar"]')).toHaveCount(0, {
+    timeout: 10_000,
+  });
+  await expect(retryButton).toBeHidden({ timeout: 10_000 });
+  await expect
+    .poll(() => sidebar.locator('.ax-conv-row__link').count(), { timeout: 20_000 })
+    .toBeGreaterThanOrEqual(initialCount + 20);
+
+  await expect(
+    sidebar.locator('.ax-conv-row__link').filter({ hasText: 'Older conversation 031' }),
+  ).toBeVisible();
+  await expect(
+    sidebar.locator('.ax-conv-row__link').filter({ hasText: 'Older conversation 050' }),
+  ).toBeVisible();
+
+  const hrefs = await sidebar
+    .locator('.ax-conv-row__link')
+    .evaluateAll((links) => links.map((link) => link.getAttribute('href')));
+  expect(new Set(hrefs).size).toBe(hrefs.length);
+  await expect(sidebar.locator('.ax-conv-row__link').first()).toContainText(
+    'Older conversation 001',
+  );
 
   await page.close();
 });
