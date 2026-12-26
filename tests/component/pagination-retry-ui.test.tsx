@@ -157,8 +157,8 @@ describe('useConversationIndex pagination pause and retry', () => {
     await act(async () => {
       await result.current.fetchNextPage();
     });
+    await waitFor(() => expect(result.current.pageStatus).toBe('timeout'));
     expect(result.current.hasNextPage).toBe(true);
-    expect(result.current.pageStatus).toBe('timeout');
     expect(result.current.paginationPaused).toBe(true);
     expect(mocks.listConversationPage).toHaveBeenLastCalledWith(
       expect.objectContaining({ cursor: 'c2', account: 'u/0' }),
@@ -168,8 +168,8 @@ describe('useConversationIndex pagination pause and retry', () => {
     await act(async () => {
       await result.current.fetchNextPage();
     });
+    await waitFor(() => expect(result.current.pageStatus).toBe('offline'));
     expect(result.current.hasNextPage).toBe(true);
-    expect(result.current.pageStatus).toBe('offline');
     expect(result.current.paginationPaused).toBe(true);
     expect(mocks.listConversationPage).toHaveBeenLastCalledWith(
       expect.objectContaining({ cursor: 'c2', account: 'u/0' }),
@@ -179,8 +179,8 @@ describe('useConversationIndex pagination pause and retry', () => {
     await act(async () => {
       await result.current.fetchNextPage();
     });
+    await waitFor(() => expect(result.current.pageStatus).toBe('exhausted'));
     expect(result.current.hasNextPage).toBe(false);
-    expect(result.current.pageStatus).toBe('exhausted');
     expect(result.current.paginationPaused).toBe(false);
     expect(mocks.listConversationPage).toHaveBeenLastCalledWith(
       expect.objectContaining({ cursor: 'c2', account: 'u/0' }),
