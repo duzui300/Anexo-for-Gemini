@@ -144,4 +144,73 @@ describe('db-service', () => {
     ]);
     expect(mocks.store[`${BACKUP_PREFIX}1700000000004`]).toEqual(previousDb);
   });
+
+  it('rejects null and undefined db/replace payloads without modifying db or backups', async () => {
+    const previousDb = createDefaultDb(1000);
+    previousDb.revision = 5;
+    mocks.store[DB_KEY] = previousDb;
+    mocks.store[`${BACKUP_PREFIX}1700000000001`] = createDefaultDb(100);
+    mocks.store[`${BACKUP_PREFIX}1700000000002`] = createDefaultDb(200);
+    mocks.store[`${BACKUP_PREFIX}1700000000003`] = createDefaultDb(300);
+
+    for (const invalidPayload of [null, undefined]) {
+      await expect(
+        dispatchCommand({ kind: 'db/replace', db: invalidPayload as never }),
+      ).rejects.toThrow(/payload is required/i);
+    }
+
+    expect(mocks.store[DB_KEY]).toEqual(previousDb);
+    expect(
+      Object.keys(mocks.store)
+        .filter((key) => key.startsWith(BACKUP_PREFIX))
+        .sort(),
+    ).toEqual([
+      `${BACKUP_PREFIX}1700000000001`,
+      `${BACKUP_PREFIX}1700000000002`,
+      `${BACKUP_PREFIX}1700000000003`,
+    ]);
+    expect(mocks.local.set).not.toHaveBeenCalled();
+    expect(mocks.local.remove).not.toHaveBeenCalled();
+  });
+
+  it('rejects schema-invalid db/replace payloads before rotating or evicting backups', async () => {
+    const previousDb = createDefaultDb(1000);
+    previousDb.revision = 5;
+    mocks.store[DB_KEY] = previousDb;
+    const backup1 = createDefaultDb(100);
+    const backup2 = createDefaultDb(200);
+    const backup3 = createDefaultDb(300);
+    mocks.store[`${BACKUP_PREFIX}1700000000001`] = backup1;
+    mocks.store[`${BACKUP_PREFIX}1700000000002`] = backup2;
+    mocks.store[`${BACKUP_PREFIX}1700000000003`] = backup3;
+
+    const invalidPayloads: unknown[] = [
+      'not-an-object',
+      ['array'],
+      { schemaVersion: 1, folders: 'not-a-record' },
+      { schemaVersion: 999 },
+    ];
+
+    for (const invalidPayload of invalidPayloads) {
+      await expect(
+        dispatchCommand({ kind: 'db/replace', db: invalidPayload as never }),
+      ).rejects.toThrow();
+    }
+
+    expect(mocks.store[DB_KEY]).toEqual(previousDb);
+    expect(
+      Object.keys(mocks.store)
+        .filter((key) => key.startsWith(BACKUP_PREFIX))
+        .sort(),
+    ).toEqual([
+      `${BACKUP_PREFIX}1700000000001`,
+      `${BACKUP_PREFIX}1700000000002`,
+      `${BACKUP_PREFIX}1700000000003`,
+    ]);
+    expect(mocks.store[`${BACKUP_PREFIX}1700000000001`]).toEqual(backup1);
+    expect(mocks.store[`${BACKUP_PREFIX}1700000000002`]).toEqual(backup2);
+    expect(mocks.store[`${BACKUP_PREFIX}1700000000003`]).toEqual(backup3);
+    expect(mocks.local.set).not.toHaveBeenCalled();
+    expect(mocks.local.remove).not.toHaveBeenCalled();
+  });
 });

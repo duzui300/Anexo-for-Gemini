@@ -165,7 +165,34 @@ describe('background AI settings guard', () => {
     expect(mocks.dispatchCommand).not.toHaveBeenCalled();
   });
 
-  it('allows db/reset from extension pages and db/replace from content scripts', async () => {
+  it('rejects direct db/replace from content scripts', async () => {
+    await expect(
+      mocks.handler!(
+        { type: 'db:command', command: { kind: 'db/replace', db: {} } },
+        contentSender,
+      ),
+    ).rejects.toThrow(/replace/i);
+    expect(mocks.dispatchCommand).not.toHaveBeenCalled();
+  });
+
+  it('rejects db/replace nested in batch/apply from content scripts', async () => {
+    const command = {
+      kind: 'batch/apply',
+      commands: [
+        {
+          kind: 'batch/apply',
+          commands: [{ kind: 'db/replace', db: {} }],
+        },
+      ],
+    };
+
+    await expect(mocks.handler!({ type: 'db:command', command }, contentSender)).rejects.toThrow(
+      /replace/i,
+    );
+    expect(mocks.dispatchCommand).not.toHaveBeenCalled();
+  });
+
+  it('allows db/reset and db/replace from extension pages', async () => {
     await expect(
       mocks.handler!({ type: 'db:command', command: { kind: 'db/reset' } }, extensionSender),
     ).resolves.toBeDefined();
@@ -173,7 +200,7 @@ describe('background AI settings guard', () => {
     await expect(
       mocks.handler!(
         { type: 'db:command', command: { kind: 'db/replace', db: {} } },
-        contentSender,
+        extensionSender,
       ),
     ).resolves.toBeDefined();
 
