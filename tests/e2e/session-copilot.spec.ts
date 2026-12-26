@@ -1,42 +1,27 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import {
   MOCK_PROVIDER,
-  extensionId,
+  ensureByokProvider,
   lastMockRequest,
-  launchExtensionContext,
+  launchIsolatedExtensionContext,
   newGeminiPage,
   openSidebar,
+  type IsolatedExtensionContext,
 } from './helpers';
 
+let isolated: IsolatedExtensionContext | undefined;
 let context: BrowserContext;
 
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
-  context = await launchExtensionContext('anexo-copilot');
+  isolated = await launchIsolatedExtensionContext('anexo-copilot');
+  context = isolated.context;
 });
 
 test.afterAll(async () => {
-  await context?.close();
+  await isolated?.close();
 });
-
-async function configureCopilotProvider(model: string): Promise<void> {
-  const id = extensionId(context);
-  const options = await context.newPage();
-  await options.goto(`chrome-extension://${id}/options.html`, { waitUntil: 'load' });
-  await expect(options.getByRole('heading', { name: 'Anexo for Gemini settings' })).toBeVisible();
-
-  await options.getByPlaceholder('https://api.openai.com/v1').fill(`${MOCK_PROVIDER}/v1`);
-  await options.getByPlaceholder('gpt-5', { exact: true }).fill(model);
-  const keyInput = options.locator('input[type="password"]');
-  if (await keyInput.isVisible()) {
-    await keyInput.fill('test-key');
-  }
-
-  await options.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(options.locator('.ax-badge').filter({ hasText: 'Saved' })).toBeVisible();
-  await options.close();
-}
 
 async function openBoardWithCopilot(page: Page) {
   const sidebar = page.locator('#anexo-sidebar-host');
@@ -66,7 +51,7 @@ test('stages Copilot plan preview, supports Discard without mutating folders', a
   expect(modelIds).toContain('mock-optimizer');
   expect(modelIds).toContain('mock-followups');
 
-  await configureCopilotProvider('mock-copilot');
+  await ensureByokProvider(context, { model: 'mock-copilot' });
 
   const page = await newGeminiPage(context);
   const { board, copilot } = await openBoardWithCopilot(page);
@@ -108,7 +93,7 @@ test('stages Copilot plan preview, supports Discard without mutating folders', a
   await expect(copilotFolder).toHaveCount(0);
   await expect(copilot.locator('.ax-copilot__meta')).toContainText('3 loaded · 3 unfiled');
 
-  await page.screenshot({ path: '/tmp/session-copilot-preview.png' });
+  await page.screenshot({ path: test.info().outputPath('session-copilot-preview.png') });
 
   // Discard leaves folders and conversations untouched.
   await planCard.locator('.ax-copilot__plan-discard').click();
@@ -121,6 +106,7 @@ test('stages Copilot plan preview, supports Discard without mutating folders', a
 
 test('applies staged Copilot plan on Apply and clears undo toast on receipt Undo', async () => {
   test.slow();
+  await ensureByokProvider(context, { model: 'mock-copilot' });
 
   const page = await newGeminiPage(context);
   const { board, copilot } = await openBoardWithCopilot(page);
@@ -170,7 +156,7 @@ test('applies staged Copilot plan on Apply and clears undo toast on receipt Undo
   await expect(toast.locator('.ax-toast__message')).toHaveText('Created 1 folders · Moved 2 chats');
   await expect(toast.locator('.ax-toast__action')).toBeVisible();
 
-  await page.screenshot({ path: '/tmp/session-copilot-applied.png' });
+  await page.screenshot({ path: test.info().outputPath('session-copilot-applied.png') });
 
   // Click Undo on the Copilot receipt and verify prior state is restored and the undo toast entry is cleared.
   await receipt.locator('.ax-copilot__undo').click();
@@ -192,15 +178,34 @@ test('applies staged Copilot plan on Apply and clears undo toast on receipt Undo
   await toast.locator('.ax-toast__close').click();
   await expect(toast).toHaveCount(0);
   await board.locator('#ax-board-title').click();
+  const undoKeyPromise = page.evaluate(
+    () =>
+      new Promise<{ key: string; ctrlKey: boolean; defaultPrevented: boolean }>((resolve) => {
+        const handler = (event: KeyboardEvent) => {
+          if (event.key.toLowerCase() !== 'z' || !event.ctrlKey) return;
+          window.removeEventListener('keydown', handler);
+          const result = {
+            key: event.key.toLowerCase(),
+            ctrlKey: event.ctrlKey,
+            defaultPrevented: event.defaultPrevented,
+          };
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(result)));
+        };
+        window.addEventListener('keydown', handler);
+      }),
+  );
   await page.keyboard.press('Control+z');
-  await page.waitForTimeout(300);
+  const undoKey = await undoKeyPromise;
+  expect(undoKey).toEqual({ key: 'z', ctrlKey: true, defaultPrevented: false });
   await expect(toast).toHaveCount(0);
+  await expect(copilotFolder).toHaveCount(0);
 
   await page.close();
 });
 
 test('restores organization state and marks Copilot receipt undone on toast Undo', async () => {
   test.slow();
+  await ensureByokProvider(context, { model: 'mock-copilot' });
 
   const page = await newGeminiPage(context);
   const { board, copilot } = await openBoardWithCopilot(page);
@@ -260,6 +265,7 @@ test('restores organization state and marks Copilot receipt undone on toast Undo
 
 test('persists durable undo across page reload and clears it after restoring', async () => {
   test.slow();
+  await ensureByokProvider(context, { model: 'mock-copilot' });
 
   const page = await newGeminiPage(context);
   const { board, copilot } = await openBoardWithCopilot(page);
@@ -291,7 +297,7 @@ test('persists durable undo across page reload and clears it after restoring', a
   await expect(durableBanner).toBeVisible();
   await expect(durableBanner).toContainText('Created 1 folders · Moved 2 chats');
 
-  await page.screenshot({ path: '/tmp/session-copilot-durable-undo.png' });
+  await page.screenshot({ path: test.info().outputPath('session-copilot-durable-undo.png') });
 
   // Undo from the durable banner restores the prior layout and clears the banner.
   await durableBanner.locator('.ax-copilot__durable-undo-btn').click();

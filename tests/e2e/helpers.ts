@@ -31,6 +31,26 @@ export interface IsolatedExtensionContext {
   close: () => Promise<void>;
 }
 
+export interface ByokProviderOptions {
+  baseUrl?: string;
+  model: string;
+  apiKey?: string;
+  reasoningEffort?: string;
+}
+
+interface StoredAiSettings {
+  enabled?: boolean;
+  baseUrl?: string;
+  model?: string;
+  reasoningEffort?: string;
+}
+
+interface StoredAnexoDb {
+  settings?: {
+    ai?: StoredAiSettings;
+  };
+}
+
 export async function installRoutes(target: BrowserContext): Promise<void> {
   const fixtureHtml = await readFile(
     resolve(process.cwd(), 'tests/fixtures/gemini/page.html'),
@@ -48,13 +68,6 @@ export async function installRoutes(target: BrowserContext): Promise<void> {
     }
     await route.fulfill({ status: 200, body: '' });
   });
-}
-
-export async function launchExtensionContext(
-  profilePrefix = 'anexo-gemini',
-): Promise<BrowserContext> {
-  const userDataDir = resolve(process.cwd(), 'test-results', `${profilePrefix}-${Date.now()}`);
-  return launchExtensionContextAt(userDataDir);
 }
 
 async function launchExtensionContextAt(userDataDir: string): Promise<BrowserContext> {
@@ -96,8 +109,11 @@ export async function launchIsolatedExtensionContext(
     context,
     userDataDir,
     close: async () => {
-      await context.close();
-      await rm(userDataDir, { recursive: true, force: true });
+      try {
+        await context.close();
+      } finally {
+        await rm(userDataDir, { recursive: true, force: true });
+      }
     },
   };
 }
@@ -340,18 +356,74 @@ export function extensionId(context: BrowserContext): string {
   return new URL(worker!.url()).host;
 }
 
-export async function setProviderModel(
+export async function ensureByokProvider(
   context: BrowserContext,
-  id: string,
-  model: string,
+  { baseUrl = `${MOCK_PROVIDER}/v1`, model, apiKey, reasoningEffort }: ByokProviderOptions,
 ): Promise<void> {
+  const [stored, keyState] = await Promise.all([
+    readLocalStorage(context, 'anexo:db'),
+    hasStoredApiKey(context),
+  ]);
+  const ai = (stored['anexo:db'] as StoredAnexoDb | undefined)?.settings?.ai;
+  const hasKey = keyState.device || keyState.session;
+  const needsKeyUpdate = apiKey !== undefined || !hasKey;
+  const needsBaseUrlUpdate = ai?.baseUrl !== baseUrl;
+  const needsModelUpdate = ai?.model !== model;
+  const needsReasoningUpdate =
+    reasoningEffort !== undefined && ai?.reasoningEffort !== reasoningEffort;
+
+  if (
+    ai?.enabled &&
+    !needsKeyUpdate &&
+    !needsBaseUrlUpdate &&
+    !needsModelUpdate &&
+    !needsReasoningUpdate
+  ) {
+    return;
+  }
+
+  const id = extensionId(context);
   const options = await context.newPage();
   await options.goto(`chrome-extension://${id}/options.html`, { waitUntil: 'load' });
   await expect(options.getByRole('heading', { name: 'Anexo for Gemini settings' })).toBeVisible();
-  await options.getByPlaceholder('gpt-5', { exact: true }).fill(model);
+
+  const baseUrlInput = options.getByPlaceholder('https://api.openai.com/v1');
+  await expect(baseUrlInput).toBeVisible();
+  if ((await baseUrlInput.inputValue()) !== baseUrl) {
+    await baseUrlInput.fill(baseUrl);
+  }
+
+  const modelInput = options.getByPlaceholder('gpt-5', { exact: true });
+  if ((await modelInput.inputValue()) !== model) {
+    await modelInput.fill(model);
+  }
+
+  if (reasoningEffort !== undefined) {
+    const disclosure = options.locator('details.ax-disclosure');
+    if ((await disclosure.getAttribute('open')) === null) {
+      await disclosure.locator('summary').click();
+    }
+    const reasoningSelect = options.locator('select').nth(1);
+    if ((await reasoningSelect.inputValue()) !== reasoningEffort) {
+      await reasoningSelect.selectOption(reasoningEffort);
+    }
+  }
+
+  if (needsKeyUpdate) {
+    await options.locator('input[type="password"]').fill(apiKey ?? 'test-key');
+  }
+
   await options.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(options.locator('.ax-badge').filter({ hasText: 'Saved' })).toBeVisible();
   await options.close();
+}
+
+export async function setProviderModel(
+  context: BrowserContext,
+  _id: string,
+  model: string,
+): Promise<void> {
+  await ensureByokProvider(context, { model });
 }
 
 export async function lastMockRequest(): Promise<Record<string, unknown>> {
