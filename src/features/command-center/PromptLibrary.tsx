@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { Download, Package, Pencil, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import { extractEnhanced } from '@/ai/prompts/optimizer';
 import { useAiStream } from '@/ai/use-ai-stream';
@@ -25,6 +32,19 @@ import { useUiStore } from '@/stores/ui-store';
 
 type LibraryTab = 'prompts' | 'packs';
 
+const LIBRARY_TABS: readonly LibraryTab[] = ['prompts', 'packs'];
+
+function tabElementId(tab: LibraryTab): string {
+  return `ax-prompt-library-tab-${tab}`;
+}
+
+function panelElementId(tab: LibraryTab): string {
+  return `ax-prompt-library-panel-${tab}`;
+}
+
+type PendingFocus =
+  { kind: 'label'; scroll: boolean } | { kind: 'after-remove'; targetId: string | null };
+
 function preview(text: string, length = 180): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, length);
 }
@@ -45,6 +65,15 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
   const [error, setError] = useState<string | null>(null);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
+  const tabRefs = useRef<Record<LibraryTab, HTMLButtonElement | null>>({
+    prompts: null,
+    packs: null,
+  });
+  const labelInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const rowActionRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocusRef = useRef<PendingFocus | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
   const promptDraft = useUiStore((state) => state.promptDraft);
   const closePromptDraft = useUiStore((state) => state.closePromptDraft);
   const {
@@ -78,6 +107,33 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
     setError(null);
     closePromptDraft();
   }, [closePromptDraft, promptDraft]);
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || tab !== 'prompts') return;
+    pendingFocusRef.current = null;
+    if (pending.kind === 'label') {
+      const input = labelInputRef.current;
+      if (input) {
+        input.focus();
+        if (pending.scroll) {
+          input.scrollIntoView?.({ block: 'nearest' });
+        }
+      }
+      return;
+    }
+    const targetButton = pending.targetId ? rowActionRefs.current.get(pending.targetId) : undefined;
+    if (targetButton && targetButton.isConnected) {
+      targetButton.focus();
+    } else {
+      searchInputRef.current?.focus();
+    }
+  }, [focusTick, tab]);
+
+  const scheduleFocus = (pending: PendingFocus) => {
+    pendingFocusRef.current = pending;
+    setFocusTick((tick) => tick + 1);
+  };
 
   const optimize = () => {
     const draft = content.trim();
@@ -129,6 +185,11 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
     setEditingId(null);
   };
 
+  const cancelEdit = () => {
+    resetForm();
+    scheduleFocus({ kind: 'label', scroll: false });
+  };
+
   const save = async () => {
     const nextLabel = label.trim().slice(0, 128);
     const nextContent = content.trim().slice(0, 20_000);
@@ -174,15 +235,22 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
     setEditingId(prompt.id);
     setLabel(prompt.label);
     setContent(prompt.content);
+    scheduleFocus({ kind: 'label', scroll: true });
   };
 
   const remove = async (id: string) => {
     const removed = db.prompts[id];
     if (!removed) return;
+    const currentIndex = prompts.findIndex((prompt) => prompt.id === id);
+    const fallbackId =
+      currentIndex >= 0
+        ? (prompts[currentIndex + 1]?.id ?? prompts[currentIndex - 1]?.id ?? null)
+        : null;
     try {
       setError(null);
       await dispatchAndCommit({ kind: 'prompt/remove', id });
       if (editingId === id) resetForm();
+      scheduleFocus({ kind: 'after-remove', targetId: fallbackId });
       showUndoToast(t('toast.promptDeleted', { name: removed.label }), () =>
         dispatchAndCommit({ kind: 'prompt/add', prompt: removed }).then(() => {}),
       );
@@ -291,17 +359,68 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
     }
   };
 
+  const onTabListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.nativeEvent.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
+
+    const targetTab =
+      event.target instanceof HTMLElement
+        ? (event.target.closest<HTMLElement>('[role="tab"]')?.dataset.tabId as
+            LibraryTab | undefined)
+        : undefined;
+    const currentIndex = LIBRARY_TABS.indexOf(targetTab ?? tab);
+    const startIndex = currentIndex >= 0 ? currentIndex : 0;
+
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (startIndex + 1) % LIBRARY_TABS.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (startIndex - 1 + LIBRARY_TABS.length) % LIBRARY_TABS.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = LIBRARY_TABS.length - 1;
+    }
+
+    if (nextIndex === null) return;
+    const nextTab = LIBRARY_TABS[nextIndex];
+    if (!nextTab) return;
+    event.preventDefault();
+    setTab(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  };
+
   return (
     <div className="ax-prompt-library">
       {!settings.features.promptLibrary ? (
         <div className="ax-empty">{t('prompts.disabled')}</div>
       ) : null}
 
-      <div className="ax-prompt-tabs" role="tablist" aria-label={t('prompts.title')}>
+      <div
+        className="ax-prompt-tabs"
+        role="tablist"
+        aria-orientation="horizontal"
+        aria-label={t('prompts.title')}
+        onKeyDown={onTabListKeyDown}
+      >
         <button
+          ref={(node) => {
+            tabRefs.current.prompts = node;
+          }}
+          id={tabElementId('prompts')}
           type="button"
           role="tab"
+          tabIndex={tab === 'prompts' ? 0 : -1}
           aria-selected={tab === 'prompts'}
+          aria-controls={panelElementId('prompts')}
+          data-tab-id="prompts"
           className="ax-prompt-tab"
           data-active={tab === 'prompts'}
           onClick={() => setTab('prompts')}
@@ -309,9 +428,16 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
           {t('prompts.tabPrompts')}
         </button>
         <button
+          ref={(node) => {
+            tabRefs.current.packs = node;
+          }}
+          id={tabElementId('packs')}
           type="button"
           role="tab"
+          tabIndex={tab === 'packs' ? 0 : -1}
           aria-selected={tab === 'packs'}
+          aria-controls={panelElementId('packs')}
+          data-tab-id="packs"
           className="ax-prompt-tab"
           data-active={tab === 'packs'}
           onClick={() => setTab('packs')}
@@ -364,7 +490,12 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
       ) : null}
 
       {tab === 'prompts' ? (
-        <>
+        <div
+          id={panelElementId('prompts')}
+          role="tabpanel"
+          aria-labelledby={tabElementId('prompts')}
+          className="ax-stack"
+        >
           <div className="ax-card">
             <h3 className="ax-inline">
               {editingId ? <Pencil size={15} /> : <Plus size={15} />}
@@ -377,6 +508,7 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
               <label className="ax-field">
                 <span>{t('prompts.label')}</span>
                 <input
+                  ref={labelInputRef}
                   className="ax-input"
                   value={label}
                   maxLength={128}
@@ -420,7 +552,7 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
                   </button>
                 ) : null}
                 {editingId ? (
-                  <button type="button" className="ax-btn" onClick={resetForm}>
+                  <button type="button" className="ax-btn" onClick={cancelEdit}>
                     {t('common.cancel')}
                   </button>
                 ) : null}
@@ -430,6 +562,7 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
 
           <div className="ax-inline ax-prompt-library__tools">
             <input
+              ref={searchInputRef}
               className="ax-input"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -469,6 +602,13 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
                   </div>
                   <div className="ax-inline ax-prompt-row__actions">
                     <button
+                      ref={(node) => {
+                        if (node) {
+                          rowActionRefs.current.set(prompt.id, node);
+                        } else {
+                          rowActionRefs.current.delete(prompt.id);
+                        }
+                      }}
                       type="button"
                       className="ax-btn ax-btn--primary"
                       onClick={() => insert(prompt)}
@@ -498,9 +638,14 @@ export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => v
               );
             })}
           </div>
-        </>
+        </div>
       ) : (
-        <div className="ax-stack">
+        <div
+          id={panelElementId('packs')}
+          role="tabpanel"
+          aria-labelledby={tabElementId('packs')}
+          className="ax-stack"
+        >
           <div className="ax-inline ax-prompt-library__tools">
             <h3 className="ax-inline" style={{ margin: 0 }}>
               <Package size={15} />

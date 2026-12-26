@@ -82,6 +82,31 @@ export function Options() {
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
+  const apiKeyInputRef = useRef<HTMLInputElement>(null);
+  const resetButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelResetButtonRef = useRef<HTMLButtonElement>(null);
+  const prevConfirmResetRef = useRef(false);
+
+  useEffect(() => {
+    const prev = prevConfirmResetRef.current;
+    prevConfirmResetRef.current = confirmReset;
+    if (!prev && confirmReset) {
+      cancelResetButtonRef.current?.focus();
+    } else if (prev && !confirmReset) {
+      resetButtonRef.current?.focus();
+    }
+  }, [confirmReset]);
+
+  useEffect(() => {
+    if (!confirmReset) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      event.preventDefault();
+      setConfirmReset(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirmReset]);
 
   useEffect(() => {
     let live = true;
@@ -240,6 +265,7 @@ export function Options() {
       await clearApiKey();
       setHasKey(false);
       setKeyInput('');
+      apiKeyInputRef.current?.focus();
       const next = await dispatchDbCommand({
         kind: 'settings/patch',
         patch: { ai: { enabled: false, keyHint: null } },
@@ -416,6 +442,7 @@ export function Options() {
                   <span>{t('options.apiKey')}</span>
                   <div className="ax-inline ax-options__key-row">
                     <input
+                      ref={apiKeyInputRef}
                       className="ax-input"
                       type="password"
                       value={keyInput}
@@ -615,12 +642,18 @@ export function Options() {
                     <Trash2 size={14} />
                     {t('common.confirm')}
                   </button>
-                  <button type="button" className="ax-btn" onClick={() => setConfirmReset(false)}>
+                  <button
+                    ref={cancelResetButtonRef}
+                    type="button"
+                    className="ax-btn"
+                    onClick={() => setConfirmReset(false)}
+                  >
                     {t('common.cancel')}
                   </button>
                 </>
               ) : (
                 <button
+                  ref={resetButtonRef}
                   type="button"
                   className="ax-btn ax-btn--danger"
                   onClick={() => void onReset()}
