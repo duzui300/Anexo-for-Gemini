@@ -267,4 +267,110 @@ describe('note-highlights', () => {
 
     controller.destroy();
   });
+
+  it('binds CSS Custom Highlight ranges to visible .query-text-line text on Classic Angular user prompts', () => {
+    installCssHighlightMocks();
+    document.body.innerHTML = `
+      <div class="conversation-container" id="turn-user-1">
+        <user-query>
+          <span class="user-query-bubble-with-background">
+            <div class="query-text">
+              <h5 class="cdk-visually-hidden screen-reader-user-query-label">You said Explain event loop microtasks</h5>
+              <p class="query-text-line">Explain event loop microtasks</p>
+            </div>
+          </span>
+        </user-query>
+      </div>
+    `;
+
+    const hiddenLabel = document.querySelector<HTMLElement>(
+      '.cdk-visually-hidden.screen-reader-user-query-label',
+    )!;
+    const visibleLine = document.querySelector<HTMLElement>('.query-text-line')!;
+    const originalMarkup = document.querySelector('user-query')!.innerHTML;
+
+    const controller = createNoteHighlightController();
+    controller.sync({
+      conversationId: 'conv-1',
+      notes: {
+        n1: makeNote({
+          id: 'n1',
+          conversationId: 'conv-1',
+          messageId: 'turn-user-1:user',
+          messageIndex: 0,
+          role: 'user',
+          anchorText: 'event loop microtasks',
+        }),
+      },
+      enabled: true,
+    });
+
+    const registered = registry.get(NOTE_HIGHLIGHT_NAME);
+    expect(registered?.ranges).toHaveLength(1);
+    const range = registered?.ranges[0] as Range;
+    expect(range.toString()).toBe('event loop microtasks');
+    expect(visibleLine.contains(range.startContainer)).toBe(true);
+    expect(hiddenLabel.contains(range.startContainer)).toBe(false);
+    expect(document.querySelector('user-query')!.innerHTML).toBe(originalMarkup);
+
+    controller.destroy();
+  });
+
+  it('binds CSS Custom Highlight ranges to visible .markdown text on Island UI responses', () => {
+    installCssHighlightMocks();
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <article>
+          <section data-testid="model-response" data-turn-id="turn-island-1">
+            <div data-testid="spark-thinking-steps">
+              <div class="markdown">
+                <p>Thinking: mention structured cloning limits first.</p>
+              </div>
+            </div>
+            <div class="markdown" id="visible-markdown">
+              <p>Final answer: structured cloning limits apply to functions and DOM nodes.</p>
+            </div>
+            <div data-testid="chat-response-action-bar">
+              <button type="button">Copy</button>
+              <span>structured cloning limits</span>
+            </div>
+          </section>
+        </article>
+      </declared-route-island-page>
+    `;
+
+    const thinkingSteps = document.querySelector<HTMLElement>(
+      '[data-testid="spark-thinking-steps"]',
+    )!;
+    const visibleMarkdown = document.getElementById('visible-markdown')!;
+    const actionBar = document.querySelector<HTMLElement>(
+      '[data-testid="chat-response-action-bar"]',
+    )!;
+
+    const controller = createNoteHighlightController();
+    controller.sync({
+      conversationId: 'conv-1',
+      notes: {
+        n1: makeNote({
+          id: 'n1',
+          conversationId: 'conv-1',
+          messageId: 'turn-island-1:assistant',
+          messageIndex: 0,
+          role: 'assistant',
+          anchorText: 'structured cloning limits',
+        }),
+      },
+      enabled: true,
+    });
+
+    const registered = registry.get(NOTE_HIGHLIGHT_NAME);
+    expect(registered?.ranges).toHaveLength(1);
+    const range = registered?.ranges[0] as Range;
+    expect(range.toString()).toBe('structured cloning limits');
+    expect(visibleMarkdown.contains(range.startContainer)).toBe(true);
+    expect(thinkingSteps.contains(range.startContainer)).toBe(false);
+    expect(actionBar.contains(range.startContainer)).toBe(false);
+
+    controller.destroy();
+  });
 });

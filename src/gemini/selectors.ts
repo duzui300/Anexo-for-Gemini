@@ -338,7 +338,7 @@ const BLOCK_TAGS = new Set([
   'TR',
 ]);
 
-const SKIP_TEXT_SELECTOR = [
+export const SKIP_TEXT_SELECTOR = [
   '.cdk-visually-hidden',
   '.screen-reader-user-query-label',
   '.screen-reader-model-response-label',
