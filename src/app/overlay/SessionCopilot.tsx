@@ -19,6 +19,7 @@ import { useDbStore, useSettings } from '@/stores/db-store';
 import { showToast, showUndoToast, useToastStore } from '@/stores/toast-store';
 import type { ConversationSummary } from '@/types/conversation';
 import { Markdown } from '@/ui/Markdown';
+import { isValidReturnTarget } from '@/ui/use-dialog-focus';
 
 export function getCopilotUndoStorageKey(): string {
   return `${STORAGE_PREFIX}copilot-last-undo`;
@@ -255,8 +256,18 @@ export function SessionCopilot({
   const pendingRef = useRef(false);
   const lastRequestRef = useRef<LastCopilotRequest | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement>(null);
+  const setupButtonRef = useRef<HTMLButtonElement>(null);
+  const initialEnabledRef = useRef(enabled);
   const conversationsRef = useRef(conversations);
   conversationsRef.current = conversations;
+
+  useEffect(() => {
+    const target = initialEnabledRef.current ? composerInputRef.current : setupButtonRef.current;
+    if (isValidReturnTarget(target)) {
+      target.focus();
+    }
+  }, []);
 
   const unfiledCount = useMemo(
     () =>
@@ -608,6 +619,7 @@ export function SessionCopilot({
         <div className="ax-copilot__setup">
           <p className="ax-empty">{t('copilot.configure')}</p>
           <button
+            ref={setupButtonRef}
             type="button"
             className="ax-btn"
             onClick={() => void request({ type: 'ui:openOptions' }).catch(() => {})}
@@ -768,6 +780,7 @@ export function SessionCopilot({
 
           <div className="ax-copilot__composer">
             <textarea
+              ref={composerInputRef}
               className="ax-input ax-copilot__input"
               rows={2}
               value={input}

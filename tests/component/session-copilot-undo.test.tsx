@@ -298,3 +298,32 @@ describe('SessionCopilot preview-before-apply and durable undo', () => {
     });
   });
 });
+
+describe('SessionCopilot initial focus', () => {
+  it('focuses the composer textarea on mount when AI is enabled', () => {
+    renderCopilot();
+
+    const input = document.querySelector<HTMLTextAreaElement>('.ax-copilot__input');
+    expect(input).not.toBeNull();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('focuses the setup button on mount when AI is disabled', () => {
+    const current = useDbStore.getState().db;
+    useDbStore.setState({
+      db: {
+        ...current,
+        settings: {
+          ...current.settings,
+          ai: { ...current.settings.ai, enabled: false },
+        },
+      },
+    });
+
+    renderCopilot();
+
+    const setupButton = document.querySelector<HTMLButtonElement>('.ax-copilot__setup button');
+    expect(setupButton).not.toBeNull();
+    expect(document.activeElement).toBe(setupButton);
+  });
+});
