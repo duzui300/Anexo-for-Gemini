@@ -245,10 +245,12 @@ describe('SidebarBody', () => {
     expect(within(noteLink).getByText(t('search.matchNote'))).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Backend RFC/ })).not.toBeInTheDocument();
 
-    // Clear button resets search input and restores all items after debounce
+    // Clear button resets search input, restores focus to the input, and restores all items after debounce
     const clearBtn = document.querySelector('.ax-sidebar__search-clear') as HTMLButtonElement;
     expect(clearBtn).toBeInTheDocument();
+    clearBtn.focus();
     fireEvent.click(clearBtn);
+    expect(document.activeElement).toBe(input);
     act(() => {
       vi.advanceTimersByTime(220);
     });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Map as MapIcon, Search, Trash2, X } from 'lucide-react';
 import { cachedConversationRoute } from '@/gemini/conversation-cache';
 import { buildConversationUrlForAccount } from '@/gemini/navigation';
@@ -8,8 +8,11 @@ import { getLocale, t } from '@/i18n';
 import { dispatchAndCommit, updateSettings } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { showUndoToast } from '@/stores/toast-store';
+import { isValidReturnTarget } from '@/ui/use-dialog-focus';
 import { jumpToMessage } from './jump';
 import { setPendingJump } from './pending-jump';
+
+type BookmarksFocusTarget = { kind: 'filter' } | { kind: 'bookmarkRow'; id: string | null };
 
 function dateLabel(value: number): string {
   try {
@@ -31,6 +34,35 @@ export function BookmarksPanel() {
   const [scope, setScope] = useState<'current' | 'all'>('current');
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  const bookmarkRowButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const pendingFocusRef = useRef<BookmarksFocusTarget | null>(null);
+  const [focusSeq, setFocusSeq] = useState(0);
+
+  const requestFocus = (nextTarget: BookmarksFocusTarget) => {
+    pendingFocusRef.current = nextTarget;
+    setFocusSeq((current) => current + 1);
+  };
+
+  useEffect(() => {
+    if (focusSeq === 0) return;
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    pendingFocusRef.current = null;
+
+    const candidates: Array<HTMLElement | null> =
+      pending.kind === 'filter'
+        ? [filterInputRef.current]
+        : [
+            pending.id ? (bookmarkRowButtonRefs.current[pending.id] ?? null) : null,
+            filterInputRef.current,
+          ];
+
+    const destination = candidates.find(isValidReturnTarget);
+    if (destination) {
+      destination.focus();
+    }
+  }, [focusSeq]);
 
   const totalBookmarks = Object.keys(db.bookmarks).length;
   const scopedBookmarks = useMemo(() => {
@@ -82,12 +114,21 @@ export function BookmarksPanel() {
     );
   };
 
+  const clearQuery = () => {
+    setQuery('');
+    requestFocus({ kind: 'filter' });
+  };
+
   const remove = async (id: string) => {
     const removed = db.bookmarks[id];
     if (!removed) return;
+    const index = bookmarks.findIndex((bookmark) => bookmark.id === id);
+    const nextId =
+      index >= 0 ? (bookmarks[index + 1]?.id ?? bookmarks[index - 1]?.id ?? null) : null;
     try {
       setError(null);
       await dispatchAndCommit({ kind: 'bookmark/remove', id });
+      requestFocus({ kind: 'bookmarkRow', id: nextId });
       showUndoToast(t('toast.bookmarkDeleted'), () =>
         dispatchAndCommit({ kind: 'bookmark/add', bookmark: removed }).then(() => {}),
       );
@@ -121,6 +162,7 @@ export function BookmarksPanel() {
         <div className="ax-rail__search-wrap">
           <Search className="ax-rail__search-icon" size={14} />
           <input
+            ref={filterInputRef}
             className="ax-input ax-rail__search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -133,7 +175,7 @@ export function BookmarksPanel() {
               className="ax-icon-btn ax-rail__search-clear"
               aria-label={t('rail.clearFilter')}
               title={t('rail.clearFilter')}
-              onClick={() => setQuery('')}
+              onClick={clearQuery}
             >
               <X size={13} />
             </button>
@@ -147,7 +189,7 @@ export function BookmarksPanel() {
         needle ? (
           <div className="ax-empty-state ax-empty-state--compact">
             <span>{t('rail.bookmarksNoMatch')}</span>
-            <button type="button" className="ax-btn" onClick={() => setQuery('')}>
+            <button type="button" className="ax-btn" onClick={clearQuery}>
               {t('rail.clearFilter')}
             </button>
           </div>
@@ -184,6 +226,10 @@ export function BookmarksPanel() {
         {bookmarks.map((bookmark) => (
           <div key={bookmark.id} className="ax-outline-row" data-role={bookmark.role}>
             <button
+              ref={(node) => {
+                if (node) bookmarkRowButtonRefs.current[bookmark.id] = node;
+                else delete bookmarkRowButtonRefs.current[bookmark.id];
+              }}
               type="button"
               className="ax-outline-row__main ax-outline-row__main--stacked"
               onClick={() => void open(bookmark.id)}

@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { applyCommand, type DbCommand } from '@/data/commands';
 import { createDefaultDb } from '@/data/defaults';
 import type { ConversationDetail } from '@/types/conversation';
 
 const mocks = vi.hoisted(() => ({
   conversationId: 'conv-a' as string | null,
   detail: null as ConversationDetail | null,
-  dispatchAndCommit: vi.fn(async () => ({})),
+  dispatchAndCommit: vi.fn(async (_command?: DbCommand) => ({})),
   updateSettings: vi.fn(async () => undefined),
   jumpToMessage: vi.fn(async () => true),
   setPendingJump: vi.fn(async () => undefined),
@@ -225,5 +226,101 @@ describe('BookmarksPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: t('rail.all') }));
     expect(screen.getByText(t('rail.bookmarksAllEmpty'))).toBeInTheDocument();
+  });
+
+  it('restores focus to filter input after clearing and to neighbor row or filter input after deleting bookmarks', async () => {
+    const db = createDefaultDb(1_000);
+    db.bookmarks.b1 = {
+      id: 'b1',
+      conversationId: 'conv-a',
+      messageId: 'm1',
+      messageIndex: 0,
+      role: 'user',
+      preview: 'Newest bookmark',
+      conversationTitle: 'Current Chat',
+      createdAt: 3_000,
+    };
+    db.bookmarks.b2 = {
+      id: 'b2',
+      conversationId: 'conv-a',
+      messageId: 'm2',
+      messageIndex: 1,
+      role: 'assistant',
+      preview: 'Middle bookmark',
+      conversationTitle: 'Current Chat',
+      createdAt: 2_000,
+    };
+    db.bookmarks.b3 = {
+      id: 'b3',
+      conversationId: 'conv-a',
+      messageId: 'm3',
+      messageIndex: 2,
+      role: 'user',
+      preview: 'Oldest bookmark',
+      conversationTitle: 'Current Chat',
+      createdAt: 1_000,
+    };
+    useDbStore.setState({ db, hydrated: true, error: null });
+
+    mocks.dispatchAndCommit.mockImplementation(async (command?: DbCommand) => {
+      if (command) {
+        const current = useDbStore.getState().db;
+        useDbStore.setState({ db: applyCommand(current, command) });
+      }
+      return {};
+    });
+
+    render(<BookmarksPanel />);
+
+    // Inline clear and empty-state clear both focus the filter input
+    const filterInput = screen.getByRole('textbox', { name: t('rail.bookmarksFilter') });
+    fireEvent.change(filterInput, { target: { value: 'Middle' } });
+    const inlineClear = document.querySelector<HTMLButtonElement>('.ax-rail__search-clear')!;
+    inlineClear.focus();
+    fireEvent.click(inlineClear);
+    expect(document.activeElement).toBe(filterInput);
+
+    fireEvent.change(filterInput, { target: { value: 'no-match-query' } });
+    const emptyClear = screen
+      .getAllByRole('button', { name: t('rail.clearFilter') })
+      .find((button) => !button.classList.contains('ax-rail__search-clear'))!;
+    emptyClear.focus();
+    fireEvent.click(emptyClear);
+    expect(document.activeElement).toBe(filterInput);
+
+    // Failed delete keeps focus on the retryable delete button
+    mocks.dispatchAndCommit.mockRejectedValueOnce(new Error('Bookmark delete failed'));
+    const firstDeleteBtn = screen.getAllByRole('button', { name: t('common.delete') })[0]!;
+    firstDeleteBtn.focus();
+    fireEvent.click(firstDeleteBtn);
+    await waitFor(() => {
+      expect(screen.getByText('Bookmark delete failed')).toBeInTheDocument();
+    });
+    expect(document.activeElement).toBe(firstDeleteBtn);
+
+    // Deleting first bookmark moves focus to the next row (b2)
+    fireEvent.click(firstDeleteBtn);
+    await waitFor(() => {
+      expect(screen.queryByText('Newest bookmark')).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(screen.getByText('Middle bookmark').closest('button'));
+    });
+
+    // Deleting last bookmark (b3) moves focus to the previous row (b2)
+    const remainingDeleteBtns = screen.getAllByRole('button', { name: t('common.delete') });
+    remainingDeleteBtns[1]!.focus();
+    fireEvent.click(remainingDeleteBtns[1]!);
+    await waitFor(() => {
+      expect(screen.queryByText('Oldest bookmark')).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(screen.getByText('Middle bookmark').closest('button'));
+    });
+
+    // Deleting the sole remaining bookmark falls back to the filter input
+    const lastDeleteBtn = screen.getByRole('button', { name: t('common.delete') });
+    lastDeleteBtn.focus();
+    fireEvent.click(lastDeleteBtn);
+    await waitFor(() => {
+      expect(screen.queryByText('Middle bookmark')).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(filterInput);
+    });
   });
 });

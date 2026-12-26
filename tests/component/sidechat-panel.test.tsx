@@ -227,10 +227,14 @@ describe('SideChatPanel', () => {
       { role: 'assistant', content: 'Partial explanation' },
     ]);
 
-    // Clear thread resets messages and stream
-    fireEvent.click(screen.getByRole('button', { name: t('sidechat.clear') }));
+    // Clear thread resets messages and stream and restores focus to the composer textarea
+    const clearBtn = screen.getByRole('button', { name: t('sidechat.clear') });
+    clearBtn.focus();
+    fireEvent.click(clearBtn);
     expect(useSideChatStore.getState().messages).toEqual([]);
     expect(streamMock.reset).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: t('sidechat.clear') })).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(input);
   });
 
   it('retries failed streams and shows Open settings for not_configured error', async () => {

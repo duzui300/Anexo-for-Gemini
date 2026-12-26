@@ -8,6 +8,7 @@ import { request } from '@/platform/messaging';
 import { useSettings } from '@/stores/db-store';
 import { useSideChatStore } from '@/stores/sidechat-store';
 import { Markdown } from '@/ui/Markdown';
+import { isValidReturnTarget } from '@/ui/use-dialog-focus';
 
 interface LastRequest {
   question: string;
@@ -38,6 +39,7 @@ export function SideChatPanel() {
   const pendingRef = useRef(false);
   const lastRequestRef = useRef<LastRequest | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
   const cancel = stream.cancel;
@@ -125,6 +127,9 @@ export function SideChatPanel() {
     setPreparing(false);
     setPrepareError(null);
     clearMessages();
+    if (isValidReturnTarget(inputRef.current)) {
+      inputRef.current.focus();
+    }
   };
 
   const retry = () => {
@@ -230,6 +235,7 @@ export function SideChatPanel() {
 
       <div className="ax-sidechat__composer">
         <textarea
+          ref={inputRef}
           className="ax-input ax-sidechat__input"
           rows={2}
           maxLength={500}
