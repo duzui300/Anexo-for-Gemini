@@ -125,14 +125,15 @@ describe('account identity on conversation summaries', () => {
     expect(await cachedConversationAccount('other')).toBe('u/1');
   });
 
-  it('searches cached conversations from every account', async () => {
+  it('scopes searchConversationPage cached results to the active account', async () => {
+    await rememberConversations([summary('mine', 'Beta active chat')], 'u/0');
     await rememberConversations([summary('other', 'Beta account chat')], 'u/1');
     setPath('/u/0/app/cccccccccccccccc');
 
     const page = await searchConversationPage('beta');
 
     expect(page.items).toEqual([
-      expect.objectContaining({ id: 'other', title: 'Beta account chat', account: 'u/1' }),
+      expect.objectContaining({ id: 'mine', title: 'Beta active chat', account: 'u/0' }),
     ]);
   });
 });

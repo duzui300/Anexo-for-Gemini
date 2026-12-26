@@ -38,6 +38,7 @@ import {
   mergeCachedSummaries,
   rememberConversations,
   retainConversations,
+  touchConversationActivity,
 } from '../../src/gemini/conversation-cache';
 import type { ConversationSummary } from '../../src/types/conversation';
 
@@ -421,6 +422,97 @@ describe('account-scoped conversation cache', () => {
       gizmoId: null,
     });
   });
+
+  it('keeps lastActiveAt decoupled from passive rememberConversations scrapes after 60 seconds', async () => {
+    vi.useFakeTimers();
+    const base = new Date(2026, 9, 24, 12, 0, 0).getTime();
+    vi.setSystemTime(base);
+
+    seedStorage({
+      'anexo:gemini-conversation-cache': {
+        legacy: { id: 'legacy', title: 'Legacy chat', lastSeen: base - 10_000, account: 'u/0' },
+        older: {
+          id: 'older',
+          title: 'Older active chat',
+          lastSeen: base - 10_000,
+          lastActiveAt: base - 86_400_000 * 5,
+          account: 'u/0',
+        },
+      },
+    });
+
+    // Legacy entry without lastActiveAt returns updateTime: null.
+    const initial = await cachedConversationSummaries('u/0');
+    expect(initial.find((item) => item.id === 'legacy')?.updateTime).toBeNull();
+    expect(initial.find((item) => item.id === 'older')?.updateTime).toBe(base - 86_400_000 * 5);
+
+    // Advance past TOUCH_INTERVAL_MS (60s) and run a passive sidebar scrape.
+    vi.advanceTimersByTime(65_000);
+    await rememberConversations(
+      [
+        summary('legacy', 'Legacy chat'),
+        summary('older', 'Older active chat'),
+        summary('brand-new', 'Passively scraped'),
+      ],
+      'u/0',
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const stored = storedCache();
+    expect(stored.legacy?.lastSeen).toBe(base + 65_000);
+    expect(stored.legacy?.lastActiveAt).toBeUndefined();
+    expect(stored.older?.lastSeen).toBe(base + 65_000);
+    expect(stored.older?.lastActiveAt).toBe(base - 86_400_000 * 5);
+    expect(stored['brand-new']?.lastSeen).toBe(base + 65_000);
+    expect(stored['brand-new']?.lastActiveAt).toBeUndefined();
+
+    const afterScrape = await cachedConversationSummaries('u/0');
+    expect(afterScrape.find((item) => item.id === 'legacy')?.updateTime).toBeNull();
+    expect(afterScrape.find((item) => item.id === 'older')?.updateTime).toBe(base - 86_400_000 * 5);
+    expect(afterScrape.find((item) => item.id === 'brand-new')?.updateTime).toBeNull();
+  });
+
+  it('updates lastActiveAt only for the touched conversation and throttles repeated streaming writes', async () => {
+    vi.useFakeTimers();
+    const base = new Date(2026, 9, 24, 12, 0, 0).getTime();
+    vi.setSystemTime(base);
+
+    await rememberConversations(
+      [summary('active', 'Active chat'), summary('idle', 'Idle chat')],
+      'u/0',
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const setCallsBeforeTouch = mockState.local.set.mock.calls.length;
+
+    // Touch only 'active' at t = base + 1_000.
+    await touchConversationActivity('active', { account: 'u/0' });
+    const firstTouchAt = Date.now();
+
+    // Rapid streaming updates within FLUSH_DELAY_MS (800ms) are throttled and coalesce into one flush.
+    vi.advanceTimersByTime(200);
+    await touchConversationActivity('active', { account: 'u/0' });
+    vi.advanceTimersByTime(200);
+    await touchConversationActivity('active', { account: 'u/0' });
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(mockState.local.set.mock.calls.length).toBe(setCallsBeforeTouch + 1);
+
+    const summariesAfterFirst = await cachedConversationSummaries('u/0');
+    expect(summariesAfterFirst.find((item) => item.id === 'active')?.updateTime).toBe(firstTouchAt);
+    expect(summariesAfterFirst.find((item) => item.id === 'idle')?.updateTime).toBeNull();
+
+    // Once >= FLUSH_DELAY_MS has elapsed, a subsequent transcript update advances lastActiveAt.
+    vi.advanceTimersByTime(1_000);
+    await touchConversationActivity('active', { account: 'u/0' });
+    const secondTouchAt = Date.now();
+    await vi.advanceTimersByTimeAsync(900);
+
+    const summariesAfterSecond = await cachedConversationSummaries('u/0');
+    expect(summariesAfterSecond.find((item) => item.id === 'active')?.updateTime).toBe(
+      secondTouchAt,
+    );
+    expect(summariesAfterSecond.find((item) => item.id === 'idle')?.updateTime).toBeNull();
+  });
 });
 
 describe('multi-tab conversation cache sync', () => {
@@ -686,5 +778,37 @@ describe('multi-tab conversation cache sync', () => {
     storage.dispatch({ 'anexo:db': { newValue: {} } }, 'local');
 
     expect((await tabA.cachedConversationSummaries()).map((item) => item.id)).toEqual(['a']);
+  });
+
+  it('preserves lastActiveAt across tabs when another tab flushes a newer passive lastSeen', async () => {
+    vi.useFakeTimers();
+    const base = 100_000;
+    vi.setSystemTime(base);
+    const storage = createSharedStorage({
+      'anexo:gemini-conversation-cache': {
+        a: { id: 'a', title: 'Chat A', lastSeen: base - 70_000, account: 'u/0' },
+      },
+    });
+
+    const tabA = await loadTab(storage);
+    const tabB = await loadTab(storage);
+
+    await tabA.cachedConversationSummaries('u/0');
+    await tabB.cachedConversationSummaries('u/0');
+
+    // Tab A records confirmed user activity at t = base.
+    await tabA.touchConversationActivity('a', { account: 'u/0' });
+    await vi.advanceTimersByTimeAsync(900);
+
+    // Tab B passively scrapes the sidebar at a later time; its flush must not erase Tab A's lastActiveAt.
+    vi.advanceTimersByTime(65_000);
+    await tabB.rememberConversations([summary('a', 'Chat A Renamed')], 'u/0');
+    await vi.advanceTimersByTimeAsync(900);
+
+    const inA = await tabA.cachedConversationSummaries('u/0');
+    const inB = await tabB.cachedConversationSummaries('u/0');
+    expect(inA[0]?.title).toBe('Chat A Renamed');
+    expect(inA[0]?.updateTime).toBe(base);
+    expect(inB[0]?.updateTime).toBe(base);
   });
 });

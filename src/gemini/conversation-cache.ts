@@ -19,10 +19,20 @@ export interface CachedConversationRoute {
   gemId?: string;
 }
 
+export interface TouchConversationActivityOptions {
+  account?: string;
+  title?: string;
+  routeKind?: ConversationRouteKind;
+  gemId?: string | null;
+  at?: number;
+}
+
 interface CachedConversation {
   id: string;
   title: string;
   lastSeen: number;
+  /** Local timestamp of confirmed user activity (open or transcript change). */
+  lastActiveAt?: number;
   /** Absent on entries written before account scoping was introduced. */
   account?: string;
   /** Absent on legacy entries written before route metadata was tracked. */
@@ -68,12 +78,28 @@ function resetLocalState(): void {
   cancelScheduledFlush();
 }
 
+function mergeCachedEntry(
+  existing: CachedConversation | undefined,
+  incoming: CachedConversation,
+): CachedConversation {
+  if (!existing) return incoming;
+  const lastActiveAt =
+    existing.lastActiveAt !== undefined && incoming.lastActiveAt !== undefined
+      ? Math.max(existing.lastActiveAt, incoming.lastActiveAt)
+      : (incoming.lastActiveAt ?? existing.lastActiveAt);
+  const base = incoming.lastSeen >= existing.lastSeen ? incoming : existing;
+  if (base.lastActiveAt === lastActiveAt) return base;
+  return {
+    ...base,
+    ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
+  };
+}
+
 function applyPendingDeltas(base: ConversationCache): ConversationCache {
   if (pendingUpserts.size === 0 && pendingDeletes.size === 0) return base;
   const next: ConversationCache = { ...base };
   for (const [id, entry] of pendingUpserts) {
-    const existing = next[id];
-    if (!existing || entry.lastSeen >= existing.lastSeen) next[id] = entry;
+    next[id] = mergeCachedEntry(next[id], entry);
   }
   for (const id of pendingDeletes) delete next[id];
   return prune(next);
@@ -129,6 +155,8 @@ function isCachedConversation(value: unknown): value is CachedConversation {
     typeof entry.title === 'string' &&
     typeof entry.lastSeen === 'number' &&
     Number.isFinite(entry.lastSeen) &&
+    (entry.lastActiveAt === undefined ||
+      (typeof entry.lastActiveAt === 'number' && Number.isFinite(entry.lastActiveAt))) &&
     (entry.account === undefined || typeof entry.account === 'string') &&
     (entry.routeKind === undefined || typeof entry.routeKind === 'string') &&
     (entry.gemId === undefined || typeof entry.gemId === 'string')
@@ -162,10 +190,15 @@ function readRecord(raw: unknown): ConversationCache {
     const account = normalizeAccount(value.account);
     const routeKind = normalizeRouteKind(value.routeKind);
     const gemId = routeKind === 'gem' ? normalizeGemId(value.gemId) : undefined;
+    const lastActiveAt =
+      typeof value.lastActiveAt === 'number' && Number.isFinite(value.lastActiveAt)
+        ? value.lastActiveAt
+        : undefined;
     entries[id] = {
       id: value.id,
       title: value.title,
       lastSeen: value.lastSeen,
+      ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
       ...(account ? { account } : {}),
       ...(routeKind ? { routeKind } : {}),
       ...(gemId ? { gemId } : {}),
@@ -232,8 +265,7 @@ async function runFlush(): Promise<void> {
     if (epoch !== cacheEpoch) return;
     const merged = readRecord(stored?.[CACHE_KEY]);
     for (const [id, entry] of upsertBatch) {
-      const existing = merged[id];
-      if (!existing || entry.lastSeen >= existing.lastSeen) merged[id] = entry;
+      merged[id] = mergeCachedEntry(merged[id], entry);
     }
     for (const id of deleteBatch) delete merged[id];
     const pruned = prune(merged);
@@ -310,6 +342,7 @@ export async function rememberConversations(
         id: item.id,
         title: nextTitle,
         lastSeen: now,
+        ...(existing?.lastActiveAt !== undefined ? { lastActiveAt: existing.lastActiveAt } : {}),
         account: scopedAccount,
         ...(nextRouteKind ? { routeKind: nextRouteKind } : {}),
         ...(nextGemId ? { gemId: nextGemId } : {}),
@@ -320,6 +353,57 @@ export async function rememberConversations(
     }
   }
   if (!changed) return;
+  memory = prune(entries);
+  scheduleFlush();
+}
+
+/**
+ * Record confirmed user activity (opening a conversation or active transcript
+ * changes) without letting passive sidebar scrapes overwrite recency buckets.
+ * Repeated calls for the same conversation within FLUSH_DELAY_MS are throttled.
+ */
+export async function touchConversationActivity(
+  id: string,
+  options: TouchConversationActivityOptions = {},
+): Promise<void> {
+  if (!id || !storageArea()) return;
+  const scopedAccount = canonicalAccount(options.account ?? currentAccountKey());
+  const entries = await loadCache();
+  const now = options.at !== undefined && Number.isFinite(options.at) ? options.at : Date.now();
+  const existing = entries[id];
+  const trimmedTitle = options.title?.trim() ?? '';
+  const nextTitle = existing?.title || trimmedTitle;
+  const itemRouteKind = normalizeRouteKind(options.routeKind);
+  const itemGemId = normalizeGemId(options.gemId);
+  const nextRouteKind = itemRouteKind ?? (itemGemId ? 'gem' : existing?.routeKind);
+  const nextGemId = nextRouteKind === 'gem' ? (itemGemId ?? existing?.gemId) : undefined;
+
+  if (
+    existing &&
+    existing.lastActiveAt !== undefined &&
+    now - existing.lastActiveAt < FLUSH_DELAY_MS &&
+    existing.account === scopedAccount &&
+    existing.routeKind === nextRouteKind &&
+    existing.gemId === nextGemId &&
+    existing.title === nextTitle
+  ) {
+    return;
+  }
+
+  pendingDeletes.delete(id);
+  const nextLastActiveAt =
+    existing?.lastActiveAt !== undefined ? Math.max(existing.lastActiveAt, now) : now;
+  const nextEntry: CachedConversation = {
+    id,
+    title: nextTitle,
+    lastSeen: Math.max(existing?.lastSeen ?? 0, now),
+    lastActiveAt: nextLastActiveAt,
+    account: scopedAccount,
+    ...(nextRouteKind ? { routeKind: nextRouteKind } : {}),
+    ...(nextGemId ? { gemId: nextGemId } : {}),
+  };
+  entries[id] = nextEntry;
+  pendingUpserts.set(id, nextEntry);
   memory = prune(entries);
   scheduleFlush();
 }
@@ -337,7 +421,7 @@ export async function cachedConversationSummaries(
       id: entry.id,
       title: entry.title,
       createTime: null,
-      updateTime: entry.lastSeen,
+      updateTime: entry.lastActiveAt ?? null,
       isArchived: false,
       isStarred: false,
       gizmoId: entry.gemId ?? null,

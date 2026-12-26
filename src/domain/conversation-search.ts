@@ -113,7 +113,7 @@ export function latestAnnotationTimeByConversation(
 
 /**
  * Propagate newer local note or bookmark timestamps into `ConversationSummary.updateTime`
- * while preserving existing `lastSeen` timestamps when no newer annotation exists.
+ * while preserving existing local activity timestamps when no newer annotation exists.
  */
 export function applyLocalActivityTimestamps(
   conversations: readonly ConversationSummary[],

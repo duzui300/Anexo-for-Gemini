@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   watchDb: vi.fn(),
   dispatchAndCommit: vi.fn(async () => ({})),
   forgetConversations: vi.fn(async () => [] as string[]),
+  touchConversationActivity: vi.fn(async () => {}),
   getSidebarSnapshot: vi.fn(() => ({
     ids: [] as string[],
     signature: '',
@@ -42,6 +43,7 @@ vi.mock('../../src/stores/actions', () => ({
 
 vi.mock('@/gemini/conversation-cache', () => ({
   forgetConversations: mocks.forgetConversations,
+  touchConversationActivity: mocks.touchConversationActivity,
 }));
 
 vi.mock('@/gemini/conversations', () => ({
@@ -142,6 +144,7 @@ describe('lifecycle complete-history reconciliation', () => {
     mocks.watchDb.mockReturnValue(vi.fn());
     mocks.dispatchAndCommit.mockClear();
     mocks.forgetConversations.mockClear();
+    mocks.touchConversationActivity.mockClear();
     mocks.detectRemovedSidebarIds.mockClear();
     mocks.detectRemovedSidebarIds.mockReturnValue([]);
     mocks.isNativeHistoryGrowing.mockReset();
@@ -601,5 +604,64 @@ describe('lifecycle complete-history reconciliation', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('touches activity only for the active conversation on navigation and transcript updates, ignoring passive sidebar mutations', async () => {
+    history.replaceState({}, '', '/u/0/app/chat-a');
+    const db: AnexoDb = createDefaultDb(1000);
+    db.revision = 10;
+    mocks.fetchSnapshot.mockResolvedValue(db);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['chat-a', 'chat-b'],
+      signature: 'chat-a:A|chat-b:B',
+      collapsed: false,
+      hasSidebar: true,
+    });
+
+    await boot();
+    await vi.waitFor(() => expect(mocks.listener).toBeTypeOf('function'));
+
+    // Booting on /u/0/app/chat-a touches chat-a once.
+    expect(mocks.touchConversationActivity).toHaveBeenCalledTimes(1);
+    expect(mocks.touchConversationActivity).toHaveBeenCalledWith('chat-a', {
+      account: 'u/0',
+      routeKind: 'app',
+      gemId: undefined,
+    });
+    mocks.touchConversationActivity.mockClear();
+
+    // Passive sidebar growth without transcript change must NOT touch any conversation.
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['chat-a', 'chat-b', 'chat-c'],
+      signature: 'chat-a:A|chat-b:B|chat-c:C',
+      collapsed: false,
+      hasSidebar: true,
+    });
+    document.body.appendChild(document.createElement('div'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(mocks.touchConversationActivity).not.toHaveBeenCalled();
+
+    // Streaming a new message into the active transcript touches only chat-a.
+    const message = document.createElement('model-response');
+    message.textContent = 'Hello from Gemini';
+    document.body.appendChild(message);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(mocks.touchConversationActivity).toHaveBeenCalledTimes(1);
+    expect(mocks.touchConversationActivity).toHaveBeenCalledWith('chat-a', {
+      account: 'u/0',
+      routeKind: 'app',
+      gemId: undefined,
+    });
+    mocks.touchConversationActivity.mockClear();
+
+    // Navigating to a different conversation touches only the newly opened chat.
+    history.replaceState({}, '', '/u/0/gem/gem-7/chat-b');
+    window.dispatchEvent(new Event('wxt:locationchange'));
+    expect(mocks.touchConversationActivity).toHaveBeenCalledTimes(1);
+    expect(mocks.touchConversationActivity).toHaveBeenCalledWith('chat-b', {
+      account: 'u/0',
+      routeKind: 'gem',
+      gemId: 'gem-7',
+    });
   });
 });

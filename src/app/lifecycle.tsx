@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { browser } from 'wxt/browser';
-import { forgetConversations } from '@/gemini/conversation-cache';
+import { forgetConversations, touchConversationActivity } from '@/gemini/conversation-cache';
 import {
   detectRemovedSidebarIds,
   getSidebarSnapshot,
@@ -12,7 +12,7 @@ import {
 } from '@/gemini/conversations';
 import { createDebouncedObserver } from '@/gemini/observers';
 import { accountKeyFromPath, currentAccountKey, onLocationChange } from '@/gemini/navigation';
-import { getConversationId, getMessageNodes } from '@/gemini/selectors';
+import { getConversationId, getMessageNodes, parseConversationRoute } from '@/gemini/selectors';
 import type { DbCommand } from '@/data/commands';
 import { fetchDbSnapshot, watchDb } from '@/data/repository';
 import { removeConversationsFromQueryCache } from '@/features/conversations/hooks';
@@ -208,6 +208,16 @@ export async function boot(ctx?: BootContext): Promise<void> {
     let skipNextSidebarDiff = false;
     syncAccountEpoch(currentAccount);
 
+    const initialRoute = parseConversationRoute();
+    let lastActiveConversationId: string | null = initialRoute?.id ?? null;
+    if (initialRoute) {
+      void touchConversationActivity(initialRoute.id, {
+        account: currentAccount,
+        routeKind: initialRoute.routeKind,
+        gemId: initialRoute.gemId,
+      });
+    }
+
     const clearDeferredSwitchBaseline = () => {
       deferredSwitchBaseline = null;
       if (deferredSwitchTimer !== null) {
@@ -260,7 +270,20 @@ export async function boot(ctx?: BootContext): Promise<void> {
     };
 
     const unsubscribeLocation = onLocationChange((next) => {
-      handleAccountChange(accountKeyFromPath(next.pathname));
+      const nextAccount = accountKeyFromPath(next.pathname);
+      handleAccountChange(nextAccount);
+      const nextRoute = parseConversationRoute(next.href);
+      const nextId = nextRoute?.id ?? null;
+      if (nextRoute && nextId !== lastActiveConversationId) {
+        lastActiveConversationId = nextId;
+        void touchConversationActivity(nextRoute.id, {
+          account: nextAccount,
+          routeKind: nextRoute.routeKind,
+          gemId: nextRoute.gemId,
+        });
+      } else if (!nextRoute) {
+        lastActiveConversationId = null;
+      }
       syncNoteHighlights();
     });
 
@@ -314,11 +337,23 @@ export async function boot(ctx?: BootContext): Promise<void> {
         for (const node of nodes) totalLen += node.textContent?.length ?? 0;
         const transcriptSig = `${id ?? ''}:${nodes.length}:${totalLen}`;
         if (transcriptSig !== lastTranscriptSig) {
+          const conversationChanged = id !== lastActiveConversationId;
           lastTranscriptSig = transcriptSig;
           if (id) {
+            lastActiveConversationId = id;
             void conversationQueryClient.invalidateQueries({
               queryKey: conversationKeys.detail(id),
             });
+            if (conversationChanged || nodes.length > 0) {
+              const route = parseConversationRoute();
+              void touchConversationActivity(id, {
+                account,
+                routeKind: route?.routeKind,
+                gemId: route?.gemId,
+              });
+            }
+          } else {
+            lastActiveConversationId = null;
           }
           syncNoteHighlights();
         } else if (noteHighlights.hasDetachedRanges()) {

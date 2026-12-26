@@ -135,15 +135,17 @@ test('persists account-scoped conversation cache and owning-account links across
     account: 'b/1',
   });
 
-  // 4. Cross-account search from /b/1 builds owning-account link prefixes for /u/0 and /u/1.
+  // 4. Account-scoped search from /b/1 excludes other accounts' cached chats and matches /b/1 chats.
   const searchInput = sidebar.locator('.ax-sidebar__search');
   await searchInput.fill('Personal trip');
-  await expect(sidebar.locator('a.ax-conv-row__link[href="/u/0/app/u0-conv-1"]')).toBeVisible({
-    timeout: 10_000,
-  });
+  await expect(sidebar.locator('a.ax-conv-row__link[href="/b/1/app/b1-conv-1"]')).toHaveCount(0);
+  await expect(sidebar.locator('a.ax-conv-row__link[href="/u/0/app/u0-conv-1"]')).toHaveCount(0);
 
   await searchInput.fill('Work Q4');
-  await expect(sidebar.locator('a.ax-conv-row__link[href="/u/1/app/u1-conv-1"]')).toBeVisible({
+  await expect(sidebar.locator('a.ax-conv-row__link[href="/u/1/app/u1-conv-1"]')).toHaveCount(0);
+
+  await searchInput.fill('Brand workspace');
+  await expect(sidebar.locator('a.ax-conv-row__link[href="/b/1/app/b1-conv-1"]')).toBeVisible({
     timeout: 10_000,
   });
 

@@ -1264,7 +1264,7 @@ export async function searchConversationPage(
     if (!isReadValid(guard)) return emptyPage(0, 0);
     recordObservedSidebarFromDom(account);
   }
-  const cached = await cachedConversationSummaries();
+  const cached = await cachedConversationSummaries(account);
   if (!isReadValid(guard)) return emptyPage(0, 0);
   const metadata = options.metadata ?? useDbStore.getState().db;
   const searchIndex = buildConversationSearchIndex(metadata);
