@@ -7,3 +7,5 @@ declare module '*.svg?url' {
   const url: string;
   export default url;
 }
+
+declare const __ANEXO_OPEN_SHADOW__: boolean;

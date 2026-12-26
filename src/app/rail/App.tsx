@@ -25,6 +25,7 @@ import { t, type MessageKey } from '@/i18n';
 import { updateSettings } from '@/stores/actions';
 import { useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
+import { getSurfaceShadowRoot } from '@/app/surface-host';
 import { AnexoMark } from '@/ui/AnexoMark';
 import { hasActiveModalLayer, isValidReturnTarget } from '@/ui/use-dialog-focus';
 import { useMenuKeyboard } from '@/ui/use-menu-keyboard';
@@ -45,14 +46,23 @@ function tabElementId(tab: RailTab): string {
   return `ax-rail-tab-${tab}`;
 }
 
-function isFocusInsideHost(host: HTMLElement, railEl: HTMLElement | null): boolean {
-  if (host.shadowRoot?.activeElement) {
+function resolveHostShadow(host: HTMLElement, shadow?: ShadowRoot | null): ShadowRoot | null {
+  return shadow ?? getSurfaceShadowRoot(host) ?? host.shadowRoot;
+}
+
+function isFocusInsideHost(
+  host: HTMLElement,
+  railEl: HTMLElement | null,
+  shadow?: ShadowRoot | null,
+): boolean {
+  const resolvedShadow = resolveHostShadow(host, shadow);
+  if (resolvedShadow?.activeElement) {
     return true;
   }
   const active = document.activeElement;
   if (!active) return false;
   if (active === host) {
-    return host.shadowRoot ? host.shadowRoot.activeElement !== null : true;
+    return resolvedShadow ? resolvedShadow.activeElement !== null : true;
   }
   if (host.contains(active)) return true;
   if (railEl && railEl.contains(active)) return true;
@@ -75,7 +85,7 @@ function RailBody({ tab }: { tab: RailTab }) {
   return <SideChatPanel />;
 }
 
-export function RailApp({ host }: { host: HTMLElement }) {
+export function RailApp({ host, shadow }: { host: HTMLElement; shadow?: ShadowRoot | null }) {
   const settings = useSettings();
   const openCommandCenter = useUiStore((state) => state.openCommandCenter);
   const conversationId = useCurrentConversationId();
@@ -170,43 +180,65 @@ export function RailApp({ host }: { host: HTMLElement }) {
 
   useEffect(() => {
     if (!railOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
+    const overlayHost = document.getElementById('anexo-overlay-host');
+    const overlayShadow = overlayHost
+      ? (getSurfaceShadowRoot(overlayHost) ?? overlayHost.shadowRoot)
+      : null;
+
+    const isSelectionActionPath = (path: EventTarget[]) =>
+      path.some(
+        (node) => node instanceof Element && node.classList.contains('ax-selection-actions'),
+      );
+
+    const closeRail = () => {
+      void updateSettings({ ui: { railOpen: false } }).catch(() => {});
+    };
+
+    const onOverlayPointerDown = (event: Event) => {
+      const pointer = event as PointerEvent;
+      if (pointer.button !== 0) return;
+      if (hasActiveModalLayer()) return;
+      if (isSelectionActionPath(event.composedPath())) return;
+      closeRail();
+    };
+
+    const onDocumentPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
       if (hasActiveModalLayer()) return;
       const path = event.composedPath();
-      if (
-        path.includes(host) ||
-        path.some(
-          (node) => node instanceof Element && node.classList.contains('ax-selection-actions'),
-        )
-      ) {
-        return;
-      }
-      void updateSettings({ ui: { railOpen: false } }).catch(() => {});
+      if (path.includes(host)) return;
+      if (overlayShadow && path.includes(overlayShadow.host)) return;
+      if (isSelectionActionPath(path)) return;
+      closeRail();
     };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+
+    overlayShadow?.addEventListener('pointerdown', onOverlayPointerDown, true);
+    document.addEventListener('pointerdown', onDocumentPointerDown, true);
+    return () => {
+      overlayShadow?.removeEventListener('pointerdown', onOverlayPointerDown, true);
+      document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+    };
   }, [host, railOpen]);
 
   useEffect(() => {
     if (!railOpen || !activeId) return;
+    const resolvedShadow = resolveHostShadow(host, shadow);
     const onKeyDown = (event: Event) => {
       if (!(event instanceof KeyboardEvent)) return;
       if (event.key !== 'Escape') return;
       if (event.isComposing || event.defaultPrevented) return;
       if (hasActiveModalLayer()) return;
-      if (!isFocusInsideHost(host, railRef.current)) return;
+      if (!isFocusInsideHost(host, railRef.current, resolvedShadow)) return;
       event.preventDefault();
       closeAndReturnFocus();
     };
-    const shadow = host.shadowRoot;
-    shadow?.addEventListener('keydown', onKeyDown);
+    resolvedShadow?.addEventListener('keydown', onKeyDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      shadow?.removeEventListener('keydown', onKeyDown);
+      resolvedShadow?.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [host, railOpen, activeId, closeAndReturnFocus]);
+  }, [host, shadow, railOpen, activeId, closeAndReturnFocus]);
 
   useEffect(() => {
     if (!railOpen || !canExport) {
@@ -216,16 +248,32 @@ export function RailApp({ host }: { host: HTMLElement }) {
 
   useEffect(() => {
     if (!exportMenuOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      const inside = event
-        .composedPath()
-        .some((node) => node instanceof Element && node.classList.contains('ax-rail__export-wrap'));
-      if (!inside) setExportMenuOpen(false);
+    const resolvedShadow = resolveHostShadow(host, shadow);
+    const isInsideExportWrap = (path: EventTarget[]) =>
+      path.some(
+        (node) => node instanceof Element && node.classList.contains('ax-rail__export-wrap'),
+      );
+
+    const onShadowPointerDown = (event: Event) => {
+      const pointer = event as PointerEvent;
+      if (pointer.button !== 0) return;
+      if (!isInsideExportWrap(event.composedPath())) setExportMenuOpen(false);
     };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [exportMenuOpen]);
+
+    const onDocumentPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const path = event.composedPath();
+      if (resolvedShadow && path.includes(resolvedShadow.host)) return;
+      if (!isInsideExportWrap(path)) setExportMenuOpen(false);
+    };
+
+    resolvedShadow?.addEventListener('pointerdown', onShadowPointerDown, true);
+    document.addEventListener('pointerdown', onDocumentPointerDown, true);
+    return () => {
+      resolvedShadow?.removeEventListener('pointerdown', onShadowPointerDown, true);
+      document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+    };
+  }, [exportMenuOpen, host, shadow]);
 
   useMenuKeyboard({
     menuRef: exportMenuRef,

@@ -24,6 +24,7 @@ export default tseslint.config(
         ...globals.browser,
         ...globals.webextensions,
         __ANEXO_E2E__: 'readonly',
+        __ANEXO_OPEN_SHADOW__: 'readonly',
       },
       parserOptions: {
         ecmaFeatures: { jsx: true },

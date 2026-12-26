@@ -61,19 +61,24 @@ export function SessionMoveMenu({
 
   useEffect(() => {
     const close = () => closeRef.current();
-    const onPointerDown = (event: PointerEvent) => {
+    const root = menuRef.current?.getRootNode();
+    const shadowRoot = root instanceof ShadowRoot ? root : null;
+    const isInside = (path: EventTarget[]) =>
+      path.some(
+        (node) =>
+          node instanceof Element &&
+          (node.classList.contains(MENU_CLASS) || node.hasAttribute('data-board-move-trigger')),
+      );
+    const onShadowPointerDown = (event: Event) => {
+      const pointer = event as PointerEvent;
+      if (pointer.button !== 0) return;
+      if (!isInside(event.composedPath())) close();
+    };
+    const onDocumentPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
       const path = event.composedPath();
-      if (
-        path.some(
-          (node) =>
-            node instanceof Element &&
-            (node.classList.contains(MENU_CLASS) || node.hasAttribute('data-board-move-trigger')),
-        )
-      ) {
-        return;
-      }
-      close();
+      if (shadowRoot && path.includes(shadowRoot.host)) return;
+      if (!isInside(path)) close();
     };
     const onScroll = (event: Event) => {
       const target = event.target;
@@ -82,15 +87,16 @@ export function SessionMoveMenu({
     };
     const onResize = () => close();
 
-    const root = menuRef.current?.getRootNode();
-    document.addEventListener('pointerdown', onPointerDown, true);
+    shadowRoot?.addEventListener('pointerdown', onShadowPointerDown, true);
+    document.addEventListener('pointerdown', onDocumentPointerDown, true);
     document.addEventListener('scroll', onScroll, true);
-    if (root instanceof ShadowRoot) root.addEventListener('scroll', onScroll, true);
+    shadowRoot?.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onResize);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
+      shadowRoot?.removeEventListener('pointerdown', onShadowPointerDown, true);
+      document.removeEventListener('pointerdown', onDocumentPointerDown, true);
       document.removeEventListener('scroll', onScroll, true);
-      if (root instanceof ShadowRoot) root.removeEventListener('scroll', onScroll, true);
+      shadowRoot?.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onResize);
     };
   }, []);

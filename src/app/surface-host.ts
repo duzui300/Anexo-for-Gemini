@@ -18,6 +18,19 @@ export interface Surface {
 
 const SHARED_CSS = `${tokensCss}\n${baseCss}\n${surfaceCss}`;
 let sharedStylesheet: CSSStyleSheet | null | undefined;
+const shadowRegistry = new WeakMap<HTMLElement, ShadowRoot>();
+
+export function registerShadowRoot(host: HTMLElement, shadow: ShadowRoot): void {
+  shadowRegistry.set(host, shadow);
+}
+
+export function unregisterShadowRoot(host: HTMLElement): void {
+  shadowRegistry.delete(host);
+}
+
+export function getSurfaceShadowRoot(host: HTMLElement | null | undefined): ShadowRoot | null {
+  return host ? (shadowRegistry.get(host) ?? null) : null;
+}
 
 /** Parse the Anexo styles once and adopt them in every injected shadow root. */
 function sharedSheet(): CSSStyleSheet | null {
@@ -81,7 +94,10 @@ export function createSurface(name: SurfaceName): Surface {
   host.dataset.anexoSurface = name;
   applyHostPlacement(host, name);
 
-  const shadow = host.attachShadow({ mode: 'open' });
+  const shadowMode: ShadowRootMode =
+    typeof __ANEXO_OPEN_SHADOW__ !== 'undefined' && __ANEXO_OPEN_SHADOW__ ? 'open' : 'closed';
+  const shadow = host.attachShadow({ mode: shadowMode });
+  registerShadowRoot(host, shadow);
   const sheet = sharedSheet();
   if (sheet) {
     shadow.adoptedStyleSheets = [sheet];
@@ -106,6 +122,7 @@ export function createSurface(name: SurfaceName): Surface {
     reactRoot,
     destroy: () => {
       reactRoot.unmount();
+      unregisterShadowRoot(host);
       host.remove();
     },
   };

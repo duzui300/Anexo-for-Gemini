@@ -92,7 +92,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
     rail.reactRoot.render(
       <StrictMode>
         <QueryClientProvider client={conversationQueryClient}>
-          <RailApp host={rail.host} />
+          <RailApp host={rail.host} shadow={rail.shadow} />
         </QueryClientProvider>
       </StrictMode>,
     );

@@ -237,4 +237,30 @@ describe('scripts/scan-forbidden.mjs', () => {
     const result = runScanner(rootDir);
     expect(result.status).toBe(0);
   });
+
+  it('rejects open Shadow DOM attachShadow calls in built .output/chrome-mv3/ bundles while allowing closed mode', async () => {
+    for (const snippet of [
+      'host.attachShadow({mode:"open"})',
+      "host.attachShadow({ mode: 'open' })",
+      'host.attachShadow({mode:`open`})',
+    ]) {
+      const rootDir = await createFixtureRepo();
+      await writeFixtureFile(rootDir, '.output/chrome-mv3/content-scripts/gemini.js', snippet);
+
+      const result = runScanner(rootDir);
+      expect(result.status, snippet).toBe(1);
+      expect(result.stderr, snippet).toContain(
+        '.output/chrome-mv3/content-scripts/gemini.js: contains open Shadow DOM attachShadow({ mode: "open" })',
+      );
+    }
+
+    const closedRoot = await createFixtureRepo();
+    await writeFixtureFile(
+      closedRoot,
+      '.output/chrome-mv3/content-scripts/gemini.js',
+      'host.attachShadow({mode:"closed"})',
+    );
+    const closedResult = runScanner(closedRoot);
+    expect(closedResult.status).toBe(0);
+  });
 });
