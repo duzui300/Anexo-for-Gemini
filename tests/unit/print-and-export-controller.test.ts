@@ -81,8 +81,12 @@ afterEach(() => {
 describe('printHtmlDocument', () => {
   it('renders HTML into a hidden iframe, calls print(), and cleans up after printing', async () => {
     const printSpy = vi.fn();
+    let sandboxAtAppend: string | null = null;
     const originalAppend = document.body.appendChild.bind(document.body);
     vi.spyOn(document.body, 'appendChild').mockImplementation((node) => {
+      if (node instanceof HTMLIFrameElement) {
+        sandboxAtAppend = node.getAttribute('sandbox');
+      }
       const appended = originalAppend(node);
       if (node instanceof HTMLIFrameElement && node.contentWindow) {
         Object.defineProperty(node.contentWindow, 'print', {
@@ -101,6 +105,9 @@ describe('printHtmlDocument', () => {
     const iframe = document.querySelector('iframe');
     expect(iframe).not.toBeNull();
     expect(iframe?.getAttribute('aria-hidden')).toBe('true');
+    expect(sandboxAtAppend).toBe('allow-same-origin allow-modals');
+    expect(iframe?.getAttribute('sandbox')).toBe('allow-same-origin allow-modals');
+    expect(iframe?.getAttribute('sandbox')).not.toContain('allow-scripts');
 
     vi.advanceTimersByTime(500);
     expect(document.querySelector('iframe')).toBeNull();

@@ -56,6 +56,7 @@ export async function printHtmlDocument(
   }
 
   const iframe = document.createElement('iframe');
+  iframe.setAttribute('sandbox', 'allow-same-origin allow-modals');
   iframe.setAttribute('aria-hidden', 'true');
   iframe.tabIndex = -1;
   iframe.style.position = 'fixed';

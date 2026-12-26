@@ -155,6 +155,18 @@ describe('conversation export', () => {
     expect(html).not.toContain('class="appendix"');
   });
 
+  it('includes a restrictive Content-Security-Policy meta tag before <title> in HTML export', () => {
+    const html = conversationToHtml(detail);
+    const cspMeta =
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\';">';
+    const charsetIndex = html.indexOf('<meta charset="utf-8">');
+    const cspIndex = html.indexOf(cspMeta);
+    const titleIndex = html.indexOf('<title>');
+    expect(charsetIndex).toBeGreaterThan(-1);
+    expect(cspIndex).toBeGreaterThan(charsetIndex);
+    expect(titleIndex).toBeGreaterThan(cspIndex);
+  });
+
   it('renders single newlines as <br> without escaping the tag', () => {
     const html = conversationToHtml({
       ...detail,
