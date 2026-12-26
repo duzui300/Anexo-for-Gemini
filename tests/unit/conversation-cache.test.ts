@@ -370,3 +370,269 @@ describe('account-scoped conversation cache', () => {
     });
   });
 });
+
+describe('multi-tab conversation cache sync', () => {
+  type StorageChangeListener = (
+    changes: Record<string, { newValue?: unknown; oldValue?: unknown }>,
+    areaName: string,
+  ) => void;
+
+  function createSharedStorage(initial: Record<string, unknown> = {}) {
+    const store: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(initial)) store[k] = structuredClone(v);
+    const listeners = new Set<StorageChangeListener>();
+
+    const dispatch = (
+      changes: Record<string, { newValue?: unknown; oldValue?: unknown }>,
+      areaName = 'local',
+    ) => {
+      if (Object.keys(changes).length === 0) return;
+      for (const listener of [...listeners]) {
+        listener(structuredClone(changes), areaName);
+      }
+    };
+
+    const local = {
+      get: vi.fn(async (key?: string | string[] | null) => {
+        if (typeof key === 'string') {
+          return key in store ? { [key]: structuredClone(store[key]) } : {};
+        }
+        return structuredClone(store);
+      }),
+      set: vi.fn(async (items: Record<string, unknown>) => {
+        const changes: Record<string, { newValue?: unknown; oldValue?: unknown }> = {};
+        for (const [k, v] of Object.entries(items)) {
+          const oldValue = k in store ? structuredClone(store[k]) : undefined;
+          store[k] = structuredClone(v);
+          changes[k] = { oldValue, newValue: structuredClone(v) };
+        }
+        dispatch(changes, 'local');
+      }),
+      remove: vi.fn(async (key: string | string[]) => {
+        const changes: Record<string, { newValue?: unknown; oldValue?: unknown }> = {};
+        for (const k of Array.isArray(key) ? key : [key]) {
+          if (k in store) {
+            const oldValue = structuredClone(store[k]);
+            delete store[k];
+            changes[k] = { oldValue, newValue: undefined };
+          }
+        }
+        dispatch(changes, 'local');
+      }),
+    };
+
+    const onChanged = {
+      addListener: vi.fn((listener: StorageChangeListener) => {
+        listeners.add(listener);
+      }),
+      removeListener: vi.fn((listener: StorageChangeListener) => {
+        listeners.delete(listener);
+      }),
+    };
+
+    return { store, local, onChanged, listeners, dispatch };
+  }
+
+  async function loadTab(storage: ReturnType<typeof createSharedStorage>) {
+    vi.resetModules();
+    vi.doMock('wxt/browser', () => ({
+      browser: {
+        storage: {
+          local: storage.local,
+          onChanged: storage.onChanged,
+        },
+      },
+    }));
+    return import('../../src/gemini/conversation-cache');
+  }
+
+  afterEach(() => {
+    vi.doUnmock('wxt/browser');
+    vi.resetModules();
+    vi.useRealTimers();
+  });
+
+  it('removes a deleted chat from another open tab and prevents resurrection on later flushes', async () => {
+    vi.useFakeTimers();
+    const storage = createSharedStorage({
+      'anexo:gemini-conversation-cache': {
+        a: { id: 'a', title: 'Chat A', lastSeen: 1000, account: 'u/0' },
+        b: { id: 'b', title: 'Deleted Chat B', lastSeen: 2000, account: 'u/0' },
+      },
+    });
+
+    const tabA = await loadTab(storage);
+    const tabB = await loadTab(storage);
+
+    // Warm both tabs' in-memory caches.
+    expect((await tabA.cachedConversationSummaries()).map((item) => item.id).sort()).toEqual([
+      'a',
+      'b',
+    ]);
+    expect((await tabB.cachedConversationSummaries()).map((item) => item.id).sort()).toEqual([
+      'a',
+      'b',
+    ]);
+
+    // Tab A deletes 'b'; Tab B immediately drops 'b' via storage.onChanged.
+    const removed = await tabA.forgetConversations(['b'], 'u/0');
+    expect(removed).toEqual(['b']);
+    expect((await tabB.cachedConversationSummaries()).map((item) => item.id)).toEqual(['a']);
+
+    // Tab B later remembers and flushes a new chat 'c'; 'b' must NOT be resurrected.
+    await tabB.rememberConversations([summary('c', 'Chat C')], 'u/0');
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    const persisted = storage.store['anexo:gemini-conversation-cache'] as Record<string, unknown>;
+    expect(Object.keys(persisted).sort()).toEqual(['a', 'c']);
+    expect((await tabA.cachedConversationSummaries()).map((item) => item.id).sort()).toEqual([
+      'a',
+      'c',
+    ]);
+    expect((await tabB.cachedConversationSummaries()).map((item) => item.id).sort()).toEqual([
+      'a',
+      'c',
+    ]);
+  });
+
+  it('clears another open tab memory and aborts its pending flush timer on clearConversationCache', async () => {
+    vi.useFakeTimers();
+    const storage = createSharedStorage({
+      'anexo:gemini-conversation-cache': {
+        old: { id: 'old', title: 'Pre-reset Chat', lastSeen: 1000, account: 'u/0' },
+      },
+    });
+
+    const tabA = await loadTab(storage);
+    const tabB = await loadTab(storage);
+
+    // Tab B loads cache and queues a pending write (flush timer scheduled).
+    await tabB.rememberConversations([summary('pending', 'Pending Chat')], 'u/0');
+    expect((await tabB.cachedConversationSummaries()).map((item) => item.id).sort()).toEqual([
+      'old',
+      'pending',
+    ]);
+
+    // Tab A resets Anexo data (removes the cache key).
+    await tabA.clearConversationCache();
+    expect('anexo:gemini-conversation-cache' in storage.store).toBe(false);
+
+    // Tab B's memory is cleared and its scheduled flush timer is cancelled.
+    expect(await tabB.cachedConversationSummaries()).toEqual([]);
+
+    // Advancing past the flush delay must NOT re-insert pre-reset rows.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect('anexo:gemini-conversation-cache' in storage.store).toBe(false);
+    expect(await tabB.cachedConversationSummaries()).toEqual([]);
+  });
+
+  it('syncs newly remembered conversations, account, and route metadata to another open tab without reload', async () => {
+    vi.useFakeTimers();
+    const storage = createSharedStorage();
+
+    const tabA = await loadTab(storage);
+    const tabB = await loadTab(storage);
+
+    // Warm Tab A's cache (initially empty).
+    expect(await tabA.cachedConversationSummaries()).toEqual([]);
+
+    // Tab B caches a Gem chat under Account B and flushes it.
+    await tabB.rememberConversations(
+      [{ ...summary('gem-b', 'Account B Gem'), routeKind: 'gem', gizmoId: 'gem-42' }],
+      'u/1',
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    // Tab A immediately resolves summaries, account, and route metadata without reloading.
+    const summariesInA = await tabA.cachedConversationSummaries();
+    expect(summariesInA).toHaveLength(1);
+    expect(summariesInA[0]).toMatchObject({
+      id: 'gem-b',
+      title: 'Account B Gem',
+      account: 'u/1',
+      routeKind: 'gem',
+      gizmoId: 'gem-42',
+    });
+    expect(await tabA.cachedConversationAccount('gem-b')).toBe('u/1');
+    expect(await tabA.cachedConversationRoute('gem-b')).toEqual({
+      account: 'u/1',
+      routeKind: 'gem',
+      gemId: 'gem-42',
+    });
+  });
+
+  it('preserves unflushed local edits when external storage updates arrive without self-echo loops', async () => {
+    vi.useFakeTimers();
+    const storage = createSharedStorage({
+      'anexo:gemini-conversation-cache': {
+        shared: { id: 'shared', title: 'Shared Chat', lastSeen: 1000, account: 'u/0' },
+      },
+    });
+
+    const tabA = await loadTab(storage);
+    const tabB = await loadTab(storage);
+
+    await tabA.cachedConversationSummaries();
+    await tabB.cachedConversationSummaries();
+
+    // Tab B queues a local upsert that has not flushed yet.
+    await tabB.rememberConversations([summary('local-b', 'Local B')], 'u/1');
+
+    // Tab A writes and flushes a different chat before Tab B flushes.
+    await tabA.rememberConversations([summary('from-a', 'From A')], 'u/0');
+    await vi.advanceTimersByTimeAsync(800);
+
+    // Both tabs converge with all three entries and no extra writes after convergence.
+    const setCallsAfterFlush = storage.local.set.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(storage.local.set.mock.calls.length).toBe(setCallsAfterFlush);
+
+    expect((await tabA.cachedConversationSummaries()).map((item) => item.id).sort()).toEqual([
+      'from-a',
+      'local-b',
+      'shared',
+    ]);
+    expect((await tabB.cachedConversationSummaries()).map((item) => item.id).sort()).toEqual([
+      'from-a',
+      'local-b',
+      'shared',
+    ]);
+  });
+
+  it('clears a conflicting pending upsert when forgetConversations deletes the same id', async () => {
+    vi.useFakeTimers();
+    const storage = createSharedStorage();
+
+    const tabA = await loadTab(storage);
+    const tabB = await loadTab(storage);
+    await tabB.cachedConversationSummaries();
+
+    // Tab A remembers 'ephemeral' (pending upsert, not yet flushed) then immediately forgets it.
+    await tabA.rememberConversations([summary('ephemeral', 'Ephemeral Chat')], 'u/0');
+    const removed = await tabA.forgetConversations(['ephemeral'], 'u/0');
+    expect(removed).toEqual(['ephemeral']);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(await tabA.cachedConversationSummaries()).toEqual([]);
+    expect(await tabB.cachedConversationSummaries()).toEqual([]);
+    const persisted = storage.store['anexo:gemini-conversation-cache'] as Record<string, unknown>;
+    expect(persisted).toEqual({});
+  });
+
+  it('ignores non-local storage events and unrelated local keys', async () => {
+    const storage = createSharedStorage({
+      'anexo:gemini-conversation-cache': {
+        a: { id: 'a', title: 'Chat A', lastSeen: 1000, account: 'u/0' },
+      },
+    });
+
+    const tabA = await loadTab(storage);
+    expect((await tabA.cachedConversationSummaries()).map((item) => item.id)).toEqual(['a']);
+
+    storage.dispatch({ 'anexo:gemini-conversation-cache': { newValue: undefined } }, 'sync');
+    storage.dispatch({ 'anexo:db': { newValue: {} } }, 'local');
+
+    expect((await tabA.cachedConversationSummaries()).map((item) => item.id)).toEqual(['a']);
+  });
+});
