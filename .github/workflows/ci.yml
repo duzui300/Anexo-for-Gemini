@@ -21,6 +21,8 @@ jobs:
       - run: npm run icons
       - run: npm run check
       - run: npm audit --omit=dev --audit-level=high
+      # Block critical dev-toolchain regressions without failing on upstream-blocked high domutils advisories.
+      - run: npm audit --audit-level=critical
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
