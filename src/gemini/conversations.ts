@@ -273,20 +273,28 @@ function isVisibleElement(element: Element): boolean {
   return rect.width > 0 && rect.height > 0;
 }
 
+function isSidebarElementExpanded(sidebar: HTMLElement): boolean {
+  return (
+    !sidebar.classList.contains('collapsed') &&
+    sidebar.getBoundingClientRect().width >= SIDEBAR_EXPANDED_MIN_WIDTH
+  );
+}
+
+function expandedSidebars(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('bard-sidenav')).filter(
+    isSidebarElementExpanded,
+  );
+}
+
 /**
  * Gemini keeps its history rows out of the DOM while the native sidebar loads
  * collapsed (the 52px rail). The collapse state lives in Gemini's own storage,
- * so this only reports whether a sidebar is collapsed right now.
+ * so this only reports whether all rendered sidebars are collapsed right now.
  */
 function collapsedSidebar(): HTMLElement | null {
   const sidebars = Array.from(document.querySelectorAll<HTMLElement>('bard-sidenav'));
-  return (
-    sidebars.find(
-      (sidebar) =>
-        sidebar.classList.contains('collapsed') ||
-        sidebar.getBoundingClientRect().width < SIDEBAR_EXPANDED_MIN_WIDTH,
-    ) ?? null
-  );
+  if (sidebars.length === 0 || sidebars.some(isSidebarElementExpanded)) return null;
+  return sidebars[0] ?? null;
 }
 
 const SCROLLABLE_OVERFLOW_Y = new Set(['auto', 'scroll', 'overlay']);
@@ -434,7 +442,7 @@ function restoreRailNow(): void {
   }
   if (!railExpandedByAnexo) return;
   const hasSidebar = document.querySelector('bard-sidenav') !== null;
-  if (!hasSidebar || collapsedSidebar() !== null) {
+  if (!hasSidebar || !isSidebarExpanded()) {
     railExpandedByAnexo = false;
     return;
   }
@@ -464,7 +472,7 @@ async function runRevealSidebarHistory(guard?: ReadGuard): Promise<boolean> {
     restoreRailNow();
     return false;
   }
-  const expanded = !collapsedSidebar();
+  const expanded = isSidebarExpanded();
   // The click did not expand anything; do not touch whatever else it opened.
   if (!found && !expanded) {
     railExpandedByAnexo = false;
@@ -511,7 +519,7 @@ function hasScrollableOverflowY(element: HTMLElement): boolean {
 
 /** The native history list Gemini scrolls to render older rows. */
 function nativeHistoryScroller(): HTMLElement | null {
-  const sidebars = Array.from(document.querySelectorAll<HTMLElement>('bard-sidenav'));
+  const sidebars = expandedSidebars();
   if (sidebars.length === 0) return null;
   for (const sidebar of sidebars) {
     for (const direct of sidebar.querySelectorAll<HTMLElement>('infinite-scroller')) {
@@ -537,7 +545,7 @@ function isBrowserOnline(): boolean {
 }
 
 function isSidebarExpanded(): boolean {
-  return document.querySelector('bard-sidenav') !== null && collapsedSidebar() === null;
+  return expandedSidebars().length > 0;
 }
 
 function isScrollerAtBottom(scroller: HTMLElement): boolean {
@@ -547,14 +555,18 @@ function isScrollerAtBottom(scroller: HTMLElement): boolean {
   );
 }
 
-function hasActiveNativeLoadingIndicator(): boolean {
-  const sidebar = document.querySelector<HTMLElement>('bard-sidenav');
-  if (!sidebar) return false;
-  for (const indicator of sidebar.querySelectorAll<HTMLElement>(NATIVE_LOADING_SELECTOR)) {
-    if (indicator.getAttribute('aria-hidden') === 'true') continue;
-    const style = window.getComputedStyle(indicator);
-    if (style.display === 'none' || style.visibility === 'hidden') continue;
-    return true;
+function hasActiveNativeLoadingIndicator(scroller?: HTMLElement): boolean {
+  const owningSidebar = scroller?.closest<HTMLElement>('bard-sidenav') ?? null;
+  const scopes = owningSidebar
+    ? [owningSidebar, ...expandedSidebars().filter((sidebar) => sidebar !== owningSidebar)]
+    : expandedSidebars();
+  for (const sidebar of scopes) {
+    for (const indicator of sidebar.querySelectorAll<HTMLElement>(NATIVE_LOADING_SELECTOR)) {
+      if (indicator.getAttribute('aria-hidden') === 'true') continue;
+      const style = window.getComputedStyle(indicator);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      return true;
+    }
   }
   return false;
 }
@@ -634,11 +646,12 @@ function waitForMoreHistoryRows(
 type OlderHistoryResult = 'grew' | 'exhausted' | 'timeout' | 'offline' | 'unavailable';
 
 function canConfirmScrollerExhaustion(scroller: HTMLElement): boolean {
+  const owningSidebar = scroller.closest<HTMLElement>('bard-sidenav');
   return (
     isBrowserOnline() &&
-    isSidebarExpanded() &&
+    (owningSidebar ? isSidebarElementExpanded(owningSidebar) : isSidebarExpanded()) &&
     isScrollerAtBottom(scroller) &&
-    !hasActiveNativeLoadingIndicator() &&
+    !hasActiveNativeLoadingIndicator(scroller) &&
     scrapeSidebarItems().length > 0
   );
 }
@@ -650,8 +663,14 @@ function canConfirmScrollerExhaustion(scroller: HTMLElement): boolean {
  * organizer's sentinel page naturally instead of blocking on the whole history.
  */
 async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> {
-  if (guard && !isReadValid(guard)) return 'unavailable';
-  if (!isBrowserOnline()) return 'offline';
+  if (guard && !isReadValid(guard)) {
+    restoreRailNow();
+    return 'unavailable';
+  }
+  if (!isBrowserOnline()) {
+    restoreRailNow();
+    return 'offline';
+  }
   // A batch is in flight; postpone any pending restore of the native rail.
   if (railRestoreTimer !== null) {
     window.clearTimeout(railRestoreTimer);
@@ -663,18 +682,18 @@ async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> 
       return isSidebarExpanded() && scrapeSidebarItems().length > 0 ? 'exhausted' : 'unavailable';
     }
     if (!(await waitWithGuard(250, guard))) {
-      restoreRailSoon(0);
+      restoreRailNow();
       return 'unavailable';
     }
     if (!isBrowserOnline()) {
-      restoreRailSoon(0);
+      restoreRailNow();
       return 'offline';
     }
     scroller = nativeHistoryScroller();
     if (!scroller) {
       const expanded = isSidebarExpanded() && scrapeSidebarItems().length > 0;
       // Nothing scrollable here; do not leave the rail expanded.
-      restoreRailSoon(0);
+      restoreRailNow();
       return expanded ? 'exhausted' : 'unavailable';
     }
   }
@@ -733,8 +752,12 @@ async function loadOlderHistory(guard?: ReadGuard): Promise<OlderHistoryResult> 
     nativeHistoryGrowingDepth = Math.max(0, nativeHistoryGrowingDepth - 1);
   }
   if (result === 'unavailable' || (guard && !isReadValid(guard))) {
-    restoreRailSoon(0);
+    restoreRailNow();
     return 'unavailable';
+  }
+  if (result === 'offline') {
+    restoreRailNow();
+    return 'offline';
   }
   // Keep the rail open while the user pages through history, then restore the
   // collapsed state after a quiet moment.
@@ -788,7 +811,7 @@ function recordObservedSidebar(
 
 function recordObservedSidebarFromDom(account: string): void {
   const hasSidebar = document.querySelector('bard-sidenav') !== null;
-  if (!hasSidebar || collapsedSidebar() !== null) return;
+  if (!hasSidebar || !isSidebarExpanded()) return;
   const ids = scrapeSidebarItems().map((item) => item.id);
   recordObservedSidebar(account, ids, false, hasSidebar);
 }
@@ -944,7 +967,7 @@ export function getSidebarSnapshot(): SidebarSnapshot {
   const items = scrapeSidebarItems();
   const hasSidebar = document.querySelector('bard-sidenav') !== null;
   const ids = items.map((item) => item.id);
-  const collapsed = hasSidebar ? collapsedSidebar() !== null : false;
+  const collapsed = hasSidebar ? !isSidebarExpanded() : false;
   recordObservedSidebar(currentAccountKey(), ids, collapsed, hasSidebar);
   return {
     ids,

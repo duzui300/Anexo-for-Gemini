@@ -660,4 +660,243 @@ describe('listConversationPage live paging, timeouts, and confirmed exhaustion',
     expect(page.liveItemCount).toBe(1);
     expect(page.cursor).toBe('cache:cached_1');
   });
+
+  it('expands a collapsed rail with a mounted scroller, confirms exhaustion, reconciles cache, and collapses after settle', async () => {
+    vi.useFakeTimers();
+    mockState.store[CACHE_KEY] = {
+      live_1: { id: 'live_1', title: 'Live 1', lastSeen: 3000, account: 'u/0' },
+      stale_u0: { id: 'stale_u0', title: 'Deleted u0', lastSeen: 2000, account: 'u/0' },
+      keep_u1: { id: 'keep_u1', title: 'Kept u1', lastSeen: 1000, account: 'u/1' },
+    };
+    document.body.innerHTML = `
+      <bard-sidenav class="collapsed">
+        <button type="button" class="side-nav-sparkle-button" aria-expanded="false">Open</button>
+        <button type="button" jslog="312264;track:click" aria-expanded="true" hidden>Close</button>
+        <div class="chat-history">
+          ${rowHtml('live_1', 'Live 1')}
+        </div>
+        <infinite-scroller></infinite-scroller>
+      </bard-sidenav>
+    `;
+    const sidebar = document.querySelector<HTMLElement>('bard-sidenav')!;
+    const expandBtn = sidebar.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+    const closeBtn = sidebar.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!;
+    const scroller = sidebar.querySelector<HTMLElement>('infinite-scroller')!;
+    Object.defineProperty(scroller, 'clientHeight', { value: 200, configurable: true });
+    Object.defineProperty(scroller, 'scrollHeight', { value: 400, configurable: true });
+
+    let collapsed = true;
+    const rectFor = (width: number, height: number) =>
+      ({ width, height, top: 8, left: 8, right: 8 + width, bottom: 8 + height }) as DOMRect;
+    sidebar.getBoundingClientRect = () => (collapsed ? rectFor(52, 600) : rectFor(288, 600));
+    expandBtn.getBoundingClientRect = () => (collapsed ? rectFor(36, 36) : rectFor(0, 0));
+    closeBtn.getBoundingClientRect = () => (collapsed ? rectFor(0, 0) : rectFor(36, 36));
+
+    const expandSpy = vi.fn(() => {
+      collapsed = false;
+      sidebar.classList.remove('collapsed');
+      expandBtn.hidden = true;
+      closeBtn.hidden = false;
+    });
+    const closeSpy = vi.fn(() => {
+      collapsed = true;
+      sidebar.classList.add('collapsed');
+      expandBtn.hidden = false;
+      closeBtn.hidden = true;
+    });
+    const scrollSpy = vi.fn();
+    expandBtn.addEventListener('click', expandSpy);
+    closeBtn.addEventListener('click', closeSpy);
+    scroller.addEventListener('scroll', scrollSpy);
+
+    const onComplete = vi.fn();
+    setOnCompleteHistoryReconciled(onComplete);
+
+    const pending = listConversationPage({ cursor: 'live_1', limit: 40, account: 'u/0' });
+    // Expand settle (250ms) + first scroll check (2500ms) + exhaustion settle (350ms) + confirm scroll (500ms)
+    await vi.advanceTimersByTimeAsync(4_000);
+    const page = await pending;
+
+    expect(expandSpy).toHaveBeenCalledTimes(1);
+    expect(scrollSpy).toHaveBeenCalledTimes(2);
+    expect(page.status).toBe('exhausted');
+    expect(page.cursor).toBeNull();
+    expect(page.items).toEqual([]);
+    expect(onComplete).toHaveBeenCalledWith('u/0', ['stale_u0']);
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toEqual(['live_1']);
+    expect((await cachedConversationSummaries('u/1')).map((item) => item.id)).toEqual(['keep_u1']);
+    // Rail stays open briefly until settle, then collapses back.
+    expect(closeSpy).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(2_600);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(sidebar.classList.contains('collapsed')).toBe(true);
+  });
+
+  it('completes paging as exhausted without toggling when an expanded sidebar coexists with a hidden secondary bard-sidenav', async () => {
+    vi.useFakeTimers();
+    mockState.store[CACHE_KEY] = {
+      live_1: { id: 'live_1', title: 'Live 1', lastSeen: 3000, account: 'u/0' },
+      stale_u0: { id: 'stale_u0', title: 'Deleted u0', lastSeen: 2000, account: 'u/0' },
+    };
+    document.body.innerHTML = `
+      <bard-sidenav id="hidden-secondary" class="collapsed">
+        <div role="progressbar" class="loading-indicator"></div>
+        <infinite-scroller class="hidden-scroller"></infinite-scroller>
+      </bard-sidenav>
+      <bard-sidenav id="primary-expanded">
+        <button type="button" class="side-nav-sparkle-button" aria-expanded="false" hidden>Open</button>
+        <button type="button" jslog="312264;track:click" aria-expanded="true">Close</button>
+        <div class="chat-history">
+          ${rowHtml('live_1', 'Live 1')}
+        </div>
+        <infinite-scroller class="primary-scroller"></infinite-scroller>
+      </bard-sidenav>
+    `;
+    const hiddenNav = document.getElementById('hidden-secondary')!;
+    const primaryNav = document.getElementById('primary-expanded')!;
+    const expandBtn = primaryNav.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+    const closeBtn = primaryNav.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!;
+    const hiddenScroller = hiddenNav.querySelector<HTMLElement>('.hidden-scroller')!;
+    const primaryScroller = primaryNav.querySelector<HTMLElement>('.primary-scroller')!;
+
+    hiddenNav.getBoundingClientRect = () =>
+      ({ width: 0, height: 600, top: 0, left: 0, right: 0, bottom: 600 }) as DOMRect;
+    primaryNav.getBoundingClientRect = () =>
+      ({ width: 280, height: 600, top: 0, left: 0, right: 280, bottom: 600 }) as DOMRect;
+    expandBtn.getBoundingClientRect = () =>
+      ({ width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0 }) as DOMRect;
+    closeBtn.getBoundingClientRect = () =>
+      ({ width: 36, height: 36, top: 8, left: 8, right: 44, bottom: 44 }) as DOMRect;
+
+    for (const scroller of [hiddenScroller, primaryScroller]) {
+      Object.defineProperty(scroller, 'clientHeight', { value: 200, configurable: true });
+      Object.defineProperty(scroller, 'scrollHeight', { value: 400, configurable: true });
+    }
+
+    const expandSpy = vi.fn();
+    const closeSpy = vi.fn();
+    const hiddenScrollSpy = vi.fn();
+    const primaryScrollSpy = vi.fn();
+    expandBtn.addEventListener('click', expandSpy);
+    closeBtn.addEventListener('click', closeSpy);
+    hiddenScroller.addEventListener('scroll', hiddenScrollSpy);
+    primaryScroller.addEventListener('scroll', primaryScrollSpy);
+
+    const onComplete = vi.fn();
+    setOnCompleteHistoryReconciled(onComplete);
+
+    const pending = listConversationPage({ cursor: 'live_1', limit: 40, account: 'u/0' });
+    await vi.advanceTimersByTimeAsync(4_000);
+    const page = await pending;
+
+    expect(expandSpy).not.toHaveBeenCalled();
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect(hiddenScrollSpy).not.toHaveBeenCalled();
+    expect(primaryScrollSpy).toHaveBeenCalledTimes(2);
+    expect(page.status).toBe('exhausted');
+    expect(page.cursor).toBeNull();
+    expect(onComplete).toHaveBeenCalledWith('u/0', ['stale_u0']);
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toEqual(['live_1']);
+  });
+
+  it('restores the collapsed rail immediately without pruning when going offline or aborting while expanded during scroll', async () => {
+    vi.useFakeTimers();
+    const setupCollapsedWithScroller = () => {
+      document.body.innerHTML = `
+        <bard-sidenav class="collapsed">
+          <button type="button" class="side-nav-sparkle-button" aria-expanded="false">Open</button>
+          <button type="button" jslog="312264;track:click" aria-expanded="true" hidden>Close</button>
+          <div class="chat-history">
+            ${rowHtml('live_1', 'Live 1')}
+          </div>
+          <infinite-scroller></infinite-scroller>
+        </bard-sidenav>
+      `;
+      const sidebar = document.querySelector<HTMLElement>('bard-sidenav')!;
+      const expandBtn = sidebar.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+      const closeBtn = sidebar.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!;
+      const scroller = sidebar.querySelector<HTMLElement>('infinite-scroller')!;
+      Object.defineProperty(scroller, 'clientHeight', { value: 200, configurable: true });
+      Object.defineProperty(scroller, 'scrollHeight', { value: 400, configurable: true });
+
+      let collapsed = true;
+      const rectFor = (width: number, height: number) =>
+        ({ width, height, top: 8, left: 8, right: 8 + width, bottom: 8 + height }) as DOMRect;
+      sidebar.getBoundingClientRect = () => (collapsed ? rectFor(52, 600) : rectFor(288, 600));
+      expandBtn.getBoundingClientRect = () => (collapsed ? rectFor(36, 36) : rectFor(0, 0));
+      closeBtn.getBoundingClientRect = () => (collapsed ? rectFor(0, 0) : rectFor(36, 36));
+
+      expandBtn.addEventListener('click', () => {
+        collapsed = false;
+        sidebar.classList.remove('collapsed');
+        expandBtn.hidden = true;
+        closeBtn.hidden = false;
+      });
+      const closeSpy = vi.fn(() => {
+        collapsed = true;
+        sidebar.classList.add('collapsed');
+        expandBtn.hidden = false;
+        closeBtn.hidden = true;
+      });
+      closeBtn.addEventListener('click', closeSpy);
+      return { sidebar, scroller, closeSpy };
+    };
+
+    // Case 1: goes offline during scroll wait after expanding.
+    mockState.store[CACHE_KEY] = {
+      live_1: { id: 'live_1', title: 'Live 1', lastSeen: 3000, account: 'u/0' },
+      cached_1: { id: 'cached_1', title: 'Cached 1', lastSeen: 2000, account: 'u/0' },
+    };
+    const offlineCase = setupCollapsedWithScroller();
+    offlineCase.scroller.addEventListener(
+      'scroll',
+      () => {
+        setOnline(false);
+      },
+      { once: true },
+    );
+    const onCompleteOffline = vi.fn();
+    setOnCompleteHistoryReconciled(onCompleteOffline);
+
+    const offlinePending = listConversationPage({ cursor: 'live_1', limit: 20, account: 'u/0' });
+    await vi.advanceTimersByTimeAsync(2_800);
+    const offlinePage = await offlinePending;
+
+    expect(offlinePage.status).toBe('offline');
+    expect(offlinePage.cursor).toBe('live_1');
+    expect(offlineCase.closeSpy).toHaveBeenCalledTimes(1);
+    expect(offlineCase.sidebar.classList.contains('collapsed')).toBe(true);
+    expect(onCompleteOffline).not.toHaveBeenCalled();
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toContain('cached_1');
+
+    // Case 2: ReadGuard aborts via AbortSignal while rail is expanded during scroll wait.
+    setOnline(true);
+    const abortCase = setupCollapsedWithScroller();
+    const controller = new AbortController();
+    abortCase.scroller.addEventListener(
+      'scroll',
+      () => {
+        controller.abort();
+      },
+      { once: true },
+    );
+    const onCompleteAbort = vi.fn();
+    setOnCompleteHistoryReconciled(onCompleteAbort);
+
+    const abortPending = listConversationPage({
+      cursor: 'live_1',
+      limit: 20,
+      account: 'u/0',
+      signal: controller.signal,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const abortPage = await abortPending;
+
+    expect(abortPage.items).toEqual([]);
+    expect(abortCase.closeSpy).toHaveBeenCalledTimes(1);
+    expect(abortCase.sidebar.classList.contains('collapsed')).toBe(true);
+    expect(onCompleteAbort).not.toHaveBeenCalled();
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toContain('cached_1');
+  });
 });
