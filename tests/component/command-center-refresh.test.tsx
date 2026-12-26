@@ -110,7 +110,7 @@ describe('CommandCenter refreshHistory', () => {
 
     await waitFor(() => expect(mocks.listConversationPage).toHaveBeenCalledTimes(1));
     expect(mocks.resetHistoryReveal).toHaveBeenCalledTimes(1);
-    expect(client.getQueryData(conversationKeys.indexFor('default'))).toEqual({
+    expect(client.getQueryData(conversationKeys.indexFor('u/0'))).toEqual({
       pages: [{ items: [], total: 0, offset: 0, limit: 40, cursor: null }],
       pageParams: [null],
     });

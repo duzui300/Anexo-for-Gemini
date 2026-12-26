@@ -19,6 +19,11 @@ const mocks = vi.hoisted(() => ({
   isNativeHistoryGrowing: vi.fn(() => false),
   resetHistoryReveal: vi.fn(),
   syncAccountEpoch: vi.fn(() => 0),
+  noteHighlightsSync: vi.fn(),
+  noteHighlightsRefresh: vi.fn(),
+  noteHighlightsHasDetached: vi.fn(() => false),
+  noteHighlightsSetTheme: vi.fn(),
+  noteHighlightsDestroy: vi.fn(),
   listener: null as null | ((account: string, staleIds: readonly string[]) => void),
 }));
 
@@ -88,6 +93,15 @@ vi.mock('../../src/app/theme', () => ({
   resolveTheme: () => 'light',
   observeTheme: vi.fn(() => vi.fn()),
 }));
+vi.mock('../../src/app/note-highlights', () => ({
+  createNoteHighlightController: () => ({
+    sync: mocks.noteHighlightsSync,
+    refresh: mocks.noteHighlightsRefresh,
+    hasDetachedRanges: mocks.noteHighlightsHasDetached,
+    setTheme: mocks.noteHighlightsSetTheme,
+    destroy: mocks.noteHighlightsDestroy,
+  }),
+}));
 
 import { boot } from '../../src/app/lifecycle';
 import { conversationQueryClient } from '../../src/features/conversations/query-client';
@@ -134,6 +148,10 @@ describe('lifecycle complete-history reconciliation', () => {
     mocks.isNativeHistoryGrowing.mockReturnValue(false);
     mocks.resetHistoryReveal.mockClear();
     mocks.syncAccountEpoch.mockClear();
+    mocks.noteHighlightsSync.mockClear();
+    mocks.noteHighlightsRefresh.mockClear();
+    mocks.noteHighlightsHasDetached.mockReset();
+    mocks.noteHighlightsHasDetached.mockReturnValue(false);
     mocks.getSidebarSnapshot.mockReturnValue({
       ids: [],
       signature: '',
@@ -448,12 +466,18 @@ describe('lifecycle complete-history reconciliation', () => {
     expect(mocks.resetHistoryReveal).toHaveBeenCalledTimes(1);
     expect(invalidate).not.toHaveBeenCalled();
 
-    // DOM mutation while rows STILL match previous account baseline keeps invalidation deferred.
+    // DOM mutation while rows STILL match previous account baseline keeps index invalidation deferred,
+    // while immediately invalidating the active conversation detail and syncing note highlights.
+    mocks.noteHighlightsSync.mockClear();
     document.body.appendChild(document.createElement('div'));
     await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(invalidate).not.toHaveBeenCalled();
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: conversationKeys.index });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: conversationKeys.detail('next') });
+    expect(mocks.noteHighlightsSync).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'next' }),
+    );
 
-    // Once Gemini swaps sidebar rows to u/1's chats, invalidation fires.
+    // Once Gemini swaps sidebar rows to u/1's chats, index invalidation fires.
     mocks.getSidebarSnapshot.mockReturnValue({
       ids: ['b1'],
       signature: 'b1:B1',
@@ -464,5 +488,118 @@ describe('lifecycle complete-history reconciliation', () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(invalidate).toHaveBeenCalledWith({ queryKey: conversationKeys.index });
     invalidate.mockRestore();
+  });
+
+  it('does not trigger account-switch teardown or deferral when navigating between /app and /u/0/app', async () => {
+    history.replaceState({}, '', '/app/chat1');
+    const db: AnexoDb = createDefaultDb(1000);
+    db.revision = 10;
+    mocks.fetchSnapshot.mockResolvedValue(db);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['chat1', 'chat2'],
+      signature: 'chat1:Chat 1|chat2:Chat 2',
+      collapsed: false,
+      hasSidebar: true,
+    });
+
+    await boot();
+    await vi.waitFor(() => expect(mocks.listener).toBeTypeOf('function'));
+    mocks.resetHistoryReveal.mockClear();
+    mocks.syncAccountEpoch.mockClear();
+    const cancelSpy = vi.spyOn(conversationQueryClient, 'cancelQueries');
+
+    history.replaceState({}, '', '/u/0/app/chat1');
+    window.dispatchEvent(new Event('wxt:locationchange'));
+
+    expect(mocks.resetHistoryReveal).not.toHaveBeenCalled();
+    expect(mocks.syncAccountEpoch).not.toHaveBeenCalled();
+    expect(cancelSpy).not.toHaveBeenCalled();
+
+    history.replaceState({}, '', '/app/chat2');
+    window.dispatchEvent(new Event('wxt:locationchange'));
+
+    expect(mocks.resetHistoryReveal).not.toHaveBeenCalled();
+    expect(mocks.syncAccountEpoch).not.toHaveBeenCalled();
+    expect(cancelSpy).not.toHaveBeenCalled();
+    cancelSpy.mockRestore();
+  });
+
+  it('invalidates conversationKeys.detail and syncs note highlights on first post-switch mutation while skipNextSidebarDiff is active', async () => {
+    history.replaceState({}, '', '/u/0/app/oldchat');
+    const db: AnexoDb = createDefaultDb(1000);
+    db.revision = 10;
+    mocks.fetchSnapshot.mockResolvedValue(db);
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['oldchat'],
+      signature: 'oldchat:Old',
+      collapsed: false,
+      hasSidebar: true,
+    });
+
+    await boot();
+    await vi.waitFor(() => expect(mocks.listener).toBeTypeOf('function'));
+    const invalidate = vi.spyOn(conversationQueryClient, 'invalidateQueries');
+
+    // Switch to u/1 with already-swapped sidebar rows so deferredSwitchBaseline is null
+    // and skipNextSidebarDiff is true.
+    mocks.getSidebarSnapshot.mockReturnValue({
+      ids: ['newchat'],
+      signature: 'newchat:New',
+      collapsed: false,
+      hasSidebar: true,
+    });
+    history.replaceState({}, '', '/u/1/app/newchat');
+    window.dispatchEvent(new Event('wxt:locationchange'));
+    invalidate.mockClear();
+    mocks.noteHighlightsSync.mockClear();
+    mocks.detectRemovedSidebarIds.mockClear();
+
+    // First post-switch DOM mutation renders the new transcript.
+    document.body.appendChild(document.createElement('div'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: conversationKeys.detail('newchat') });
+    expect(mocks.noteHighlightsSync).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'newchat' }),
+    );
+    // Sidebar removal diffing is still skipped on this first post-switch tick.
+    expect(mocks.detectRemovedSidebarIds).not.toHaveBeenCalled();
+    invalidate.mockRestore();
+  });
+
+  it('expires deferredSwitchBaseline automatically after timeout when sidebar IDs stay unchanged', async () => {
+    vi.useFakeTimers();
+    try {
+      history.replaceState({}, '', '/u/0/app/current');
+      const db: AnexoDb = createDefaultDb(1000);
+      db.revision = 10;
+      mocks.fetchSnapshot.mockResolvedValue(db);
+      mocks.getSidebarSnapshot.mockReturnValue({
+        ids: ['same1', 'same2'],
+        signature: 'same1:S1|same2:S2',
+        collapsed: false,
+        hasSidebar: true,
+      });
+
+      await boot();
+      expect(mocks.listener).toBeTypeOf('function');
+      const invalidate = vi.spyOn(conversationQueryClient, 'invalidateQueries');
+
+      // Switch to u/1 while sidebar IDs remain unchanged.
+      history.replaceState({}, '', '/u/1/app/next');
+      window.dispatchEvent(new Event('wxt:locationchange'));
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: conversationKeys.index });
+
+      // Still deferred before the 5s wall-clock TTL.
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(invalidate).not.toHaveBeenCalledWith({ queryKey: conversationKeys.index });
+
+      // Once the wall-clock TTL expires, deferral clears and index invalidation fires automatically.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: conversationKeys.index });
+      invalidate.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

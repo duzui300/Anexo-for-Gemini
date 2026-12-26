@@ -197,6 +197,58 @@ describe('account-scoped conversation cache', () => {
     expect((await cachedConversationSummaries('b/0')).map((item) => item.id)).toEqual([]);
   });
 
+  it('unifies persisted and caller-supplied default account keys under u/0 without wiping storage', async () => {
+    vi.useFakeTimers();
+    seedStorage({
+      'anexo:gemini-conversation-cache': {
+        fromDefault: {
+          id: 'fromDefault',
+          title: 'From Default',
+          lastSeen: 3000,
+          account: 'default',
+        },
+        staleDefault: {
+          id: 'staleDefault',
+          title: 'Stale Default',
+          lastSeen: 2500,
+          account: 'default',
+        },
+        fromU0: { id: 'fromU0', title: 'From U0', lastSeen: 2000, account: 'u/0' },
+        staleU0: { id: 'staleU0', title: 'Stale U0', lastSeen: 1500, account: 'u/0' },
+        other: { id: 'other', title: 'Other Account', lastSeen: 1000, account: 'u/1' },
+      },
+    });
+
+    // Reading under u/0 or legacy 'default' returns both sets transparently normalized to u/0.
+    const u0Summaries = await cachedConversationSummaries('u/0');
+    expect(u0Summaries.map((item) => [item.id, item.account])).toEqual([
+      ['fromDefault', 'u/0'],
+      ['staleDefault', 'u/0'],
+      ['fromU0', 'u/0'],
+      ['staleU0', 'u/0'],
+    ]);
+    expect((await cachedConversationSummaries('default')).map((item) => item.id)).toEqual([
+      'fromDefault',
+      'staleDefault',
+      'fromU0',
+      'staleU0',
+    ]);
+    expect(await cachedConversationAccount('fromDefault')).toBe('u/0');
+
+    // Caller-supplied 'default' writes are stored as 'u/0'.
+    await rememberConversations([summary('addedViaDefault', 'Added Via Default')], 'default');
+    expect(await cachedConversationAccount('addedViaDefault')).toBe('u/0');
+
+    // retainConversations prunes stale entries from both legacy 'default' and 'u/0' while keeping u/1.
+    const pruned = await retainConversations(new Set(['fromDefault', 'fromU0']), 'u/0');
+    expect([...pruned].sort()).toEqual(['addedViaDefault', 'staleDefault', 'staleU0']);
+    expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toEqual([
+      'fromDefault',
+      'fromU0',
+    ]);
+    expect((await cachedConversationSummaries('u/1')).map((item) => item.id)).toEqual(['other']);
+  });
+
   it('prunes only the current account and preserves other accounts and legacy entries', async () => {
     seedStorage({
       'anexo:gemini-conversation-cache': {

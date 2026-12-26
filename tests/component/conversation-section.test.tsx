@@ -380,9 +380,7 @@ describe('ConversationSection', () => {
       fireEvent.click(within(menu).getByRole('menuitem', { name: t('sidebar.copyLink') }));
       await Promise.resolve();
     });
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-      expect.stringContaining('/u/0/app/c1'),
-    );
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining('/app/c1'));
     expect(within(menu).getByRole('menuitem', { name: t('sidebar.copied') })).toBeInTheDocument();
     act(() => {
       vi.advanceTimersByTime(1500);

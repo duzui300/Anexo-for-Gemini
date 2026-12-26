@@ -31,6 +31,8 @@ import { SidebarApp } from './sidebar/App';
 import { applyTheme, createSurface } from './surface-host';
 import { observeTheme, resolveTheme } from './theme';
 
+const POST_SWITCH_DEFERRAL_TTL_MS = 5_000;
+
 let booted = false;
 
 async function waitForBody(): Promise<void> {
@@ -201,9 +203,18 @@ export async function boot(ctx?: BootContext): Promise<void> {
       initialSnapshot.hasSidebar && !initialSnapshot.collapsed ? initialSnapshot.ids : [];
     let pendingIndexInvalidation = false;
     let currentAccount = currentAccountKey();
-    let deferredSwitchBaselineIds: string[] | null = null;
+    let deferredSwitchBaseline: { ids: string[]; expiresAt: number } | null = null;
+    let deferredSwitchTimer: number | null = null;
     let skipNextSidebarDiff = false;
     syncAccountEpoch(currentAccount);
+
+    const clearDeferredSwitchBaseline = () => {
+      deferredSwitchBaseline = null;
+      if (deferredSwitchTimer !== null) {
+        window.clearTimeout(deferredSwitchTimer);
+        deferredSwitchTimer = null;
+      }
+    };
 
     const sameSidebarIds = (a: readonly string[], b: readonly string[]): boolean => {
       if (a.length === 0 || a.length !== b.length) return false;
@@ -216,6 +227,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
       // Sidebar rows and assignments from the previous account say nothing
       // about this one. Reset the diff baselines instead of reconciling them.
       const previousBaselineIds = lastExpandedSidebarIds;
+      clearDeferredSwitchBaseline();
       currentAccount = nextAccount;
       lastExpandedSidebarIds = [];
       lastSidebarSig = '';
@@ -230,11 +242,20 @@ export async function boot(ctx?: BootContext): Promise<void> {
       const snapshot = getSidebarSnapshot();
       if (sameSidebarIds(previousBaselineIds, snapshot.ids)) {
         // Gemini updated the URL before swapping bard-sidenav rows. Defer the
-        // first post-switch live scrape until outgoing rows clear or swap.
-        deferredSwitchBaselineIds = previousBaselineIds;
+        // first post-switch live scrape until outgoing rows clear, swap, or time out.
+        deferredSwitchBaseline = {
+          ids: previousBaselineIds,
+          expiresAt: Date.now() + POST_SWITCH_DEFERRAL_TTL_MS,
+        };
+        deferredSwitchTimer = window.setTimeout(() => {
+          deferredSwitchTimer = null;
+          if (deferredSwitchBaseline === null) return;
+          deferredSwitchBaseline = null;
+          skipNextSidebarDiff = false;
+          void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
+        }, POST_SWITCH_DEFERRAL_TTL_MS);
         return;
       }
-      deferredSwitchBaselineIds = null;
       void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
     };
 
@@ -281,24 +302,12 @@ export async function boot(ctx?: BootContext): Promise<void> {
       document.body,
       () => {
         const account = currentAccountKey();
-        if (account !== currentAccount) {
+        const accountSwitched = account !== currentAccount;
+        if (accountSwitched) {
           handleAccountChange(account);
-          return;
         }
-        const snapshot = getSidebarSnapshot();
-        if (deferredSwitchBaselineIds !== null) {
-          if (sameSidebarIds(deferredSwitchBaselineIds, snapshot.ids)) {
-            return;
-          }
-          deferredSwitchBaselineIds = null;
-          skipNextSidebarDiff = false;
-          void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
-          return;
-        }
-        if (skipNextSidebarDiff) {
-          skipNextSidebarDiff = false;
-          return;
-        }
+        // Keep rail transcript detail and note highlights fresh independently
+        // of post-switch sidebar deferral or diff suppression.
         const id = getConversationId();
         const nodes = getMessageNodes();
         let totalLen = 0;
@@ -314,6 +323,24 @@ export async function boot(ctx?: BootContext): Promise<void> {
           syncNoteHighlights();
         } else if (noteHighlights.hasDetachedRanges()) {
           noteHighlights.refresh();
+        }
+        if (accountSwitched) {
+          return;
+        }
+        const snapshot = getSidebarSnapshot();
+        if (deferredSwitchBaseline !== null) {
+          const expired = Date.now() >= deferredSwitchBaseline.expiresAt;
+          if (!expired && sameSidebarIds(deferredSwitchBaseline.ids, snapshot.ids)) {
+            return;
+          }
+          clearDeferredSwitchBaseline();
+          skipNextSidebarDiff = false;
+          void conversationQueryClient.invalidateQueries({ queryKey: conversationKeys.index });
+          return;
+        }
+        if (skipNextSidebarDiff) {
+          skipNextSidebarDiff = false;
+          return;
         }
         const historyGrowing = isNativeHistoryGrowing();
         if (!historyGrowing) {
@@ -396,6 +423,7 @@ export async function boot(ctx?: BootContext): Promise<void> {
       cleaned = true;
       booted = false;
       window.removeEventListener('pagehide', onPageHide);
+      clearDeferredSwitchBaseline();
       setOnCompleteHistoryReconciled(null);
       unsubscribeLocation();
       domObserver.stop();

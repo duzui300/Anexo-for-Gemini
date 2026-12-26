@@ -406,7 +406,7 @@ describe('listConversationPage', () => {
       title: 'Shared prompt',
       routeKind: 'share',
       gizmoId: null,
-      account: 'default',
+      account: 'u/0',
     });
   });
 });
