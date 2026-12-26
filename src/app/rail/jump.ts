@@ -16,6 +16,7 @@ export interface JumpTarget {
   total: number;
   preview?: string | null;
   role?: string | null;
+  passageAnchor?: boolean;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -77,6 +78,21 @@ const FLASH_FALLBACK_SELECTORS = [
 
 const POSITIONAL_TURN_ID_RE = /^turn-\d+:(user|assistant)$/;
 
+const BLOCK_TAGS = new Set([
+  'P',
+  'DIV',
+  'LI',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'PRE',
+  'BLOCKQUOTE',
+  'TR',
+]);
+
 function turnElements(): HTMLElement[] {
   const containers = outermost(
     Array.from(document.querySelectorAll<HTMLElement>('.conversation-container')),
@@ -131,10 +147,10 @@ interface TextNeedle {
   exact: boolean;
 }
 
-function needlesFor(preview: string): TextNeedle[] {
+function needlesFor(preview: string, passageAnchor = false): TextNeedle[] {
   const clean = searchable(preview);
   if (!clean) return [];
-  if (clean.length <= 24) return [{ value: clean, exact: true }];
+  if (clean.length <= 24) return [{ value: clean, exact: !passageAnchor }];
   if (clean.length <= 240) return [{ value: clean, exact: false }];
 
   const middle = Math.floor(clean.length / 2) - 100;
@@ -157,7 +173,8 @@ function pickMatch(matches: TextCandidate[], target: JumpTarget): TextCandidate 
 
 function findByText(target: JumpTarget, uniqueOnly = false): JumpHit | null {
   const preview = target.preview ?? '';
-  const needles = needlesFor(preview);
+  const passageAnchor = Boolean(target.passageAnchor);
+  const needles = needlesFor(preview, passageAnchor);
   if (needles.length === 0) return null;
 
   let candidates = textCandidates();
@@ -168,6 +185,7 @@ function findByText(target: JumpTarget, uniqueOnly = false): JumpHit | null {
   }
 
   const plain = plainNeedle(preview);
+  const anchorText = passageAnchor ? normalize(preview) || undefined : undefined;
   for (const needle of needles) {
     const exact = candidates.filter((candidate) => candidate.text === needle.value);
     const matches =
@@ -182,7 +200,7 @@ function findByText(target: JumpTarget, uniqueOnly = false): JumpHit | null {
       if (matches.length === 1) {
         return {
           element: matches[0]!.element,
-          text: needle.exact ? undefined : (plain ?? undefined),
+          text: passageAnchor ? anchorText : needle.exact ? undefined : (plain ?? undefined),
         };
       }
       continue;
@@ -191,7 +209,11 @@ function findByText(target: JumpTarget, uniqueOnly = false): JumpHit | null {
     if (picked) {
       return {
         element: picked.element,
-        text: matches.length === 1 && !needle.exact ? (plain ?? undefined) : undefined,
+        text: passageAnchor
+          ? anchorText
+          : matches.length === 1 && !needle.exact
+            ? (plain ?? undefined)
+            : undefined,
       };
     }
   }
@@ -237,7 +259,22 @@ export function findTarget(target: JumpTarget): JumpHit | null {
       // A classic `.conversation-container` can carry a literal id like
       // `turn-1`; honor exact DOM ids before falling back to preview matching.
       const byDirectId = findByDirectDomId(target.messageId);
-      if (byDirectId) return { element: byDirectId };
+      if (byDirectId) {
+        const text =
+          target.passageAnchor && target.preview
+            ? normalize(target.preview) || undefined
+            : undefined;
+        return text ? { element: byDirectId, text } : { element: byDirectId };
+      }
+      // For passage anchors on Island UI positional turn IDs, verify whether
+      // the positional turn still contains the anchor before falling back.
+      const preview = target.preview?.trim() ?? '';
+      if (target.passageAnchor && preview) {
+        const byPositionalId = findById(target.messageId);
+        if (byPositionalId && findRange(byPositionalId, preview)) {
+          return { element: byPositionalId, text: normalize(preview) || undefined };
+        }
+      }
     }
   }
   const byText = findByText(target);
@@ -253,45 +290,43 @@ export function findRange(root: HTMLElement, rawNeedle: string): Range | null {
   const exactNeedle = normalize(rawNeedle);
   if (!exactNeedle || root.matches(SKIP_TEXT_SELECTOR)) return null;
 
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-    acceptNode(node: Node): number {
-      if (node.nodeType === Node.ELEMENT_NODE) {
-        return (node as Element).matches(SKIP_TEXT_SELECTOR)
-          ? NodeFilter.FILTER_REJECT
-          : NodeFilter.FILTER_SKIP;
-      }
-      return NodeFilter.FILTER_ACCEPT;
-    },
-  });
-  const nodes: Text[] = [];
-  let current = walker.nextNode();
-  while (current) {
-    const text = current as Text;
-    if (text.nodeValue?.trim()) nodes.push(text);
-    current = walker.nextNode();
-  }
-
   let haystack = '';
-  const map: { node: Text; offset: number }[] = [];
-  for (const node of nodes) {
-    const value = node.nodeValue ?? '';
-    for (let offset = 0; offset < value.length; offset += 1) {
-      const char = value[offset]!;
-      if (/\s/.test(char)) {
-        if (haystack.length > 0 && !haystack.endsWith(' ')) {
-          haystack += ' ';
-          map.push({ node, offset });
+  const map: ({ node: Text; offset: number } | null)[] = [];
+  let pendingSpace = false;
+
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node as Text;
+      const value = text.nodeValue ?? '';
+      for (let offset = 0; offset < value.length; offset += 1) {
+        const char = value[offset]!;
+        if (/\s/.test(char)) {
+          if (haystack.length > 0) pendingSpace = true;
+        } else {
+          if (pendingSpace) {
+            haystack += ' ';
+            map.push(null);
+            pendingSpace = false;
+          }
+          haystack += char.toLowerCase();
+          map.push({ node: text, offset });
         }
-      } else {
-        haystack += char.toLowerCase();
-        map.push({ node, offset });
       }
+      return;
     }
-    if (haystack.length > 0 && !haystack.endsWith(' ')) {
-      haystack += ' ';
-      map.push({ node, offset: value.length - 1 });
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as Element;
+    if (el.matches(SKIP_TEXT_SELECTOR)) return;
+    if (el.tagName === 'BR') {
+      if (haystack.length > 0) pendingSpace = true;
+      return;
     }
-  }
+    const isBlock = BLOCK_TAGS.has(el.tagName);
+    if (isBlock && haystack.length > 0) pendingSpace = true;
+    for (const child of el.childNodes) walk(child);
+    if (isBlock && haystack.length > 0) pendingSpace = true;
+  };
+  walk(root);
 
   const candidates: string[] = [exactNeedle];
   const stripped = normalize(stripMarkdown(rawNeedle).replace(/[>|]/g, ' '));

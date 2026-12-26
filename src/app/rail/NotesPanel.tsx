@@ -20,6 +20,7 @@ interface PendingJump {
   messageIndex: number;
   preview: string;
   role?: string | null;
+  passageAnchor?: boolean;
 }
 
 function preview(text: string, length = 160): string {
@@ -192,13 +193,16 @@ export function NotesPanel() {
   const open = async (noteId: string) => {
     const note = db.notes[noteId];
     if (!note) return;
+    const anchor = note.anchorText ?? '';
+    const passageAnchor = anchor.trim().length > 0;
     if (note.conversationId === conversationId) {
       await jumpToMessage({
         messageId: note.messageId,
         index: note.messageIndex,
         total: messages.length || note.messageIndex + 1,
-        preview: note.anchorText ?? '',
+        preview: anchor,
         role: note.role,
+        ...(passageAnchor ? { passageAnchor: true } : {}),
       });
       return;
     }
@@ -208,8 +212,9 @@ export function NotesPanel() {
         conversationId: note.conversationId,
         messageId: note.messageId,
         messageIndex: note.messageIndex,
-        preview: note.anchorText ?? '',
+        preview: anchor,
         role: note.role,
+        ...(passageAnchor ? { passageAnchor: true } : {}),
       } satisfies PendingJump),
     );
     const cachedRoute = await cachedConversationRoute(note.conversationId);

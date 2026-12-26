@@ -373,4 +373,95 @@ describe('note-highlights', () => {
 
     controller.destroy();
   });
+
+  it('highlights notes spanning inline formatting and short anchors on Classic and Island UI fixtures', () => {
+    installCssHighlightMocks();
+
+    // Classic fixture with inline code, bold, link, punctuation, and syntax-highlighted code block.
+    renderClassicReply(
+      'turn-formatted',
+      `
+      <p>Use <code>createRoot()</code>, read <a href="https://react.dev">the guide</a>, and enable <strong>strict</strong>-mode.</p>
+      <pre><code><span class="kw">const</span> <span class="id">n</span><span class="op">=</span><span class="num">1</span><span class="p">;</span></code></pre>
+      `,
+    );
+
+    const classicController = createNoteHighlightController();
+    classicController.sync({
+      conversationId: 'conv-classic',
+      notes: {
+        n1: makeNote({
+          id: 'n1',
+          conversationId: 'conv-classic',
+          messageId: 'turn-formatted:assistant',
+          anchorText: 'Use createRoot(), read the guide, and enable strict-mode.',
+        }),
+        n2: makeNote({
+          id: 'n2',
+          conversationId: 'conv-classic',
+          messageId: 'turn-formatted:assistant',
+          anchorText: 'const n=1;',
+        }),
+      },
+      enabled: true,
+    });
+
+    const classicHighlight = registry.get(NOTE_HIGHLIGHT_NAME);
+    expect(classicHighlight?.ranges).toHaveLength(2);
+    expect(classicHighlight?.ranges.map((r) => (r as Range).toString())).toEqual([
+      'Use createRoot(), read the guide, and enable strict-mode.',
+      'const n=1;',
+    ]);
+    classicController.destroy();
+
+    // Island UI fixture with positional turn IDs (no container/attribute IDs) and short <= 24 char anchors.
+    document.body.innerHTML = `
+      <declared-route-island-page>
+        <article>
+          <section>
+            <div data-test-id="user-query">
+              <div data-test-id="user-prompt-content"><p>Explain AbortController</p></div>
+            </div>
+            <div data-test-id="model-response">
+              <div class="markdown">
+                <p>Pass <code>signal</code> from <strong>AbortController</strong>.signal to cancel fetches.</p>
+              </div>
+            </div>
+          </section>
+        </article>
+      </declared-route-island-page>
+    `;
+
+    const islandController = createNoteHighlightController();
+    islandController.sync({
+      conversationId: 'conv-island',
+      notes: {
+        nShort: makeNote({
+          id: 'nShort',
+          conversationId: 'conv-island',
+          messageId: 'turn-1:assistant',
+          messageIndex: 1,
+          role: 'assistant',
+          anchorText: 'AbortController.signal',
+        }),
+        nTiny: makeNote({
+          id: 'nTiny',
+          conversationId: 'conv-island',
+          messageId: 'turn-1:assistant',
+          messageIndex: 1,
+          role: 'assistant',
+          anchorText: 'signal',
+        }),
+      },
+      enabled: true,
+    });
+
+    const islandHighlight = registry.get(NOTE_HIGHLIGHT_NAME);
+    expect(islandHighlight?.ranges).toHaveLength(2);
+    expect(islandHighlight?.ranges.map((r) => (r as Range).toString())).toEqual([
+      'AbortController.signal',
+      'signal',
+    ]);
+    islandController.destroy();
+  });
 });
