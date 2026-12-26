@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ToastHost } from '@/app/overlay/ToastHost';
+import { registerShadowRoot, unregisterShadowRoot } from '@/app/surface-host';
 import { showToast, showUndoToast, useToastStore } from '@/stores/toast-store';
 import { resetDomFixtures, resetOverlayStores, seedOverlayDb } from './helpers';
 
@@ -211,5 +212,37 @@ describe('ToastHost', () => {
     });
     expect(polite).toBeEmptyDOMElement();
     expect(assertive).toHaveTextContent('Could not undo that action.');
+  });
+
+  it('ignores Cmd/Ctrl+Z undo when focus is inside an input in a registered closed ShadowRoot', () => {
+    const onUndo = vi.fn(async () => undefined);
+    render(<ToastHost />);
+
+    act(() => {
+      showUndoToast('Deleted folder', onUndo);
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const shadow = host.attachShadow({ mode: 'closed' });
+    registerShadowRoot(host, shadow);
+    const input = document.createElement('input');
+    shadow.append(input);
+    input.focus();
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'z',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    input.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(onUndo).not.toHaveBeenCalled();
+
+    unregisterShadowRoot(host);
+    host.remove();
   });
 });

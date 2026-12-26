@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { getSurfaceShadowRoot } from '@/app/surface-host';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -45,8 +46,10 @@ let focusInQueued = false;
 
 export function getDeepActiveElement(): HTMLElement | null {
   let active: Element | null = document.activeElement;
-  while (active instanceof HTMLElement && active.shadowRoot?.activeElement) {
-    active = active.shadowRoot.activeElement;
+  while (active instanceof HTMLElement) {
+    const shadow = getSurfaceShadowRoot(active) ?? active.shadowRoot;
+    if (!shadow?.activeElement) break;
+    active = shadow.activeElement;
   }
   return active instanceof HTMLElement ? active : null;
 }

@@ -34,6 +34,7 @@ vi.mock('@/app/rail/jump', () => ({
 }));
 
 import { RailApp } from '../../src/app/rail/App';
+import { registerShadowRoot, unregisterShadowRoot } from '../../src/app/surface-host';
 import { t } from '../../src/i18n';
 import { useDbStore } from '../../src/stores/db-store';
 
@@ -297,5 +298,117 @@ describe('RailApp WAI-ARIA tablist and focus management', () => {
 
     expect(mocks.updateSettings).toHaveBeenCalledWith({ ui: { railOpen: false } });
     expect(document.activeElement).toBe(outsideButton);
+  });
+
+  it('closes on Escape inside a registered closed ShadowRoot and restores focus to the active whisker tab', () => {
+    seedRail({ railOpen: true, railTab: 'minimap' });
+    const host = document.createElement('div');
+    document.body.append(host);
+    const shadow = host.attachShadow({ mode: 'closed' });
+    registerShadowRoot(host, shadow);
+    const mount = document.createElement('div');
+    shadow.append(mount);
+    const reactRoot = createRoot(mount);
+
+    expect(host.shadowRoot).toBeNull();
+
+    act(() => {
+      reactRoot.render(<RailApp host={host} shadow={shadow} />);
+    });
+
+    const filterInput = shadow.querySelector<HTMLInputElement>('input');
+    const minimapTab = shadow.querySelector<HTMLButtonElement>('#ax-rail-tab-minimap');
+    expect(filterInput).not.toBeNull();
+    expect(minimapTab).not.toBeNull();
+
+    act(() => {
+      filterInput!.focus();
+    });
+    expect(shadow.activeElement).toBe(filterInput);
+
+    act(() => {
+      filterInput!.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        }),
+      );
+    });
+
+    expect(mocks.updateSettings).toHaveBeenCalledWith({ ui: { railOpen: false } });
+    expect(shadow.activeElement).toBe(minimapTab);
+    expect(shadow.querySelector('[role="tabpanel"]')).toBeNull();
+
+    act(() => {
+      reactRoot.unmount();
+    });
+    unregisterShadowRoot(host);
+  });
+
+  it('keeps the rail open on closed-shadow selection actions clicks and closes on other overlay/outside clicks', () => {
+    seedRail({ railOpen: true, railTab: 'minimap' });
+    const railHost = document.createElement('div');
+    railHost.id = 'anexo-rail-host';
+    const overlayHost = document.createElement('div');
+    overlayHost.id = 'anexo-overlay-host';
+    const outsideButton = document.createElement('button');
+    document.body.append(railHost, overlayHost, outsideButton);
+
+    const railShadow = railHost.attachShadow({ mode: 'closed' });
+    registerShadowRoot(railHost, railShadow);
+    const overlayShadow = overlayHost.attachShadow({ mode: 'closed' });
+    registerShadowRoot(overlayHost, overlayShadow);
+
+    const selectionWrap = document.createElement('div');
+    selectionWrap.className = 'ax-selection-actions';
+    const selectionBtn = document.createElement('button');
+    selectionWrap.append(selectionBtn);
+    const otherOverlayBtn = document.createElement('button');
+    overlayShadow.append(selectionWrap, otherOverlayBtn);
+
+    const mount = document.createElement('div');
+    railShadow.append(mount);
+    const reactRoot = createRoot(mount);
+
+    act(() => {
+      reactRoot.render(<RailApp host={railHost} shadow={railShadow} />);
+    });
+
+    const makePointerDown = () => {
+      const event = new Event('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      Object.defineProperty(event, 'button', { value: 0 });
+      return event;
+    };
+
+    // Clicking inside closed-shadow .ax-selection-actions must not close the rail.
+    act(() => {
+      selectionBtn.dispatchEvent(makePointerDown());
+    });
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+
+    // Clicking inside the closed rail shadow root must not close the rail.
+    const railPanel = railShadow.querySelector<HTMLElement>('[role="tabpanel"]')!;
+    act(() => {
+      railPanel.dispatchEvent(makePointerDown());
+    });
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+
+    // Clicking a non-selection-actions element inside the closed overlay shadow root closes the rail.
+    act(() => {
+      otherOverlayBtn.dispatchEvent(makePointerDown());
+    });
+    expect(mocks.updateSettings).toHaveBeenCalledWith({ ui: { railOpen: false } });
+
+    act(() => {
+      reactRoot.unmount();
+    });
+    unregisterShadowRoot(railHost);
+    unregisterShadowRoot(overlayHost);
   });
 });

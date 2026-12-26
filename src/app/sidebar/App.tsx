@@ -6,6 +6,7 @@ import { t } from '@/i18n';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
+import { getSurfaceShadowRoot } from '@/app/surface-host';
 import { AnexoMark, SessionLauncherMark } from '@/ui/AnexoMark';
 import { formatShortcut } from '@/ui/shortcuts';
 import { getFocusableElements, hasActiveModalLayer, useFocusLayer } from '@/ui/use-dialog-focus';
@@ -173,32 +174,51 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
   useEffect(() => {
     if (!open) return;
 
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      if (hasActiveModalLayer()) return;
-      const path = event.composedPath();
-      if (panelRef.current && path.includes(panelRef.current)) return;
-      if (launcherRef.current && path.includes(launcherRef.current)) return;
+    const root = panelRef.current?.getRootNode() ?? launcherRef.current?.getRootNode();
+    const shadowRoot =
+      root instanceof ShadowRoot ? root : (getSurfaceShadowRoot(host) ?? host.shadowRoot);
+
+    const isInside = (path: EventTarget[]) => {
+      if (panelRef.current && path.includes(panelRef.current)) return true;
+      if (launcherRef.current && path.includes(launcherRef.current)) return true;
       // Row menus are portaled out of the drawer to keep viewport positioning,
       // so clicks inside them must not count as outside clicks.
-      if (
-        path.some(
-          (node) =>
-            node instanceof Element &&
-            (node.classList.contains('ax-conv-menu') || node.classList.contains('ax-folder-menu')),
-        )
-      ) {
-        return;
-      }
+      return path.some(
+        (node) =>
+          node instanceof Element &&
+          (node.classList.contains('ax-conv-menu') || node.classList.contains('ax-folder-menu')),
+      );
+    };
+
+    const closeDrawer = () => {
       drawerFocus.skipNextRestore();
       setOpen(false);
     };
 
-    document.addEventListener('pointerdown', onPointerDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
+    const onShadowPointerDown = (event: Event) => {
+      const pointer = event as PointerEvent;
+      if (pointer.button !== 0) return;
+      if (hasActiveModalLayer()) return;
+      if (isInside(event.composedPath())) return;
+      closeDrawer();
     };
-  }, [drawerFocus, open]);
+
+    const onDocumentPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      if (hasActiveModalLayer()) return;
+      const path = event.composedPath();
+      if (shadowRoot && path.includes(shadowRoot.host)) return;
+      if (isInside(path)) return;
+      closeDrawer();
+    };
+
+    shadowRoot?.addEventListener('pointerdown', onShadowPointerDown, true);
+    document.addEventListener('pointerdown', onDocumentPointerDown, true);
+    return () => {
+      shadowRoot?.removeEventListener('pointerdown', onShadowPointerDown, true);
+      document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+    };
+  }, [drawerFocus, host, open]);
 
   if (!features.sidebar) return null;
 

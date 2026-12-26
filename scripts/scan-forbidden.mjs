@@ -24,6 +24,13 @@ const FORBIDDEN = [
   'upsell',
 ];
 
+const FORBIDDEN_BUILT_PATTERNS = [
+  {
+    label: 'open Shadow DOM attachShadow({ mode: "open" })',
+    regex: /attachShadow\s*\(\s*\{[^}]*\bmode\s*:\s*['"`]open['"`][^}]*\}\s*\)/,
+  },
+];
+
 const SKIP_DIRS = new Set([
   'node_modules',
   '.git',
@@ -229,6 +236,11 @@ export async function scanForbidden(rootDir = DEFAULT_ROOT) {
     const lower = text.toLowerCase();
     for (const needle of FORBIDDEN) {
       if (lower.includes(needle)) findings.push(`${rel}: contains "${needle}"`);
+    }
+    if (rel.startsWith(`${BUILT_OUTPUT_REL}/`)) {
+      for (const pattern of FORBIDDEN_BUILT_PATTERNS) {
+        if (pattern.regex.test(text)) findings.push(`${rel}: contains ${pattern.label}`);
+      }
     }
   }
 

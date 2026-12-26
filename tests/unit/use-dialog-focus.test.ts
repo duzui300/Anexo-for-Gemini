@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { registerShadowRoot, unregisterShadowRoot } from '@/app/surface-host';
 import {
   getDeepActiveElement,
   getFocusableElements,
@@ -21,6 +22,32 @@ describe('use-dialog-focus DOM helpers', () => {
 
     button.focus();
     expect(getDeepActiveElement()).toBe(button);
+  });
+
+  it('traverses registered closed shadow roots to find the deep active element', () => {
+    const outerHost = document.createElement('div');
+    document.body.appendChild(outerHost);
+    const outerShadow = outerHost.attachShadow({ mode: 'closed' });
+    registerShadowRoot(outerHost, outerShadow);
+
+    const innerHost = document.createElement('div');
+    outerShadow.appendChild(innerHost);
+    const innerShadow = innerHost.attachShadow({ mode: 'closed' });
+    registerShadowRoot(innerHost, innerShadow);
+
+    const button = document.createElement('button');
+    button.textContent = 'Closed deep button';
+    innerShadow.appendChild(button);
+
+    expect(outerHost.shadowRoot).toBeNull();
+    expect(innerHost.shadowRoot).toBeNull();
+
+    button.focus();
+    expect(getDeepActiveElement()).toBe(button);
+
+    unregisterShadowRoot(innerHost);
+    unregisterShadowRoot(outerHost);
+    outerHost.remove();
   });
 
   it('filters out tabindex=-1, disabled, hidden, and inert elements from focusable queries', () => {

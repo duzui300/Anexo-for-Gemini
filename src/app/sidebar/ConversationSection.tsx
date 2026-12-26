@@ -189,28 +189,38 @@ export function ConversationSection({
   useEffect(() => {
     if (!menuId) return;
     const close = () => setMenuId(null);
-    const onPointerDown = (event: PointerEvent) => {
+    const root = menuRef.current?.getRootNode() ?? menuButtonRef.current?.getRootNode();
+    const shadowRoot = root instanceof ShadowRoot ? root : null;
+    const isInside = (path: EventTarget[]) =>
+      path.some(
+        (node) =>
+          node instanceof Element &&
+          (node.classList.contains('ax-conv-menu') ||
+            node.classList.contains('ax-conv-row__menu-btn')),
+      );
+    const onShadowPointerDown = (event: Event) => {
+      const pointer = event as PointerEvent;
+      if (pointer.button !== 0) return;
+      if (!isInside(event.composedPath())) close();
+    };
+    const onDocumentPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
-      const inside = event
-        .composedPath()
-        .some(
-          (node) =>
-            node instanceof Element &&
-            (node.classList.contains('ax-conv-menu') ||
-              node.classList.contains('ax-conv-row__menu-btn')),
-        );
-      if (!inside) close();
+      const path = event.composedPath();
+      if (shadowRoot && path.includes(shadowRoot.host)) return;
+      if (!isInside(path)) close();
     };
     const scroller = menuButtonRef.current?.closest('.ax-conv-section');
     scroller?.addEventListener('scroll', close, { passive: true });
     window.addEventListener('scroll', close, { passive: true });
     window.addEventListener('resize', close);
-    document.addEventListener('pointerdown', onPointerDown, true);
+    shadowRoot?.addEventListener('pointerdown', onShadowPointerDown, true);
+    document.addEventListener('pointerdown', onDocumentPointerDown, true);
     return () => {
       scroller?.removeEventListener('scroll', close);
       window.removeEventListener('scroll', close);
       window.removeEventListener('resize', close);
-      document.removeEventListener('pointerdown', onPointerDown, true);
+      shadowRoot?.removeEventListener('pointerdown', onShadowPointerDown, true);
+      document.removeEventListener('pointerdown', onDocumentPointerDown, true);
     };
   }, [menuId]);
 

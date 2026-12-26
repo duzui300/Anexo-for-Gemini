@@ -29,10 +29,10 @@ afterEach(() => {
 describe('surface-host', () => {
   describe('createSurface structure and placement', () => {
     it.each<SurfaceName>(['rail', 'overlay', 'sidebar'])(
-      'creates host, open ShadowRoot, and .ax-root container for %s',
+      'creates host, closed ShadowRoot, registry entry, and .ax-root container for %s by default',
       async (name) => {
         vi.resetModules();
-        const { createSurface } = await import('@/app/surface-host');
+        const { createSurface, getSurfaceShadowRoot } = await import('@/app/surface-host');
 
         const surface = trackSurface(createSurface(name));
 
@@ -41,14 +41,27 @@ describe('surface-host', () => {
         expect(surface.host.id).toBe(`anexo-${name}-host`);
         expect(surface.host.dataset.anexoSurface).toBe(name);
         expect(surface.host.getAttribute('data-anexo-surface')).toBe(name);
-        expect(surface.host.shadowRoot).toBe(surface.shadow);
-        expect(surface.shadow.mode).toBe('open');
+        expect(surface.host.shadowRoot).toBeNull();
+        expect(surface.shadow.mode).toBe('closed');
+        expect(getSurfaceShadowRoot(surface.host)).toBe(surface.shadow);
         expect(surface.root).toBeInstanceOf(HTMLDivElement);
         expect(surface.root.className).toBe('ax-root');
         expect(surface.root.dataset.axTheme).toBe('light');
         expect(surface.shadow.contains(surface.root)).toBe(true);
       },
     );
+
+    it('attaches an open ShadowRoot when __ANEXO_OPEN_SHADOW__ is enabled for E2E', async () => {
+      vi.stubGlobal('__ANEXO_OPEN_SHADOW__', true);
+      vi.resetModules();
+      const { createSurface, getSurfaceShadowRoot } = await import('@/app/surface-host');
+
+      const surface = trackSurface(createSurface('sidebar'));
+
+      expect(surface.shadow.mode).toBe('open');
+      expect(surface.host.shadowRoot).toBe(surface.shadow);
+      expect(getSurfaceShadowRoot(surface.host)).toBe(surface.shadow);
+    });
 
     it('applies rail host placement styles against Z_INDEX.rail', async () => {
       vi.resetModules();
@@ -206,13 +219,14 @@ describe('surface-host', () => {
       }
     });
 
-    it('unmounts reactRoot and removes host element on destroy()', async () => {
+    it('unmounts reactRoot, unregisters shadow root, and removes host element on destroy()', async () => {
       vi.resetModules();
-      const { createSurface } = await import('@/app/surface-host');
+      const { createSurface, getSurfaceShadowRoot } = await import('@/app/surface-host');
 
       const surface = createSurface('overlay');
       document.body.append(surface.host);
       expect(document.body.contains(surface.host)).toBe(true);
+      expect(getSurfaceShadowRoot(surface.host)).toBe(surface.shadow);
 
       const unmountSpy = vi.spyOn(surface.reactRoot, 'unmount');
       act(() => {
@@ -220,6 +234,7 @@ describe('surface-host', () => {
       });
 
       expect(unmountSpy).toHaveBeenCalledTimes(1);
+      expect(getSurfaceShadowRoot(surface.host)).toBeNull();
       expect(document.body.contains(surface.host)).toBe(false);
       expect(surface.host.isConnected).toBe(false);
     });

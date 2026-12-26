@@ -3,6 +3,7 @@ import { Undo2, X } from 'lucide-react';
 import { t } from '@/i18n';
 import { runLatestUndo, useToastStore } from '@/stores/toast-store';
 import { formatShortcut } from '@/ui/shortcuts';
+import { getDeepActiveElement } from '@/ui/use-dialog-focus';
 
 function isEditableElement(node: EventTarget | null): boolean {
   if (!(node instanceof HTMLElement)) return false;
@@ -53,8 +54,9 @@ export function ToastHost() {
       if (event.defaultPrevented || event.repeat || runningRef.current) return;
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== 'z') return;
+      const deepActive = getDeepActiveElement();
       const target = event.composedPath()[0] ?? event.target;
-      if (isEditableElement(target)) return;
+      if (isEditableElement(deepActive) || isEditableElement(target)) return;
       const state = useToastStore.getState();
       if (!state.hasFreshUndo()) return;
       event.preventDefault();

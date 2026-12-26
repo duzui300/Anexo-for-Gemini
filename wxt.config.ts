@@ -1,6 +1,7 @@
 import { defineConfig } from 'wxt';
 
 const isE2E = process.env.E2E === '1';
+const openShadow = process.env.ANEXO_E2E_OPEN_SHADOW === '1' || isE2E;
 
 // Playwright drives an unpacked build; pre-granting the local mock origin keeps
 // the optional-permission prompt (a native dialog) out of automated runs.
@@ -17,6 +18,11 @@ export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-react'],
   manifestVersion: 3,
+  vite: () => ({
+    define: {
+      __ANEXO_OPEN_SHADOW__: JSON.stringify(openShadow),
+    },
+  }),
   manifest: {
     name: 'Anexo for Gemini',
     short_name: 'Anexo',
