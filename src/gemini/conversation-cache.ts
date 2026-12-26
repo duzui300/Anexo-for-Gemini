@@ -35,9 +35,13 @@ type ConversationCache = Record<string, CachedConversation>;
 
 let memory: ConversationCache | null = null;
 let loading: Promise<ConversationCache> | null = null;
+let loadToken = 0;
+let flushing: Promise<void> | null = null;
 let flushTimer: number | null = null;
 let cacheEpoch = 0;
-const forgottenIds = new Set<string>();
+let stopStorageSync: (() => void) | null = null;
+const pendingUpserts = new Map<string, CachedConversation>();
+const pendingDeletes = new Set<string>();
 
 function storageArea() {
   try {
@@ -45,6 +49,75 @@ function storageArea() {
   } catch {
     return null;
   }
+}
+
+function cancelScheduledFlush(): void {
+  if (flushTimer !== null) {
+    window.clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+}
+
+function resetLocalState(): void {
+  cacheEpoch += 1;
+  loadToken += 1;
+  memory = null;
+  loading = null;
+  pendingUpserts.clear();
+  pendingDeletes.clear();
+  cancelScheduledFlush();
+}
+
+function applyPendingDeltas(base: ConversationCache): ConversationCache {
+  if (pendingUpserts.size === 0 && pendingDeletes.size === 0) return base;
+  const next: ConversationCache = { ...base };
+  for (const [id, entry] of pendingUpserts) {
+    const existing = next[id];
+    if (!existing || entry.lastSeen >= existing.lastSeen) next[id] = entry;
+  }
+  for (const id of pendingDeletes) delete next[id];
+  return prune(next);
+}
+
+function handleStorageChange(
+  changes: Record<string, { newValue?: unknown; oldValue?: unknown }>,
+  areaName: string,
+): void {
+  if (areaName !== 'local' || !(CACHE_KEY in changes)) return;
+  const change = changes[CACHE_KEY];
+  if (!change) return;
+  if (change.newValue === undefined) {
+    resetLocalState();
+    return;
+  }
+  const incoming = readRecord(change.newValue);
+  memory = applyPendingDeltas(incoming);
+  loadToken += 1;
+  loading = null;
+}
+
+function ensureStorageSync(): void {
+  if (stopStorageSync) return;
+  let onChanged: typeof browser.storage.onChanged | undefined;
+  try {
+    onChanged = browser.storage?.onChanged;
+  } catch {
+    return;
+  }
+  if (!onChanged?.addListener) return;
+  try {
+    onChanged.addListener(handleStorageChange);
+  } catch {
+    return;
+  }
+  stopStorageSync = () => {
+    stopStorageSync = null;
+    try {
+      browser.storage?.onChanged?.removeListener(handleStorageChange);
+    } catch {
+      // Extension context may already be invalidated during reload teardown.
+    }
+  };
 }
 
 function isCachedConversation(value: unknown): value is CachedConversation {
@@ -114,23 +187,27 @@ function prune(entries: ConversationCache): ConversationCache {
 }
 
 async function loadCache(): Promise<ConversationCache> {
+  ensureStorageSync();
   if (memory) return memory;
   const area = storageArea();
   if (!area) {
-    memory = {};
+    memory = applyPendingDeltas({});
     return memory;
   }
   if (!loading) {
     const epoch = cacheEpoch;
+    const token = ++loadToken;
     loading = (async () => {
       try {
         const stored = await area.get(CACHE_KEY);
         const loaded = readRecord(stored?.[CACHE_KEY]);
-        if (epoch !== cacheEpoch) return memory ?? {};
-        memory = loaded;
+        if (epoch !== cacheEpoch || token !== loadToken) return memory ?? {};
+        memory = applyPendingDeltas(loaded);
       } catch {
-        if (epoch !== cacheEpoch) return memory ?? {};
-        memory = {};
+        if (epoch !== cacheEpoch || token !== loadToken) return memory ?? {};
+        memory = applyPendingDeltas({});
+      } finally {
+        if (token === loadToken) loading = null;
       }
       return memory;
     })();
@@ -138,32 +215,48 @@ async function loadCache(): Promise<ConversationCache> {
   return loading;
 }
 
-async function flushCache(): Promise<void> {
+async function runFlush(): Promise<void> {
   const area = storageArea();
-  if (!area || !memory) return;
+  if (!area) return;
+  if (pendingUpserts.size === 0 && pendingDeletes.size === 0) return;
   const epoch = cacheEpoch;
-  const snapshot = { ...memory };
+  const upsertBatch = new Map(pendingUpserts);
+  const deleteBatch = new Set(pendingDeletes);
   try {
     const stored = await area.get(CACHE_KEY);
     if (epoch !== cacheEpoch) return;
     const merged = readRecord(stored?.[CACHE_KEY]);
-    for (const [id, entry] of Object.entries(snapshot)) {
+    for (const [id, entry] of upsertBatch) {
       const existing = merged[id];
       if (!existing || entry.lastSeen >= existing.lastSeen) merged[id] = entry;
     }
-    if (memory) {
-      for (const [id, entry] of Object.entries(memory)) {
-        const existing = merged[id];
-        if (!existing || entry.lastSeen >= existing.lastSeen) merged[id] = entry;
-      }
-    }
-    for (const id of forgottenIds) delete merged[id];
+    for (const id of deleteBatch) delete merged[id];
     const pruned = prune(merged);
     if (epoch !== cacheEpoch) return;
-    memory = pruned;
     await area.set({ [CACHE_KEY]: pruned });
+    if (epoch !== cacheEpoch) return;
+    for (const [id, entry] of upsertBatch) {
+      if (pendingUpserts.get(id) === entry) pendingUpserts.delete(id);
+    }
+    for (const id of deleteBatch) pendingDeletes.delete(id);
+    memory = applyPendingDeltas(pruned);
+    if (pendingUpserts.size > 0 || pendingDeletes.size > 0) scheduleFlush();
   } catch {
     // A cache miss is recoverable; never fail a read because storage is unavailable.
+  }
+}
+
+async function flushCache(): Promise<void> {
+  while (flushing) {
+    await flushing;
+  }
+  if (pendingUpserts.size === 0 && pendingDeletes.size === 0) return;
+  const run = runFlush();
+  flushing = run;
+  try {
+    await run;
+  } finally {
+    if (flushing === run) flushing = null;
   }
 }
 
@@ -186,7 +279,7 @@ export async function rememberConversations(
   let changed = false;
   for (const item of items) {
     if (!item.id) continue;
-    forgottenIds.delete(item.id);
+    pendingDeletes.delete(item.id);
     const title = item.title.trim();
     const existing = entries[item.id];
     // A collapsed sidebar can render rows without their title text. Never let
@@ -207,7 +300,7 @@ export async function rememberConversations(
       existing.gemId !== nextGemId ||
       now - existing.lastSeen >= TOUCH_INTERVAL_MS
     ) {
-      entries[item.id] = {
+      const nextEntry: CachedConversation = {
         id: item.id,
         title: nextTitle,
         lastSeen: now,
@@ -215,6 +308,8 @@ export async function rememberConversations(
         ...(nextRouteKind ? { routeKind: nextRouteKind } : {}),
         ...(nextGemId ? { gemId: nextGemId } : {}),
       };
+      entries[item.id] = nextEntry;
+      pendingUpserts.set(item.id, nextEntry);
       changed = true;
     }
   }
@@ -336,7 +431,8 @@ export async function forgetConversations(
     const existing = entries[id];
     if (account !== undefined && existing?.account !== account) continue;
     touched = true;
-    forgottenIds.add(id);
+    pendingUpserts.delete(id);
+    pendingDeletes.add(id);
     if (existing) {
       delete entries[id];
       removed.push(id);
@@ -344,10 +440,7 @@ export async function forgetConversations(
   }
   if (!touched) return [];
   memory = entries;
-  if (flushTimer !== null) {
-    window.clearTimeout(flushTimer);
-    flushTimer = null;
-  }
+  cancelScheduledFlush();
   await flushCache();
   return removed;
 }
@@ -371,14 +464,7 @@ export async function retainConversations(
 
 /** Clear the cache with the rest of Anexo's local data. */
 export async function clearConversationCache(): Promise<void> {
-  cacheEpoch += 1;
-  memory = null;
-  loading = null;
-  forgottenIds.clear();
-  if (flushTimer !== null) {
-    window.clearTimeout(flushTimer);
-    flushTimer = null;
-  }
+  resetLocalState();
   const area = storageArea();
   if (!area) return;
   try {
