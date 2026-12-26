@@ -40,6 +40,12 @@ change without notice; Command Center > About reports the current capability bad
 Anexo requests host access to `https://gemini.google.com/*` and optional host access only to the AI
 provider you configure.
 
+## Dependency audits
+
+`npm audit --omit=dev` reports zero advisories across all production dependencies.
+
+In the development toolchain, `wxt` (`0.21.5`, declared as `^0.21.4`) and `@wxt-dev/module-react` transitively pull in `linkedom` -> `htmlparser2@10.1.0` -> nested `domutils@3.2.2`, which is affected by upstream-blocked high advisories (`GHSA-42h4-gpjh-8xhf`, `GHSA-67qx-9g9r-35qr`, `fixAvailable: false`). These packages are dev-only and are not bundled into the extension. CI enforces `npm audit --omit=dev --audit-level=high` for production dependencies and `npm audit --audit-level=critical` across the full dependency tree to block critical dev-toolchain regressions until upstream publishes a non-breaking fix.
+
 ## Reporting a vulnerability
 
 Please open a private security advisory in the project repository, or email the maintainers if a

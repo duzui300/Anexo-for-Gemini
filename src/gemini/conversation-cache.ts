@@ -7,8 +7,8 @@ import { currentAccountKey } from './navigation';
  * collapsed. Keep the titles the adapter has seen so the organizer can still
  * list history while Gemini's sidebar is a 52px rail.
  */
-const CACHE_KEY = 'anexo:gemini-conversation-cache';
-const MAX_CACHED_PER_ACCOUNT = 500;
+export const CACHE_KEY = 'anexo:gemini-conversation-cache';
+export const MAX_CACHED_PER_ACCOUNT = 500;
 const FLUSH_DELAY_MS = 800;
 const TOUCH_INTERVAL_MS = 60_000;
 const ACCOUNT_KEY = /^(?:default|[ub]\/\d+)$/;
