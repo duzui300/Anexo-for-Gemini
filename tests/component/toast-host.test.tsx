@@ -3,7 +3,12 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ToastHost } from '@/app/overlay/ToastHost';
 import { registerShadowRoot, unregisterShadowRoot } from '@/app/surface-host';
 import { showToast, showUndoToast, useToastStore } from '@/stores/toast-store';
-import { resetDomFixtures, resetOverlayStores, seedOverlayDb } from './helpers';
+import {
+  dispatchTrustedKeyDown,
+  resetDomFixtures,
+  resetOverlayStores,
+  seedOverlayDb,
+} from './helpers';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -133,35 +138,32 @@ describe('ToastHost', () => {
     document.body.append(input, editable, textbox);
 
     for (const target of [input, editable, textbox]) {
-      const event = new KeyboardEvent('keydown', {
+      const event = dispatchTrustedKeyDown(target, {
         key: 'z',
         ctrlKey: true,
         bubbles: true,
         cancelable: true,
       });
-      target.dispatchEvent(event);
       expect(event.defaultPrevented).toBe(false);
     }
     expect(onUndo).not.toHaveBeenCalled();
 
     // Shift+Ctrl+Z is ignored.
-    const shiftEvent = new KeyboardEvent('keydown', {
+    dispatchTrustedKeyDown(window, {
       key: 'z',
       ctrlKey: true,
       shiftKey: true,
       cancelable: true,
     });
-    window.dispatchEvent(shiftEvent);
     expect(onUndo).not.toHaveBeenCalled();
 
     // Cmd+Z outside editable elements runs active undo toast action.
-    const undoEvent = new KeyboardEvent('keydown', {
+    const undoEvent = dispatchTrustedKeyDown(window, {
       key: 'z',
       metaKey: true,
       cancelable: true,
     });
     await act(async () => {
-      window.dispatchEvent(undoEvent);
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -176,13 +178,12 @@ describe('ToastHost', () => {
     });
     expect(screen.queryByText('Removed bookmark')).not.toBeInTheDocument();
 
-    const stackEvent = new KeyboardEvent('keydown', {
+    const stackEvent = dispatchTrustedKeyDown(window, {
       key: 'z',
       ctrlKey: true,
       cancelable: true,
     });
     await act(async () => {
-      window.dispatchEvent(stackEvent);
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -230,19 +231,40 @@ describe('ToastHost', () => {
     shadow.append(input);
     input.focus();
 
-    const event = new KeyboardEvent('keydown', {
+    const event = dispatchTrustedKeyDown(input, {
       key: 'z',
       ctrlKey: true,
       bubbles: true,
       cancelable: true,
       composed: true,
     });
-    input.dispatchEvent(event);
 
     expect(event.defaultPrevented).toBe(false);
     expect(onUndo).not.toHaveBeenCalled();
 
     unregisterShadowRoot(host);
     host.remove();
+  });
+
+  it('rejects untrusted synthetic Cmd/Ctrl+Z keydown events without preventing default', async () => {
+    const onUndo = vi.fn(async () => undefined);
+    render(<ToastHost />);
+
+    act(() => {
+      showUndoToast('Deleted folder', onUndo);
+    });
+
+    const untrustedEvent = new KeyboardEvent('keydown', {
+      key: 'z',
+      ctrlKey: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      window.dispatchEvent(untrustedEvent);
+      await Promise.resolve();
+    });
+
+    expect(untrustedEvent.defaultPrevented).toBe(false);
+    expect(onUndo).not.toHaveBeenCalled();
   });
 });

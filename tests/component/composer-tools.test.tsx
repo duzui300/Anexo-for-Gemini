@@ -3,6 +3,9 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ComposerTools } from '@/app/overlay/ComposerTools';
 import { useUiStore } from '@/stores/ui-store';
 import {
+  dispatchTrustedClick,
+  dispatchTrustedInput,
+  dispatchTrustedKeyDown,
   mountComposerFixture,
   resetDomFixtures,
   resetOverlayStores,
@@ -45,7 +48,7 @@ describe('ComposerTools', () => {
     rerender(<ComposerTools />);
     expect(screen.queryByRole('button', { name: 'Polish prompt' })).not.toBeInTheDocument();
 
-    fireEvent.keyDown(window, { key: 'E', ctrlKey: true, shiftKey: true });
+    dispatchTrustedKeyDown(window, { key: 'E', ctrlKey: true, shiftKey: true });
     expect(useUiStore.getState().optimizerOpen).toBe(false);
   });
 
@@ -97,43 +100,40 @@ describe('ComposerTools', () => {
     const fixture = mountComposerFixture({ text: 'Explain quantum tunneling' });
     render(<ComposerTools />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Polish prompt' }));
+    dispatchTrustedClick(screen.getByRole('button', { name: 'Polish prompt' }));
     expect(useUiStore.getState().optimizerOpen).toBe(true);
     expect(useUiStore.getState().optimizerInput).toBe('Explain quantum tunneling');
+    expect(useUiStore.getState().optimizerAutoRun).toBe(true);
 
     act(() => {
       useUiStore.getState().closeOptimizer();
     });
 
     fixture.setText('Refine this SQL query');
-    const ctrlEvent = new KeyboardEvent('keydown', {
+    const ctrlEvent = dispatchTrustedKeyDown(window, {
       key: 'E',
       ctrlKey: true,
       shiftKey: true,
       cancelable: true,
     });
-    act(() => {
-      window.dispatchEvent(ctrlEvent);
-    });
     expect(ctrlEvent.defaultPrevented).toBe(true);
     expect(useUiStore.getState().optimizerOpen).toBe(true);
     expect(useUiStore.getState().optimizerInput).toBe('Refine this SQL query');
+    expect(useUiStore.getState().optimizerAutoRun).toBe(true);
 
     act(() => {
       useUiStore.getState().closeOptimizer();
     });
 
-    const metaEvent = new KeyboardEvent('keydown', {
+    const metaEvent = dispatchTrustedKeyDown(window, {
       key: 'e',
       metaKey: true,
       shiftKey: true,
       cancelable: true,
     });
-    act(() => {
-      window.dispatchEvent(metaEvent);
-    });
     expect(metaEvent.defaultPrevented).toBe(true);
     expect(useUiStore.getState().optimizerOpen).toBe(true);
+    expect(useUiStore.getState().optimizerAutoRun).toBe(true);
   });
 
   it('opens PromptPalette when typing // inside the composer and ignores non-composer input or disabled feature', () => {
@@ -145,14 +145,14 @@ describe('ComposerTools', () => {
     const outside = document.createElement('input');
     document.body.appendChild(outside);
     act(() => {
-      fireEvent(outside, new Event('input', { bubbles: true }));
+      dispatchTrustedInput(outside);
     });
     expect(useUiStore.getState().promptPaletteOpen).toBe(false);
     outside.remove();
 
     // Input inside composer triggers PromptPalette with replacement span.
     act(() => {
-      fireEvent(fixture.composer, new Event('input', { bubbles: true }));
+      dispatchTrustedInput(fixture.composer);
     });
     expect(useUiStore.getState().promptPaletteOpen).toBe(true);
     expect(useUiStore.getState().promptPaletteSpan).toEqual({
@@ -169,8 +169,39 @@ describe('ComposerTools', () => {
       });
     });
     act(() => {
-      fireEvent(fixture.composer, new Event('input', { bubbles: true }));
+      dispatchTrustedInput(fixture.composer);
     });
+    expect(useUiStore.getState().promptPaletteOpen).toBe(false);
+  });
+
+  it('rejects untrusted synthetic click, Ctrl/Cmd+Shift+E, and // input events', () => {
+    const fixture = mountComposerFixture({ text: 'Hello //' });
+    fixture.setCaretAtEnd();
+    render(<ComposerTools />);
+
+    const chip = screen.getByRole('button', { name: 'Polish prompt' });
+    fireEvent.click(chip);
+    expect(useUiStore.getState().optimizerOpen).toBe(false);
+    expect(useUiStore.getState().optimizerAutoRun).toBe(false);
+
+    const untrustedKey = new KeyboardEvent('keydown', {
+      key: 'E',
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(untrustedKey);
+    });
+    expect(untrustedKey.defaultPrevented).toBe(false);
+    expect(useUiStore.getState().optimizerOpen).toBe(false);
+    expect(useUiStore.getState().optimizerAutoRun).toBe(false);
+
+    const untrustedInput = new Event('input', { bubbles: true, cancelable: true });
+    act(() => {
+      fixture.composer.dispatchEvent(untrustedInput);
+    });
+    expect(untrustedInput.defaultPrevented).toBe(false);
     expect(useUiStore.getState().promptPaletteOpen).toBe(false);
   });
 });

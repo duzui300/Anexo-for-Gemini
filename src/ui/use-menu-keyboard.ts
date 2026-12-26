@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { isTrustedUserEvent } from './trusted-events';
 import { getDeepActiveElement, isValidReturnTarget } from './use-dialog-focus';
 
 export interface UseMenuKeyboardOptions {
@@ -69,6 +70,7 @@ export function useMenuKeyboard({
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTrustedUserEvent(event)) return;
       if (event.isComposing) return;
       const menu = menuRef.current;
       if (!menu) return;

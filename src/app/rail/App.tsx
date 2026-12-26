@@ -27,6 +27,7 @@ import { useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
 import { getSurfaceShadowRoot } from '@/app/surface-host';
 import { AnexoMark } from '@/ui/AnexoMark';
+import { isTrustedUserEvent } from '@/ui/trusted-events';
 import { hasActiveModalLayer, isValidReturnTarget } from '@/ui/use-dialog-focus';
 import { useMenuKeyboard } from '@/ui/use-menu-keyboard';
 import { BookmarksPanel } from './BookmarksPanel';
@@ -195,6 +196,7 @@ export function RailApp({ host, shadow }: { host: HTMLElement; shadow?: ShadowRo
     };
 
     const onOverlayPointerDown = (event: Event) => {
+      if (!isTrustedUserEvent(event)) return;
       const pointer = event as PointerEvent;
       if (pointer.button !== 0) return;
       if (hasActiveModalLayer()) return;
@@ -203,6 +205,7 @@ export function RailApp({ host, shadow }: { host: HTMLElement; shadow?: ShadowRo
     };
 
     const onDocumentPointerDown = (event: PointerEvent) => {
+      if (!isTrustedUserEvent(event)) return;
       if (event.button !== 0) return;
       if (hasActiveModalLayer()) return;
       const path = event.composedPath();
@@ -224,6 +227,7 @@ export function RailApp({ host, shadow }: { host: HTMLElement; shadow?: ShadowRo
     if (!railOpen || !activeId) return;
     const resolvedShadow = resolveHostShadow(host, shadow);
     const onKeyDown = (event: Event) => {
+      if (!isTrustedUserEvent(event)) return;
       if (!(event instanceof KeyboardEvent)) return;
       if (event.key !== 'Escape') return;
       if (event.isComposing || event.defaultPrevented) return;
@@ -255,12 +259,14 @@ export function RailApp({ host, shadow }: { host: HTMLElement; shadow?: ShadowRo
       );
 
     const onShadowPointerDown = (event: Event) => {
+      if (!isTrustedUserEvent(event)) return;
       const pointer = event as PointerEvent;
       if (pointer.button !== 0) return;
       if (!isInsideExportWrap(event.composedPath())) setExportMenuOpen(false);
     };
 
     const onDocumentPointerDown = (event: PointerEvent) => {
+      if (!isTrustedUserEvent(event)) return;
       if (event.button !== 0) return;
       const path = event.composedPath();
       if (resolvedShadow && path.includes(resolvedShadow.host)) return;

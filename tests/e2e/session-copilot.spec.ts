@@ -179,39 +179,52 @@ test('applies staged Copilot plan on Apply and clears undo toast on receipt Undo
   await expect(toast).toHaveCount(0);
   await board.locator('#ax-board-title').click();
   await page.evaluate(() => {
-    const win = window as Window & {
-      __anexoUndoKeyPromise?: Promise<{
+    const target = window as Window & {
+      __axUndoKeyPromise?: Promise<{
         key: string;
         ctrlKey: boolean;
         defaultPrevented: boolean;
+        timedOut?: boolean;
       }>;
     };
-    win.__anexoUndoKeyPromise = new Promise((resolve) => {
+    target.__axUndoKeyPromise = new Promise((resolve) => {
+      const finish = (result: {
+        key: string;
+        ctrlKey: boolean;
+        defaultPrevented: boolean;
+        timedOut?: boolean;
+      }) => {
+        window.clearTimeout(timer);
+        window.removeEventListener('keydown', handler);
+        resolve(result);
+      };
       const handler = (event: KeyboardEvent) => {
         if (event.key.toLowerCase() !== 'z' || !event.ctrlKey) return;
-        window.removeEventListener('keydown', handler);
-        const result = {
+        finish({
           key: event.key.toLowerCase(),
           ctrlKey: event.ctrlKey,
           defaultPrevented: event.defaultPrevented,
-        };
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve(result)));
+        });
       };
+      const timer = window.setTimeout(() => {
+        finish({ key: '', ctrlKey: false, defaultPrevented: false, timedOut: true });
+      }, 5000);
       window.addEventListener('keydown', handler);
     });
   });
   await page.keyboard.press('Control+z');
   const undoKey = await page.evaluate(async () => {
-    const win = window as Window & {
-      __anexoUndoKeyPromise?: Promise<{
+    const target = window as Window & {
+      __axUndoKeyPromise?: Promise<{
         key: string;
         ctrlKey: boolean;
         defaultPrevented: boolean;
+        timedOut?: boolean;
       }>;
     };
-    const result = await win.__anexoUndoKeyPromise;
-    delete win.__anexoUndoKeyPromise;
-    return result;
+    const promise = target.__axUndoKeyPromise;
+    delete target.__axUndoKeyPromise;
+    return promise;
   });
   expect(undoKey).toEqual({ key: 'z', ctrlKey: true, defaultPrevented: false });
   await expect(toast).toHaveCount(0);

@@ -15,6 +15,7 @@ import { getComposerText } from '@/gemini/composer';
 import { useDbStore } from '@/stores/db-store';
 import { useToastStore } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
+import { dispatchTrustedInput, dispatchTrustedKeyDown } from './helpers';
 
 vi.mock('@/stores/actions', () => ({
   dispatchAndCommit: vi.fn(async (command: DbCommand) => {
@@ -249,7 +250,7 @@ describe('variable fill modal across all insertion surfaces', () => {
 
     expect(screen.getByRole('dialog', { name: 'Fill prompt variables' })).toBeInTheDocument();
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
 
     expect(screen.queryByRole('dialog', { name: 'Fill prompt variables' })).toBeNull();
     expect(screen.getByRole('dialog', { name: 'Command Center' })).toBeInTheDocument();
@@ -293,7 +294,7 @@ describe('mid-draft // trigger via ComposerTools', () => {
       </>,
     );
 
-    fireEvent.input(composer);
+    dispatchTrustedInput(composer);
     expect(useUiStore.getState().promptPaletteOpen).toBe(true);
 
     fireEvent.click(screen.getByRole('option', { name: /Plain Prompt/i }));
@@ -304,11 +305,11 @@ describe('mid-draft // trigger via ComposerTools', () => {
     const composer = renderComposer('https://');
     render(<ComposerTools />);
 
-    fireEvent.input(composer);
+    dispatchTrustedInput(composer);
     expect(useUiStore.getState().promptPaletteOpen).toBe(false);
 
     composer.textContent = 'https://example.com';
-    fireEvent.input(composer);
+    dispatchTrustedInput(composer);
     expect(useUiStore.getState().promptPaletteOpen).toBe(false);
   });
 });

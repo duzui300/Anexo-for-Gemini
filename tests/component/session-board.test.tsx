@@ -7,6 +7,7 @@ import { GeminiApiError } from '@/gemini/conversations';
 import { t } from '@/i18n';
 import { useDbStore } from '@/stores/db-store';
 import type { ConversationSummary } from '@/types/conversation';
+import { dispatchTrustedKeyDown } from './helpers';
 
 const NOW = new Date(2026, 9, 24, 15, 30).getTime();
 
@@ -720,21 +721,21 @@ describe('SessionBoard copilot toggle and sidebar feature flag', () => {
     expect(screen.getByRole('menu', { name: t('sidebar.moveTo') })).toBeInTheDocument();
 
     // First Escape closes only SessionMoveMenu and restores focus to the move trigger.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(screen.getByTestId('mock-session-copilot')).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(moveTrigger);
 
     // Second Escape closes only SessionCopilot and restores focus to .ax-board__copilot-toggle.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(screen.queryByTestId('mock-session-copilot')).toBeNull();
     expect(copilotButton).toHaveAttribute('aria-pressed', 'false');
     expect(onClose).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(copilotButton);
 
     // Third Escape closes SessionBoard.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -993,7 +994,7 @@ describe('SessionBoard move menu, Escape precedence, backdrop, and navigation', 
     expect(document.activeElement).toBe(within(menu).getByLabelText(t('board.folderFilter')));
 
     // First Escape closes only SessionMoveMenu and restores focus to the trigger.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(trigger);
@@ -1018,7 +1019,7 @@ describe('SessionBoard move menu, Escape precedence, backdrop, and navigation', 
     });
 
     // Second Escape (with no move menu open) calls onClose.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 

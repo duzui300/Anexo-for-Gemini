@@ -3,6 +3,7 @@ import { Undo2, X } from 'lucide-react';
 import { t } from '@/i18n';
 import { runLatestUndo, useToastStore } from '@/stores/toast-store';
 import { formatShortcut } from '@/ui/shortcuts';
+import { isTrustedUserEvent } from '@/ui/trusted-events';
 import { getDeepActiveElement } from '@/ui/use-dialog-focus';
 
 function isEditableElement(node: EventTarget | null): boolean {
@@ -51,6 +52,7 @@ export function ToastHost() {
   useEffect(() => {
     if (!(toast?.isUndo && toast.onAction) && undoCount === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTrustedUserEvent(event)) return;
       if (event.defaultPrevented || event.repeat || runningRef.current) return;
       if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
       if (event.key.toLowerCase() !== 'z') return;

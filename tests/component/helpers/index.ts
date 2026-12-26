@@ -25,3 +25,17 @@ export {
   seedOverlayDb,
   type SeedDbOptions,
 } from './stores';
+export {
+  createTrustedEvent,
+  createTrustedKeyboardEvent,
+  createTrustedMouseEvent,
+  createTrustedPointerEvent,
+  dispatchTrustedClick,
+  dispatchTrustedEvent,
+  dispatchTrustedInput,
+  dispatchTrustedKeyDown,
+  dispatchTrustedKeyUp,
+  dispatchTrustedPointerDown,
+  dispatchTrustedPointerUp,
+  markTrustedEvent,
+} from './trusted-events';
