@@ -471,6 +471,34 @@ export const en = {
   'copilot.receiptDeleted': 'Deleted {count} folders',
   'copilot.receiptMoved': 'Moved {count} chats',
   'copilot.receiptUnfiled': 'Unfiled {count} chats',
+  'copilot.planPending': 'Proposed changes',
+  'copilot.planApply': 'Apply',
+  'copilot.planDiscard': 'Discard',
+  'copilot.planDiscarded': 'Plan discarded. No folders were changed.',
+  'copilot.planNoChanges': 'Nothing to apply — folders already match or changed.',
+  'copilot.planWarningDelete':
+    'Destructive change: deleting folders also removes nested subfolders and may unfile chats. Review carefully before applying.',
+  'copilot.planWarningUnfile':
+    'This plan unfiles chats from their current folders. Review before applying.',
+  'copilot.previewCreateFolder': 'Create folder “{name}”',
+  'copilot.previewCreateFolderIn': 'Create folder “{name}” in “{parent}”',
+  'copilot.previewCreateFolderWithChats': 'Create folder “{name}” ({count} chats)',
+  'copilot.previewCreateFolderInWithChats': 'Create folder “{name}” in “{parent}” ({count} chats)',
+  'copilot.previewRenameFolder': 'Rename “{from}” to “{to}”',
+  'copilot.previewRecolorFolder': 'Recolor “{name}”',
+  'copilot.previewMoveFolder': 'Move folder “{name}” into “{parent}”',
+  'copilot.previewMoveFolderRoot': 'Move folder “{name}” to Top level',
+  'copilot.previewDeleteFolder': 'Delete folder “{name}”',
+  'copilot.previewDeleteFolderCascade': 'Delete “{name}” (+{descendants} subfolders)',
+  'copilot.previewDeleteFolderUnfile': 'Delete “{name}” and unfile {chats} chats',
+  'copilot.previewDeleteFolderCascadeUnfile':
+    'Delete “{name}” (+{descendants} subfolders) and unfile {chats} chats',
+  'copilot.previewDeleteFolderReassign': 'Delete “{name}” and move {chats} chats to “{target}”',
+  'copilot.previewDeleteFolderCascadeReassign':
+    'Delete “{name}” (+{descendants} subfolders) and move {chats} chats to “{target}”',
+  'copilot.previewMoveConversations': 'Move {count} chats to “{folder}”',
+  'copilot.previewUnfileConversations': 'Unfile {count} chats',
+  'copilot.durableUndoTitle': 'Last applied change',
 } as const;
 
 export type MessageKey = keyof typeof en;

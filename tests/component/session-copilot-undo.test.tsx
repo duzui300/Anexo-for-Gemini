@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
-import { SessionCopilot } from '../../src/app/overlay/SessionCopilot';
+import { getCopilotUndoStorageKey, SessionCopilot } from '../../src/app/overlay/SessionCopilot';
 import { createDefaultDb } from '../../src/data/defaults';
 import { useDbStore } from '../../src/stores/db-store';
 import { useToastStore } from '../../src/stores/toast-store';
@@ -44,6 +44,20 @@ const streamMock = vi.hoisted(() => {
 });
 
 const mockDispatch = vi.hoisted(() => vi.fn(async () => ({})));
+const storageMap = vi.hoisted(() => new Map<string, unknown>());
+
+vi.mock('@/platform/storage', () => ({
+  STORAGE_PREFIX: 'anexo:',
+  getLocal: vi.fn(async (key: string) => storageMap.get(key)),
+  setLocal: vi.fn(async (key: string, value: unknown) => {
+    storageMap.set(key, structuredClone(value));
+  }),
+  removeLocal: vi.fn(async (keys: string | string[]) => {
+    for (const key of Array.isArray(keys) ? keys : [keys]) {
+      storageMap.delete(key);
+    }
+  }),
+}));
 
 vi.mock('@/ai/use-ai-stream', async () => {
   const React = await import('react');
@@ -115,20 +129,25 @@ beforeEach(() => {
   streamMock.cancel.mockClear();
   streamMock.reset.mockClear();
   mockDispatch.mockClear();
+  storageMap.clear();
   seedDb();
 });
 
-describe('SessionCopilot receipt undo', () => {
-  it('removes the matching toast undo entry when the receipt Undo button is used', async () => {
-    render(
-      <SessionCopilot
-        conversations={[conversation]}
-        noteCounts={new Map()}
-        bookmarkCounts={new Map()}
-        activeConversationId={null}
-        onClose={vi.fn()}
-      />,
-    );
+function renderCopilot() {
+  return render(
+    <SessionCopilot
+      conversations={[conversation]}
+      noteCounts={new Map()}
+      bookmarkCounts={new Map()}
+      activeConversationId={null}
+      onClose={vi.fn()}
+    />,
+  );
+}
+
+describe('SessionCopilot preview-before-apply and durable undo', () => {
+  it('stages a pending plan without auto-committing, then commits on Apply and clears toast + storage on receipt Undo', async () => {
+    renderCopilot();
 
     const input = document.querySelector<HTMLTextAreaElement>('.ax-copilot__input')!;
     fireEvent.change(input, { target: { value: 'Organize my chats' } });
@@ -137,21 +156,145 @@ describe('SessionCopilot receipt undo', () => {
 
     act(() => {
       streamMock.set({
-        text: 'Organizing.\n<agent_actions>[{"type":"move_conversations","folder":"f1","conversationIds":["c1"]}]</agent_actions>',
+        text: 'Proposed plan.\n<agent_actions>[{"type":"move_conversations","folder":"f1","conversationIds":["c1"]}]</agent_actions>',
+        status: 'done',
+        error: null,
+      });
+    });
+
+    // Zero database commands run when stream finishes.
+    await waitFor(() => {
+      expect(document.querySelector('.ax-copilot__plan[data-status="pending"]')).not.toBeNull();
+    });
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(document.querySelector('.ax-copilot__undo')).toBeNull();
+    expect(storageMap.has(getCopilotUndoStorageKey())).toBe(false);
+
+    // Clicking Apply commits the batch, records durable undo, and shows receipt + undo toast.
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.ax-copilot__plan-apply')!);
+
+    await waitFor(() => {
+      expect(mockDispatch).toHaveBeenCalledWith(expect.objectContaining({ kind: 'batch/apply' }));
+      expect(document.querySelector('.ax-copilot__undo')).not.toBeNull();
+      expect(useToastStore.getState().undoStack).toHaveLength(1);
+      expect(storageMap.has(getCopilotUndoStorageKey())).toBe(true);
+    });
+
+    // Clicking receipt Undo restores state and clears both toast undo stack and durable storage.
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.ax-copilot__undo')!);
+
+    await waitFor(() => {
+      expect(mockDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'organization/restore' }),
+      );
+      expect(useToastStore.getState().undoStack).toHaveLength(0);
+      expect(storageMap.has(getCopilotUndoStorageKey())).toBe(false);
+    });
+  });
+
+  it('discards a staged plan without executing any database commands', async () => {
+    renderCopilot();
+
+    const input = document.querySelector<HTMLTextAreaElement>('.ax-copilot__input')!;
+    fireEvent.change(input, { target: { value: 'How many unfiled chats?' } });
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.ax-copilot__send')!);
+
+    act(() => {
+      streamMock.set({
+        text: 'Unexpected delete.\n<agent_actions>[{"type":"delete_folder","folder":"f1"}]</agent_actions>',
         status: 'done',
         error: null,
       });
     });
 
     await waitFor(() => {
-      expect(document.querySelector('.ax-copilot__undo')).not.toBeNull();
-      expect(useToastStore.getState().undoStack).toHaveLength(1);
+      expect(document.querySelector('.ax-copilot__plan[data-destructive="true"]')).not.toBeNull();
+      expect(document.querySelector('.ax-copilot__plan-warning')).not.toBeNull();
     });
 
-    fireEvent.click(document.querySelector<HTMLButtonElement>('.ax-copilot__undo')!);
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.ax-copilot__plan-discard')!);
 
     await waitFor(() => {
-      expect(useToastStore.getState().undoStack).toHaveLength(0);
+      expect(document.querySelector('.ax-copilot__plan[data-status="discarded"]')).not.toBeNull();
+    });
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('re-compiles actions against latest db snapshot on Apply', async () => {
+    renderCopilot();
+
+    const input = document.querySelector<HTMLTextAreaElement>('.ax-copilot__input')!;
+    fireEvent.change(input, { target: { value: 'Move chat' } });
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.ax-copilot__send')!);
+
+    act(() => {
+      streamMock.set({
+        text: 'Move chat.\n<agent_actions>[{"type":"move_conversations","folder":"f1","conversationIds":["c1"]}]</agent_actions>',
+        status: 'done',
+        error: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector('.ax-copilot__plan-apply')).not.toBeNull();
+    });
+
+    // Simulate the user manually moving c1 into f1 before clicking Apply.
+    act(() => {
+      const latest = structuredClone(useDbStore.getState().db);
+      latest.conversationFolders.c1 = 'f1';
+      useDbStore.setState({ db: latest });
+    });
+
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.ax-copilot__plan-apply')!);
+
+    await waitFor(() => {
+      expect(document.querySelector('.ax-copilot__plan[data-status="discarded"]')).not.toBeNull();
+    });
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('loads durable undo on remount and clears storage when undone', async () => {
+    const first = renderCopilot();
+
+    const input = document.querySelector<HTMLTextAreaElement>('.ax-copilot__input')!;
+    fireEvent.change(input, { target: { value: 'Organize' } });
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.ax-copilot__send')!);
+
+    act(() => {
+      streamMock.set({
+        text: 'Plan.\n<agent_actions>[{"type":"move_conversations","folder":"f1","conversationIds":["c1"]}]</agent_actions>',
+        status: 'done',
+        error: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(document.querySelector('.ax-copilot__plan-apply')).not.toBeNull();
+    });
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.ax-copilot__plan-apply')!);
+
+    await waitFor(() => {
+      expect(storageMap.has(getCopilotUndoStorageKey())).toBe(true);
+    });
+
+    // Close overlay (unmount) and reopen (remount).
+    first.unmount();
+    streamMock.set({ text: '', status: 'idle', error: null });
+    renderCopilot();
+
+    await waitFor(() => {
+      expect(document.querySelector('.ax-copilot__durable-undo')).not.toBeNull();
+    });
+
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.ax-copilot__durable-undo-btn')!);
+
+    await waitFor(() => {
+      expect(mockDispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'organization/restore' }),
+      );
+      expect(document.querySelector('.ax-copilot__durable-undo')).toBeNull();
+      expect(storageMap.has(getCopilotUndoStorageKey())).toBe(false);
     });
   });
 });
