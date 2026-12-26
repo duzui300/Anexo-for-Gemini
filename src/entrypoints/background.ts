@@ -133,7 +133,11 @@ export default defineBackground(() => {
       case 'tabSession:peekPendingFolder':
         return peekPendingFolder(requireGeminiTabId(sender));
       case 'tabSession:takePendingFolder':
-        return takePendingFolder(requireGeminiTabId(sender), message.conversationId);
+        return takePendingFolder(
+          requireGeminiTabId(sender),
+          message.conversationId,
+          message.account,
+        );
       case 'tabSession:clearPendingFolder':
         return clearPendingFolder(requireGeminiTabId(sender));
       case 'tabSession:setPendingJump':

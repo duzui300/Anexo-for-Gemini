@@ -20,6 +20,7 @@ export const PendingFolderPayloadSchema = z.object({
   folderId: IdSchema,
   knownIds: z.array(IdSchema).max(MAX_KNOWN_IDS),
   fromId: IdSchema.nullable(),
+  account: IdSchema,
 });
 
 const PendingFolderRecordSchema = PendingFolderPayloadSchema.extend({
@@ -161,6 +162,7 @@ export async function setPendingFolder(
       folderId: parsed.folderId,
       knownIds: dedupedKnownIds,
       fromId: parsed.fromId,
+      account: parsed.account,
       at: now,
     };
     await writeTabState(tabId, state);
@@ -185,14 +187,21 @@ export async function peekPendingFolder(
 export async function takePendingFolder(
   tabId: number,
   conversationId: unknown,
+  account: unknown,
   now = Date.now(),
 ): Promise<string | null> {
   const parsedConversationId = IdSchema.parse(conversationId);
+  const parsedAccount = IdSchema.parse(account);
   return withTabLock(tabId, async () => {
     const raw = await readRawTabState(tabId);
     const { state, dirty } = parseStoredState(raw, now);
     const pending = state.pendingFolder;
     if (!pending) {
+      if (dirty) await writeTabState(tabId, state);
+      return null;
+    }
+
+    if (pending.account !== parsedAccount) {
       if (dirty) await writeTabState(tabId, state);
       return null;
     }

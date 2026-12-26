@@ -4,6 +4,7 @@ export interface PendingFolderPayload {
   folderId: string;
   knownIds: string[];
   fromId: string | null;
+  account: string;
 }
 
 export interface PendingFolderRecord extends PendingFolderPayload {
@@ -27,7 +28,7 @@ export type RuntimeRequest =
   | { type: 'ai:test' }
   | { type: 'tabSession:setPendingFolder'; payload: PendingFolderPayload }
   | { type: 'tabSession:peekPendingFolder' }
-  | { type: 'tabSession:takePendingFolder'; conversationId: string }
+  | { type: 'tabSession:takePendingFolder'; conversationId: string; account: string }
   | { type: 'tabSession:clearPendingFolder' }
   | { type: 'tabSession:setPendingJump'; payload: PendingJumpPayload }
   | { type: 'tabSession:peekPendingJump' }

@@ -256,7 +256,7 @@ describe('background tab session state guard', () => {
       mocks.handler!(
         {
           type: 'tabSession:setPendingFolder',
-          payload: { folderId: 'folder-1', knownIds: ['abc'], fromId: 'abc' },
+          payload: { folderId: 'folder-1', knownIds: ['abc'], fromId: 'abc', account: 'u/0' },
         },
         contentSender,
       ),
@@ -268,15 +268,23 @@ describe('background tab session state guard', () => {
     ).resolves.toBeNull();
     await expect(
       mocks.handler!(
-        { type: 'tabSession:takePendingFolder', conversationId: 'new-conv' },
+        { type: 'tabSession:takePendingFolder', conversationId: 'new-conv', account: 'u/0' },
         tab2Sender,
       ),
     ).resolves.toBeNull();
 
-    // Tab 101 consumes its own pending folder.
+    // Another Gemini account on tab 101 cannot consume tab 101's pending folder.
     await expect(
       mocks.handler!(
-        { type: 'tabSession:takePendingFolder', conversationId: 'new-conv' },
+        { type: 'tabSession:takePendingFolder', conversationId: 'new-conv', account: 'u/1' },
+        contentSender,
+      ),
+    ).resolves.toBeNull();
+
+    // Tab 101 consumes its own pending folder for the matching account.
+    await expect(
+      mocks.handler!(
+        { type: 'tabSession:takePendingFolder', conversationId: 'new-conv', account: 'u/0' },
         contentSender,
       ),
     ).resolves.toBe('folder-1');

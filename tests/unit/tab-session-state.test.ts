@@ -50,51 +50,131 @@ describe('tab-session-state service', () => {
       const now = 1_000_000;
       await setPendingFolder(
         10,
-        { folderId: 'folder-a', knownIds: ['existing-1', 'existing-1'], fromId: 'existing-1' },
+        {
+          folderId: 'folder-a',
+          knownIds: ['existing-1', 'existing-1'],
+          fromId: 'existing-1',
+          account: 'u/0',
+        },
         now,
       );
 
       // Different tab cannot peek or consume tab 10's pending folder.
       expect(await peekPendingFolder(20, now)).toBeNull();
-      expect(await takePendingFolder(20, 'new-conv', now)).toBeNull();
+      expect(await takePendingFolder(20, 'new-conv', 'u/0', now)).toBeNull();
 
       // Same tab preserves pending record for source and known conversations.
-      expect(await takePendingFolder(10, 'existing-1', now)).toBeNull();
+      expect(await takePendingFolder(10, 'existing-1', 'u/0', now)).toBeNull();
       expect(await peekPendingFolder(10, now)).toEqual({
         folderId: 'folder-a',
         knownIds: ['existing-1'],
         fromId: 'existing-1',
+        account: 'u/0',
         at: now,
       });
 
-      // Consumes for a genuinely new conversation and removes the storage entry.
-      expect(await takePendingFolder(10, 'new-conv', now)).toBe('folder-a');
-      expect(await takePendingFolder(10, 'another-conv', now)).toBeNull();
+      // Consumes for a genuinely new conversation in the matching account and removes the storage entry.
+      expect(await takePendingFolder(10, 'new-conv', 'u/0', now)).toBe('folder-a');
+      expect(await takePendingFolder(10, 'another-conv', 'u/0', now)).toBeNull();
       expect(sessionStore.size).toBe(0);
+    });
+
+    it('does not consume pending folder across accounts and preserves it until returning to the original account', async () => {
+      const now = 1_000_000;
+      await setPendingFolder(
+        10,
+        {
+          folderId: 'folder-work',
+          knownIds: ['conv-a'],
+          fromId: 'conv-a',
+          account: 'u/0',
+        },
+        now,
+      );
+
+      // Switching to another account and opening an unfiled chat must not consume the record.
+      expect(await takePendingFolder(10, 'other-account-conv', 'u/1', now)).toBeNull();
+      expect(await takePendingFolder(10, 'brand-account-conv', 'b/0', now)).toBeNull();
+      expect(await peekPendingFolder(10, now)).toEqual({
+        folderId: 'folder-work',
+        knownIds: ['conv-a'],
+        fromId: 'conv-a',
+        account: 'u/0',
+        at: now,
+      });
+
+      // Returning to the original account within TTL consumes it for a new conversation.
+      expect(await takePendingFolder(10, 'new-u0-conv', 'u/0', now + 5_000)).toBe('folder-work');
+      expect(await peekPendingFolder(10, now + 5_000)).toBeNull();
+      expect(sessionStore.size).toBe(0);
+    });
+
+    it('discards and cleans up legacy pending folder records missing a valid account on read', async () => {
+      const now = 1_000_000;
+      sessionStore.set(`${TAB_SESSION_STATE_PREFIX}12`, {
+        pendingFolder: { folderId: 'folder-legacy', knownIds: [], fromId: null, at: now },
+      });
+
+      expect(await takePendingFolder(12, 'new-conv', 'u/0', now)).toBeNull();
+      expect(sessionStore.has(`${TAB_SESSION_STATE_PREFIX}12`)).toBe(false);
+
+      sessionStore.set(`${TAB_SESSION_STATE_PREFIX}13`, {
+        pendingFolder: {
+          folderId: 'folder-empty-acct',
+          knownIds: [],
+          fromId: null,
+          account: '',
+          at: now,
+        },
+      });
+
+      expect(await takePendingFolder(13, 'new-conv', 'u/0', now)).toBeNull();
+      expect(sessionStore.has(`${TAB_SESSION_STATE_PREFIX}13`)).toBe(false);
     });
 
     it('enforces 10-minute TTL and negative clock-skew expiry', async () => {
       const now = 1_000_000;
-      await setPendingFolder(1, { folderId: 'folder-a', knownIds: [], fromId: null }, now);
+      await setPendingFolder(
+        1,
+        { folderId: 'folder-a', knownIds: [], fromId: null, account: 'u/0' },
+        now,
+      );
 
       expect(await peekPendingFolder(1, now + PENDING_FOLDER_TTL_MS)).not.toBeNull();
-      expect(await takePendingFolder(1, 'new-conv', now + PENDING_FOLDER_TTL_MS + 1)).toBeNull();
+      expect(
+        await takePendingFolder(1, 'new-conv', 'u/0', now + PENDING_FOLDER_TTL_MS + 1),
+      ).toBeNull();
       expect(sessionStore.size).toBe(0);
 
-      await setPendingFolder(1, { folderId: 'folder-b', knownIds: [], fromId: null }, now);
+      await setPendingFolder(
+        1,
+        { folderId: 'folder-b', knownIds: [], fromId: null, account: 'u/0' },
+        now,
+      );
       expect(await peekPendingFolder(1, now - 60_001)).toBeNull();
       expect(sessionStore.size).toBe(0);
     });
 
-    it('validates payloads with Zod and rejects knownIds exceeding 2,000 items', async () => {
+    it('validates payloads with Zod and rejects knownIds exceeding 2,000 items or invalid account', async () => {
       const tooMany = Array.from({ length: MAX_KNOWN_IDS + 1 }, (_, i) => `conv-${i}`);
       await expect(
-        setPendingFolder(1, { folderId: 'folder-a', knownIds: tooMany, fromId: null }),
+        setPendingFolder(1, {
+          folderId: 'folder-a',
+          knownIds: tooMany,
+          fromId: null,
+          account: 'u/0',
+        }),
       ).rejects.toThrow();
 
       await expect(
-        setPendingFolder(1, { folderId: '', knownIds: [], fromId: null }),
+        setPendingFolder(1, { folderId: '', knownIds: [], fromId: null, account: 'u/0' }),
       ).rejects.toThrow();
+
+      await expect(
+        setPendingFolder(1, { folderId: 'folder-a', knownIds: [], fromId: null, account: '' }),
+      ).rejects.toThrow();
+
+      await expect(takePendingFolder(1, 'new-conv', '')).rejects.toThrow();
 
       expect(sessionStore.size).toBe(0);
     });
@@ -110,7 +190,11 @@ describe('tab-session-state service', () => {
 
     it('clears pending folder without disturbing pending jump on the same tab', async () => {
       const now = 1_000_000;
-      await setPendingFolder(7, { folderId: 'folder-a', knownIds: [], fromId: null }, now);
+      await setPendingFolder(
+        7,
+        { folderId: 'folder-a', knownIds: [], fromId: null, account: 'u/0' },
+        now,
+      );
       await setPendingJump(7, { conversationId: 'conv-2', messageIndex: 2, preview: 'Hello' }, now);
 
       await clearPendingFolder(7, now);
@@ -219,9 +303,17 @@ describe('tab-session-state service', () => {
   describe('tab cleanup and concurrency', () => {
     it('removes all state for a closed tab via clearTabSessionState', async () => {
       const now = 3_000_000;
-      await setPendingFolder(42, { folderId: 'folder-a', knownIds: [], fromId: null }, now);
+      await setPendingFolder(
+        42,
+        { folderId: 'folder-a', knownIds: [], fromId: null, account: 'u/0' },
+        now,
+      );
       await setPendingJump(42, { conversationId: 'conv-1', messageIndex: 0, preview: 'Hi' }, now);
-      await setPendingFolder(99, { folderId: 'folder-b', knownIds: [], fromId: null }, now);
+      await setPendingFolder(
+        99,
+        { folderId: 'folder-b', knownIds: [], fromId: null, account: 'u/0' },
+        now,
+      );
 
       await clearTabSessionState(42);
 
@@ -233,7 +325,11 @@ describe('tab-session-state service', () => {
     it('serializes concurrent writes on the same tab without clobbering sibling fields', async () => {
       const now = 3_000_000;
       await Promise.all([
-        setPendingFolder(8, { folderId: 'folder-a', knownIds: [], fromId: null }, now),
+        setPendingFolder(
+          8,
+          { folderId: 'folder-a', knownIds: [], fromId: null, account: 'u/0' },
+          now,
+        ),
         setPendingJump(8, { conversationId: 'conv-1', messageIndex: 1, preview: 'Hi' }, now),
       ]);
 
