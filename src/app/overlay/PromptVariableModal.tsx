@@ -39,8 +39,8 @@ function PromptVariableModalInner({
     setNotice(null);
     if (commitPromptText(resolved, request.span)) {
       focusLayer.skipNextRestore();
-      request.onInserted?.();
       onClose();
+      request.onInserted?.();
       return;
     }
     setNotice(t('palette.noComposer'));

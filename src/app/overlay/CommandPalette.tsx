@@ -199,7 +199,7 @@ export function CommandPalette() {
         label: t('palette.openOrganizer'),
         icon: FolderTree,
         run: () => {
-          focusLayer.skipNextRestore();
+          focusLayer.handoffToNextLayer();
           requestOrganizer('all');
         },
       });
@@ -208,7 +208,7 @@ export function CommandPalette() {
         label: t('sidebar.openBoard'),
         icon: LayoutGrid,
         run: () => {
-          focusLayer.skipNextRestore();
+          focusLayer.handoffToNextLayer();
           openBoard();
         },
       });
@@ -224,7 +224,7 @@ export function CommandPalette() {
       label: t('settings.title'),
       icon: Settings,
       run: () => {
-        focusLayer.skipNextRestore();
+        focusLayer.handoffToNextLayer();
         openCommandCenter();
       },
     });
@@ -234,7 +234,7 @@ export function CommandPalette() {
         label: t('settings.library'),
         icon: BookOpen,
         run: () => {
-          focusLayer.skipNextRestore();
+          focusLayer.handoffToNextLayer();
           openCommandCenter('library');
         },
       });
@@ -340,7 +340,7 @@ export function CommandPalette() {
         label: t('sidebar.allChats'),
         icon: Folder,
         run: () => {
-          focusLayer.skipNextRestore();
+          focusLayer.handoffToNextLayer();
           requestOrganizer('all');
         },
       },
@@ -350,7 +350,7 @@ export function CommandPalette() {
         label: t('sidebar.unfiled'),
         icon: Folder,
         run: () => {
-          focusLayer.skipNextRestore();
+          focusLayer.handoffToNextLayer();
           requestOrganizer('unfiled');
         },
       },
@@ -363,7 +363,7 @@ export function CommandPalette() {
         hint: depth > 0 ? pathFor(folder.id) : undefined,
         icon: Folder,
         run: () => {
-          focusLayer.skipNextRestore();
+          focusLayer.handoffToNextLayer();
           requestOrganizer(folder.id);
         },
       });
@@ -381,8 +381,12 @@ export function CommandPalette() {
       icon: Sparkles,
       run: () => {
         const result = requestPromptInsert(prompt);
-        if (result === 'inserted' || result === 'modal') {
+        if (result === 'inserted') {
           focusLayer.skipNextRestore();
+          return;
+        }
+        if (result === 'modal') {
+          focusLayer.handoffToNextLayer();
           return;
         }
         setNotice(t('palette.noComposer'));

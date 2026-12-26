@@ -8,11 +8,7 @@ import { useDbStore, useSettings } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
 import { AnexoMark, SessionLauncherMark } from '@/ui/AnexoMark';
 import { formatShortcut } from '@/ui/shortcuts';
-import {
-  getFocusableElements,
-  handoffFocusToNextLayer,
-  useFocusLayer,
-} from '@/ui/use-dialog-focus';
+import { getFocusableElements, hasActiveModalLayer, useFocusLayer } from '@/ui/use-dialog-focus';
 import { SidebarBody } from './SidebarBody';
 import { takePendingFolderAssignment } from './pending-folder';
 
@@ -172,6 +168,7 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
+      if (hasActiveModalLayer()) return;
       const path = event.composedPath();
       if (panelRef.current && path.includes(panelRef.current)) return;
       if (launcherRef.current && path.includes(launcherRef.current)) return;
@@ -249,8 +246,7 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
             title={`${t('palette.title')} (${formatShortcut('⌘⇧K', 'Ctrl+Shift+K')})`}
             aria-label={t('palette.title')}
             onClick={() => {
-              handoffFocusToNextLayer(launcherRef.current);
-              drawerFocus.skipNextRestore();
+              drawerFocus.handoffToNextLayer(launcherRef.current);
               setOpen(false);
               openPalette();
             }}
@@ -263,8 +259,7 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
             title={t('sidebar.openBoard')}
             aria-label={t('sidebar.openBoard')}
             onClick={() => {
-              handoffFocusToNextLayer(launcherRef.current);
-              drawerFocus.skipNextRestore();
+              drawerFocus.handoffToNextLayer(launcherRef.current);
               setOpen(false);
               openBoard();
             }}
@@ -276,7 +271,11 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
             className="ax-icon-btn"
             title={t('sidebar.openSettings')}
             aria-label={t('sidebar.openSettings')}
-            onClick={() => openCommandCenter()}
+            onClick={() => {
+              drawerFocus.handoffToNextLayer(launcherRef.current);
+              setOpen(false);
+              openCommandCenter();
+            }}
           >
             <Settings size={15} />
           </button>

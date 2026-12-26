@@ -14,6 +14,7 @@ const FOCUSABLE_SELECTOR = [
 
 export interface FocusLayerHandle {
   skipNextRestore: () => void;
+  handoffToNextLayer: (overrideTarget?: HTMLElement | null) => void;
 }
 
 export interface FocusLayerOptions {
@@ -32,11 +33,15 @@ interface FocusLayerEntry {
   trapFocus: boolean;
   closeRef: RefObject<() => void>;
   escapeRef: RefObject<(() => boolean) | undefined>;
+  returnTarget: HTMLElement | null;
+  skipRestore: boolean;
 }
 
 const layers: FocusLayerEntry[] = [];
 let pendingReturnTarget: HTMLElement | null = null;
 let listenersAttached = false;
+let redirectingFocus = false;
+let focusInQueued = false;
 
 export function getDeepActiveElement(): HTMLElement | null {
   let active: Element | null = document.activeElement;
@@ -140,8 +145,61 @@ export function handoffFocusToNextLayer(target: HTMLElement | null): void {
   pendingReturnTarget = target;
 }
 
+/**
+ * Returns true when at least one focus-trapping modal layer is currently mounted.
+ */
+export function hasActiveModalLayer(): boolean {
+  return layers.some((layer) => layer.trapFocus);
+}
+
 function topLayer(): FocusLayerEntry | undefined {
   return layers[layers.length - 1];
+}
+
+function enforceTopModalFocus(): void {
+  focusInQueued = false;
+  if (redirectingFocus) return;
+  const top = topLayer();
+  if (!top || !top.trapFocus || top.skipRestore) return;
+
+  const container = top.containerRef.current;
+  if (!container || !container.isConnected) return;
+
+  const active = getDeepActiveElement();
+  if (!active) return;
+  if (isNodeInside(container, active)) return;
+  if (active.closest('[role="menu"]')) return;
+
+  const focusable = getFocusableElements(container);
+  const destination = focusable[0] ?? (container.tabIndex >= 0 ? container : null);
+  if (!destination) return;
+
+  redirectingFocus = true;
+  try {
+    destination.focus();
+  } finally {
+    redirectingFocus = false;
+  }
+}
+
+function handleFocusIn(event: FocusEvent): void {
+  if (redirectingFocus) return;
+  const top = topLayer();
+  if (!top || !top.trapFocus || top.skipRestore) return;
+
+  const container = top.containerRef.current;
+  if (!container || !container.isConnected) return;
+
+  const target =
+    getDeepActiveElement() ?? (event.target instanceof HTMLElement ? event.target : null);
+  if (!target) return;
+  if (isNodeInside(container, target)) return;
+  if (target.closest('[role="menu"]')) return;
+
+  if (!focusInQueued) {
+    focusInQueued = true;
+    queueMicrotask(enforceTopModalFocus);
+  }
 }
 
 function handleCaptureKeyDown(event: KeyboardEvent): void {
@@ -205,10 +263,12 @@ function syncListeners(): void {
   if (layers.length > 0 && !listenersAttached) {
     window.addEventListener('keydown', handleCaptureKeyDown, true);
     window.addEventListener('keydown', handleBubbleKeyDown, false);
+    document.addEventListener('focusin', handleFocusIn, true);
     listenersAttached = true;
   } else if (layers.length === 0 && listenersAttached) {
     window.removeEventListener('keydown', handleCaptureKeyDown, true);
     window.removeEventListener('keydown', handleBubbleKeyDown, false);
+    document.removeEventListener('focusin', handleFocusIn, true);
     listenersAttached = false;
   }
 }
@@ -236,11 +296,27 @@ export function useFocusLayer({
   const fallbackReturnFocusToRef = useRef(fallbackReturnFocusTo);
   fallbackReturnFocusToRef.current = fallbackReturnFocusTo;
   const skipRestoreRef = useRef(false);
+  const activeEntryRef = useRef<FocusLayerEntry | null>(null);
+  const resolvedReturnTargetRef = useRef<HTMLElement | null>(null);
 
   const handle = useMemo<FocusLayerHandle>(
     () => ({
       skipNextRestore: () => {
         skipRestoreRef.current = true;
+        if (activeEntryRef.current) {
+          activeEntryRef.current.skipRestore = true;
+        }
+      },
+      handoffToNextLayer: (overrideTarget?: HTMLElement | null) => {
+        skipRestoreRef.current = true;
+        if (activeEntryRef.current) {
+          activeEntryRef.current.skipRestore = true;
+        }
+        const target =
+          overrideTarget !== undefined
+            ? overrideTarget
+            : (activeEntryRef.current?.returnTarget ?? resolvedReturnTargetRef.current);
+        handoffFocusToNextLayer(target);
       },
     }),
     [],
@@ -253,16 +329,30 @@ export function useFocusLayer({
 
     const handoffTarget = pendingReturnTarget;
     pendingReturnTarget = null;
-    const capturedTarget = isValidReturnTarget(handoffTarget)
-      ? handoffTarget
-      : getDeepActiveElement();
+    const wasHandedOff = isValidReturnTarget(handoffTarget);
+    const capturedTarget = wasHandedOff ? handoffTarget : getDeepActiveElement();
+    const explicitOnMount = returnFocusToRef.current?.current ?? null;
+    const fallbackOnMount = fallbackReturnFocusToRef.current?.current ?? null;
+    const resolvedReturnTarget = wasHandedOff
+      ? capturedTarget
+      : isValidReturnTarget(explicitOnMount)
+        ? explicitOnMount
+        : isValidReturnTarget(capturedTarget)
+          ? capturedTarget
+          : isValidReturnTarget(fallbackOnMount)
+            ? fallbackOnMount
+            : capturedTarget;
+    resolvedReturnTargetRef.current = resolvedReturnTarget;
 
     const entry: FocusLayerEntry = {
       containerRef,
       trapFocus,
       closeRef,
       escapeRef,
+      returnTarget: resolvedReturnTarget,
+      skipRestore: false,
     };
+    activeEntryRef.current = entry;
     layers.push(entry);
     syncListeners();
 
@@ -274,6 +364,9 @@ export function useFocusLayer({
     }
 
     return () => {
+      if (activeEntryRef.current === entry) {
+        activeEntryRef.current = null;
+      }
       const index = layers.lastIndexOf(entry);
       if (index !== -1) layers.splice(index, 1);
       syncListeners();
@@ -283,6 +376,10 @@ export function useFocusLayer({
         return;
       }
 
+      if (wasHandedOff && isValidReturnTarget(capturedTarget)) {
+        capturedTarget.focus();
+        return;
+      }
       const explicit = returnFocusToRef.current?.current ?? null;
       if (isValidReturnTarget(explicit)) {
         explicit.focus();

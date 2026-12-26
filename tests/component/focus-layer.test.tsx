@@ -5,21 +5,28 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CommandPalette } from '@/app/overlay/CommandPalette';
 import { OptimizerDialog } from '@/app/overlay/OptimizerDialog';
 import { PromptPalette } from '@/app/overlay/PromptPalette';
+import { PromptVariableModal } from '@/app/overlay/PromptVariableModal';
+import { SessionBoard } from '@/app/overlay/SessionBoard';
+import { RailApp } from '@/app/rail/App';
 import { SidebarApp } from '@/app/sidebar/App';
 import { createDefaultDb } from '@/data/defaults';
 import { CommandCenter } from '@/features/command-center/CommandCenter';
 import { t } from '@/i18n';
 import { useDbStore } from '@/stores/db-store';
+import { useToastStore } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
 import {
   getDeepActiveElement,
   getFocusableElements,
+  hasActiveModalLayer,
   useDialogFocus,
   useFocusLayer,
 } from '@/ui/use-dialog-focus';
 
 const mocks = vi.hoisted(() => ({
   composerEl: null as HTMLElement | null,
+  lastComposerText: '',
+  updateSettings: vi.fn(async () => undefined),
   streamState: {
     text: '<enhanced>Refined prompt text</enhanced>',
     status: 'done' as 'idle' | 'streaming' | 'done' | 'error',
@@ -32,8 +39,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/gemini/composer', () => ({
   getComposerText: () => 'draft prompt',
-  setComposerText: vi.fn(() => {
+  setComposerText: vi.fn((text: string) => {
     if (!mocks.composerEl) return false;
+    mocks.lastComposerText = text;
     const active = document.activeElement;
     if (active instanceof HTMLElement && active !== mocks.composerEl) {
       active.blur();
@@ -61,12 +69,21 @@ vi.mock('@/platform/storage', () => ({
 
 vi.mock('@/stores/actions', () => ({
   dispatchAndCommit: vi.fn(async () => undefined),
-  updateSettings: vi.fn(async () => undefined),
+  updateSettings: mocks.updateSettings,
   resetData: vi.fn(async () => undefined),
 }));
 
 vi.mock('@/features/conversations/hooks', () => ({
   conversationItems: () => [],
+  isPaginationPausedStatus: () => false,
+  lastConversationPageStatus: () => null,
+  useConversationIndexPageStatus: () => null,
+  useConversationDetail: () => ({
+    data: undefined,
+    isPending: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
   conversationIndexQueryOptions: () => ({
     queryKey: ['conversations'],
     queryFn: async () => ({ items: [], nextCursor: null, total: 0 }),
@@ -125,6 +142,15 @@ function seedDb(): void {
     createdAt: 1,
     updatedAt: 1,
   };
+  db.prompts.p3 = {
+    id: 'p3',
+    label: 'Explain Topic',
+    content: 'Explain {{topic}} clearly.',
+    source: 'manual',
+    sourceMessageId: null,
+    createdAt: 1,
+    updatedAt: 0,
+  };
   useDbStore.setState({ db, hydrated: true, error: null });
 }
 
@@ -139,9 +165,24 @@ beforeEach(() => {
   history.replaceState({}, '', '/app');
   seedDb();
   mocks.composerEl = null;
+  mocks.lastComposerText = '';
+  mocks.updateSettings.mockClear();
   mocks.streamState.start.mockClear();
   mocks.streamState.cancel.mockClear();
   mocks.streamState.reset.mockClear();
+  useToastStore.setState({ toast: null, undoStack: [] });
+  useUiStore.setState({
+    commandCenterOpen: false,
+    commandCenterSection: 'general',
+    boardOpen: false,
+    organizerOpen: false,
+    optimizerOpen: false,
+    promptPaletteOpen: false,
+    promptPaletteSpan: null,
+    promptVariableRequest: null,
+    paletteOpen: false,
+    organizerRequest: null,
+  });
 });
 
 describe('shared focus-layer manager', () => {
@@ -619,5 +660,317 @@ describe('composer handoff and hidden input / option exclusion', () => {
         (element) => element instanceof HTMLInputElement && element.type === 'file',
       ),
     ).toBe(false);
+  });
+});
+
+describe('cross-surface focus handoff and modal containment', () => {
+  it('pulls programmatic background focus back into the active trapping modal while allowing portaled menus', async () => {
+    const backgroundBtn = document.createElement('button');
+    backgroundBtn.textContent = 'Background';
+    document.body.appendChild(backgroundBtn);
+
+    const portaledMenu = document.createElement('div');
+    portaledMenu.setAttribute('role', 'menu');
+    const menuItem = document.createElement('button');
+    menuItem.setAttribute('role', 'menuitem');
+    menuItem.textContent = 'Menu item';
+    portaledMenu.appendChild(menuItem);
+    document.body.appendChild(portaledMenu);
+
+    function ModalHarness() {
+      const [open, setOpen] = useState(true);
+      const dialogRef = useRef<HTMLDivElement>(null);
+      const firstBtnRef = useRef<HTMLButtonElement>(null);
+      useDialogFocus(dialogRef, () => setOpen(false), firstBtnRef);
+      if (!open) return null;
+      return (
+        <div ref={dialogRef} role="dialog" aria-label="Contained modal">
+          <button ref={firstBtnRef} type="button">
+            Modal button
+          </button>
+        </div>
+      );
+    }
+
+    const { unmount } = render(<ModalHarness />);
+    expect(hasActiveModalLayer()).toBe(true);
+
+    const modalBtn = screen.getByRole('button', { name: 'Modal button' });
+    expect(document.activeElement).toBe(modalBtn);
+
+    await act(async () => {
+      backgroundBtn.focus();
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(modalBtn);
+
+    await act(async () => {
+      menuItem.focus();
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(menuItem);
+
+    unmount();
+    expect(hasActiveModalLayer()).toBe(false);
+    portaledMenu.remove();
+    backgroundBtn.remove();
+  });
+
+  it('keeps RailApp open when clicking inside CommandCenter opened from rail Settings and restores focus to Settings on Escape', () => {
+    const db = useDbStore.getState().db;
+    db.settings.features.rightRail = true;
+    db.settings.ui.railOpen = true;
+    db.settings.ui.railTab = 'notes';
+    useDbStore.setState({ db: { ...db } });
+
+    const host = document.createElement('div');
+    host.id = 'anexo-rail-host';
+    document.body.appendChild(host);
+
+    function Harness() {
+      const commandCenterOpen = useUiStore((state) => state.commandCenterOpen);
+      const closeCommandCenter = useUiStore((state) => state.closeCommandCenter);
+      return (
+        <>
+          <RailApp host={host} />
+          {commandCenterOpen ? <CommandCenter onClose={closeCommandCenter} /> : null}
+        </>
+      );
+    }
+
+    renderWithQuery(<Harness />);
+
+    const railSettingsBtn = screen.getByRole('button', { name: t('overlay.openSettings') });
+    railSettingsBtn.focus();
+    fireEvent.click(railSettingsBtn);
+
+    expect(useUiStore.getState().commandCenterOpen).toBe(true);
+    expect(hasActiveModalLayer()).toBe(true);
+
+    // Clicking inside CommandCenter must not collapse RailApp underneath.
+    const dialog = screen.getByRole('dialog', { name: t('settings.title') });
+    fireEvent.pointerDown(dialog, { button: 0 });
+    expect(mocks.updateSettings).not.toHaveBeenCalledWith({ ui: { railOpen: false } });
+
+    // Escape closes CommandCenter and restores focus to the rail Settings button.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useUiStore.getState().commandCenterOpen).toBe(false);
+    expect(document.activeElement).toBe(railSettingsBtn);
+
+    host.remove();
+  });
+
+  it('closes SidebarApp cleanly when opening CommandCenter from header Settings and restores launcherRef on Escape', () => {
+    const host = document.createElement('div');
+    host.id = 'anexo-sidebar-host';
+    document.body.appendChild(host);
+
+    function Harness() {
+      const commandCenterOpen = useUiStore((state) => state.commandCenterOpen);
+      const closeCommandCenter = useUiStore((state) => state.closeCommandCenter);
+      return (
+        <>
+          <SidebarApp host={host} />
+          {commandCenterOpen ? <CommandCenter onClose={closeCommandCenter} /> : null}
+        </>
+      );
+    }
+
+    renderWithQuery(<Harness />);
+
+    const launcher = screen.getByRole('button', { name: t('sidebar.openOrganizer') });
+    launcher.focus();
+    fireEvent.click(launcher);
+    expect(useUiStore.getState().organizerOpen).toBe(true);
+
+    const settingsBtn = screen.getByRole('button', { name: t('sidebar.openSettings') });
+    settingsBtn.focus();
+    fireEvent.click(settingsBtn);
+
+    expect(useUiStore.getState().organizerOpen).toBe(false);
+    expect(useUiStore.getState().commandCenterOpen).toBe(true);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useUiStore.getState().commandCenterOpen).toBe(false);
+    expect(document.activeElement).toBe(launcher);
+
+    host.remove();
+  });
+
+  it('preserves the pre-palette return target when CommandPalette launches OrganizerDrawer, SessionBoard, CommandCenter, or PromptVariableModal', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+
+    const priorBtn = document.createElement('button');
+    priorBtn.textContent = 'Prior trigger';
+    document.body.appendChild(priorBtn);
+
+    function Harness() {
+      const paletteOpen = useUiStore((state) => state.paletteOpen);
+      const commandCenterOpen = useUiStore((state) => state.commandCenterOpen);
+      const closeCommandCenter = useUiStore((state) => state.closeCommandCenter);
+      const boardOpen = useUiStore((state) => state.boardOpen);
+      const closeBoard = useUiStore((state) => state.closeBoard);
+      return (
+        <>
+          <SidebarApp host={host} />
+          {paletteOpen ? <CommandPalette /> : null}
+          {commandCenterOpen ? <CommandCenter onClose={closeCommandCenter} /> : null}
+          {boardOpen ? <SessionBoard onClose={closeBoard} /> : null}
+          <PromptVariableModal />
+        </>
+      );
+    }
+
+    renderWithQuery(<Harness />);
+
+    // 1. CommandPalette -> OrganizerDrawer
+    priorBtn.focus();
+    act(() => {
+      useUiStore.getState().openPalette();
+    });
+    fireEvent.click(screen.getByRole('option', { name: t('palette.openOrganizer') }));
+    expect(useUiStore.getState().paletteOpen).toBe(false);
+    expect(useUiStore.getState().organizerOpen).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useUiStore.getState().organizerOpen).toBe(false);
+    expect(document.activeElement).toBe(priorBtn);
+
+    // 2. CommandPalette -> SessionBoard
+    priorBtn.focus();
+    act(() => {
+      useUiStore.getState().openPalette();
+    });
+    fireEvent.click(screen.getByRole('option', { name: t('sidebar.openBoard') }));
+    expect(useUiStore.getState().paletteOpen).toBe(false);
+    expect(useUiStore.getState().boardOpen).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useUiStore.getState().boardOpen).toBe(false);
+    expect(document.activeElement).toBe(priorBtn);
+
+    // 3. CommandPalette -> CommandCenter
+    priorBtn.focus();
+    act(() => {
+      useUiStore.getState().openPalette();
+    });
+    fireEvent.click(screen.getByRole('option', { name: t('settings.title') }));
+    expect(useUiStore.getState().paletteOpen).toBe(false);
+    expect(useUiStore.getState().commandCenterOpen).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useUiStore.getState().commandCenterOpen).toBe(false);
+    expect(document.activeElement).toBe(priorBtn);
+
+    // 4. CommandPalette -> PromptVariableModal
+    priorBtn.focus();
+    act(() => {
+      useUiStore.getState().openPalette();
+    });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Explain Topic' } });
+    fireEvent.click(screen.getByRole('option', { name: /Explain Topic/i }));
+    expect(useUiStore.getState().paletteOpen).toBe(false);
+    expect(screen.getByRole('dialog', { name: t('prompts.variablesTitle') })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: t('prompts.variablesTitle') })).toBeNull();
+    expect(document.activeElement).toBe(priorBtn);
+
+    priorBtn.remove();
+    host.remove();
+  });
+
+  it('preserves the pre-palette return target when PromptPalette opens CommandCenter', () => {
+    const priorBtn = document.createElement('button');
+    priorBtn.textContent = 'Prior trigger';
+    document.body.appendChild(priorBtn);
+    priorBtn.focus();
+
+    function Harness() {
+      const commandCenterOpen = useUiStore((state) => state.commandCenterOpen);
+      const closeCommandCenter = useUiStore((state) => state.closeCommandCenter);
+      return (
+        <>
+          <PromptPalette />
+          {commandCenterOpen ? <CommandCenter onClose={closeCommandCenter} /> : null}
+        </>
+      );
+    }
+
+    useUiStore.setState({ promptPaletteOpen: true });
+    renderWithQuery(<Harness />);
+
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'no-match-xyz' } });
+    fireEvent.click(screen.getByRole('button', { name: t('prompts.openLibrary') }));
+
+    expect(useUiStore.getState().commandCenterOpen).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(useUiStore.getState().commandCenterOpen).toBe(false);
+    expect(document.activeElement).toBe(priorBtn);
+
+    priorBtn.remove();
+  });
+
+  it('closes CommandCenter, shows a toast, and focuses Gemini composer when inserting plain or parameterized prompts from PromptLibrary', async () => {
+    const composer = document.createElement('div');
+    composer.tabIndex = 0;
+    document.body.appendChild(composer);
+    mocks.composerEl = composer;
+
+    const priorBtn = document.createElement('button');
+    priorBtn.textContent = 'Prior';
+    document.body.appendChild(priorBtn);
+
+    function Harness() {
+      const commandCenterOpen = useUiStore((state) => state.commandCenterOpen);
+      const closeCommandCenter = useUiStore((state) => state.closeCommandCenter);
+      return (
+        <>
+          {commandCenterOpen ? <CommandCenter onClose={closeCommandCenter} /> : null}
+          <PromptVariableModal />
+        </>
+      );
+    }
+
+    // 1. Plain prompt from PromptLibrary
+    priorBtn.focus();
+    useUiStore.setState({ commandCenterOpen: true, commandCenterSection: 'library' });
+    renderWithQuery(<Harness />);
+
+    const plainInsertButtons = screen.getAllByRole('button', { name: t('prompts.insert') });
+    // Prompts sorted by updatedAt desc: p1 (2), p2 (1), p3 (0)
+    await act(async () => {
+      fireEvent.click(plainInsertButtons[0]!);
+      await Promise.resolve();
+    });
+
+    expect(useUiStore.getState().commandCenterOpen).toBe(false);
+    expect(mocks.lastComposerText).toBe('Review this pull request carefully.');
+    expect(useToastStore.getState().toast?.message).toBe(t('prompts.inserted'));
+    expect(document.activeElement).toBe(composer);
+
+    // 2. Parameterized prompt from PromptLibrary via PromptVariableModal
+    useToastStore.setState({ toast: null, undoStack: [] });
+    priorBtn.focus();
+    act(() => {
+      useUiStore.getState().openCommandCenter('library');
+    });
+
+    const insertButtons = screen.getAllByRole('button', { name: t('prompts.insert') });
+    fireEvent.click(insertButtons[2]!);
+    expect(screen.getByRole('dialog', { name: t('prompts.variablesTitle') })).toBeInTheDocument();
+
+    const topicInput = screen.getByLabelText('topic');
+    fireEvent.change(topicInput, { target: { value: 'Shadow DOM' } });
+    await act(async () => {
+      fireEvent.keyDown(topicInput, { key: 'Enter' });
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole('dialog', { name: t('prompts.variablesTitle') })).toBeNull();
+    expect(useUiStore.getState().commandCenterOpen).toBe(false);
+    expect(mocks.lastComposerText).toBe('Explain Shadow DOM clearly.');
+    expect(useToastStore.getState().toast?.message).toBe(t('prompts.inserted'));
+    expect(document.activeElement).toBe(composer);
+
+    priorBtn.remove();
+    composer.remove();
   });
 });

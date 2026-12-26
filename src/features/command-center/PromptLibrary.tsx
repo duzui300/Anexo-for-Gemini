@@ -20,7 +20,7 @@ import { t } from '@/i18n';
 import { request } from '@/platform/messaging';
 import { dispatchAndCommit } from '@/stores/actions';
 import { useDbStore, useSettings } from '@/stores/db-store';
-import { showUndoToast } from '@/stores/toast-store';
+import { showToast, showUndoToast } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
 
 type LibraryTab = 'prompts' | 'packs';
@@ -33,7 +33,7 @@ function needsAiSettings(code: string | undefined): boolean {
   return code === 'not_configured' || code === 'host_permission_required';
 }
 
-export function PromptLibrary() {
+export function PromptLibrary({ onPromptInserted }: { onPromptInserted?: () => void } = {}) {
   const db = useDbStore((state) => state.db);
   const settings = useSettings();
   const [tab, setTab] = useState<LibraryTab>('prompts');
@@ -192,12 +192,21 @@ export function PromptLibrary() {
   };
 
   const insert = (prompt: Prompt) => {
-    requestPromptInsert(prompt, {
+    setError(null);
+    const result = requestPromptInsert(prompt, {
       onInserted: () => {
+        showToast({ message: t('prompts.inserted'), tone: 'success', durationMs: 2200 });
+        if (onPromptInserted) {
+          onPromptInserted();
+          return;
+        }
         setInsertedId(prompt.id);
         window.setTimeout(() => setInsertedId(null), 1_800);
       },
     });
+    if (result === 'no-composer') {
+      setError(t('palette.noComposer'));
+    }
   };
 
   const installPack = async (manifest: PromptPackManifest) => {
