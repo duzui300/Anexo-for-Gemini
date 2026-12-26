@@ -1,6 +1,10 @@
 import { normalizeDb } from './migrations';
 import type { AnexoDb } from './schema';
 
+export const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+
+const utf8Encoder = new TextEncoder();
+
 export function serializeDb(db: AnexoDb): string {
   return JSON.stringify(
     {
@@ -15,6 +19,12 @@ export function serializeDb(db: AnexoDb): string {
 }
 
 export function parseDbFile(text: string): AnexoDb {
+  if (text.length > MAX_IMPORT_BYTES || utf8Encoder.encode(text).byteLength > MAX_IMPORT_BYTES) {
+    throw new Error(
+      `The selected file exceeds the ${MAX_IMPORT_BYTES / (1024 * 1024)} MB import limit`,
+    );
+  }
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

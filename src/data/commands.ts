@@ -132,7 +132,12 @@ function applyCommandInternal(
       }
       db.folders[command.id] = {
         ...folder,
-        ...command.patch,
+        ...(command.patch.name !== undefined ? { name: command.patch.name } : {}),
+        ...(command.patch.color !== undefined ? { color: command.patch.color } : {}),
+        ...(command.patch.parentId !== undefined ? { parentId: command.patch.parentId } : {}),
+        ...(command.patch.order !== undefined ? { order: command.patch.order } : {}),
+        id: folder.id,
+        createdAt: folder.createdAt,
         updatedAt: Date.now(),
       };
       return db;
@@ -206,7 +211,18 @@ function applyCommandInternal(
     case 'note/update': {
       const note = own(db.notes, command.id);
       if (!note) throw new Error(`Note not found: ${command.id}`);
-      db.notes[command.id] = { ...note, ...command.patch, updatedAt: Date.now() };
+      db.notes[command.id] = {
+        ...note,
+        ...(command.patch.text !== undefined ? { text: command.patch.text } : {}),
+        ...(command.patch.anchorText !== undefined ? { anchorText: command.patch.anchorText } : {}),
+        ...(command.patch.orphaned !== undefined ? { orphaned: command.patch.orphaned } : {}),
+        ...(command.patch.conversationTitle !== undefined
+          ? { conversationTitle: command.patch.conversationTitle }
+          : {}),
+        id: note.id,
+        createdAt: note.createdAt,
+        updatedAt: Date.now(),
+      };
       return db;
     }
 
@@ -234,8 +250,11 @@ function applyCommandInternal(
             : prompt.source;
       db.prompts[command.id] = {
         ...prompt,
-        ...command.patch,
+        ...(command.patch.label !== undefined ? { label: command.patch.label } : {}),
+        ...(command.patch.content !== undefined ? { content: command.patch.content } : {}),
         source: nextSource,
+        id: prompt.id,
+        createdAt: prompt.createdAt,
         updatedAt: Date.now(),
       };
       return db;

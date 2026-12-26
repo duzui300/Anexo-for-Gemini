@@ -4,7 +4,13 @@ import { Download, KeyRound, Trash2, Upload } from 'lucide-react';
 import { browser } from 'wxt/browser';
 import type { ConnectionTestResult } from '@/ai/client';
 import { isLocalProvider, permissionPattern } from '@/ai/config';
-import { downloadText, exportFileName, parseDbFile, serializeDb } from '@/data/import-export';
+import {
+  downloadText,
+  exportFileName,
+  MAX_IMPORT_BYTES,
+  parseDbFile,
+  serializeDb,
+} from '@/data/import-export';
 import { dispatchDbCommand, fetchDbSnapshot, watchDb } from '@/data/repository';
 import type { AnexoDb, AiPreset, AiSettings, ReasoningEffort } from '@/data/schema';
 import { setLocale, t, type MessageKey } from '@/i18n';
@@ -254,6 +260,11 @@ export function Options() {
     if (!file) return;
     try {
       setError(null);
+      if (file.size > MAX_IMPORT_BYTES) {
+        throw new Error(
+          `The selected file exceeds the ${MAX_IMPORT_BYTES / (1024 * 1024)} MB import limit`,
+        );
+      }
       const imported = parseDbFile(await file.text());
       const next = await dispatchDbCommand({ kind: 'db/replace', db: imported });
       setDb(next);

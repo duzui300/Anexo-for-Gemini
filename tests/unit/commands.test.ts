@@ -343,3 +343,123 @@ describe('batch/apply limits and guards', () => {
     );
   });
 });
+
+describe('update reducer patch allowlists', () => {
+  it('ignores unexpected keys, pins id and createdAt, and skips undefined in folder/update', () => {
+    let db = createDefaultDb(1000);
+    db = applyCommand(db, {
+      kind: 'folder/create',
+      folder: {
+        id: 'f1',
+        name: 'Original',
+        color: '#112233',
+        parentId: null,
+        order: 10,
+        createdAt: 42,
+        updatedAt: 42,
+      },
+    });
+
+    const malformedPatch = {
+      name: undefined,
+      color: null,
+      order: 20,
+      id: 'hijacked',
+      createdAt: 999999,
+      extra: 'ignored',
+    } as unknown as Partial<Pick<Folder, 'name' | 'color' | 'parentId' | 'order'>>;
+
+    const next = applyCommand(db, { kind: 'folder/update', id: 'f1', patch: malformedPatch });
+    expect(next.folders.f1).toMatchObject({
+      id: 'f1',
+      name: 'Original',
+      color: null,
+      parentId: null,
+      order: 20,
+      createdAt: 42,
+    });
+    expect('extra' in (next.folders.f1 as Record<string, unknown>)).toBe(false);
+    expect(() => DbSchema.parse(next)).not.toThrow();
+  });
+
+  it('ignores unexpected keys, pins id and createdAt, and skips undefined in note/update', () => {
+    let db = createDefaultDb(1000);
+    const note: Note = {
+      id: 'n1',
+      conversationId: 'conv1',
+      messageId: 'msg1',
+      messageIndex: 1,
+      role: 'assistant',
+      anchorText: 'anchor',
+      text: 'initial',
+      conversationTitle: 'Title',
+      createdAt: 55,
+      updatedAt: 55,
+      orphaned: false,
+    };
+    db = applyCommand(db, { kind: 'note/add', note });
+
+    const malformedPatch = {
+      text: undefined,
+      anchorText: null,
+      orphaned: true,
+      conversationTitle: 'Renamed',
+      id: 'other-note',
+      createdAt: 0,
+      conversationId: 'other-conv',
+      role: 'user',
+      extra: 'ignored',
+    } as unknown as Partial<Pick<Note, 'text' | 'anchorText' | 'orphaned' | 'conversationTitle'>>;
+
+    const next = applyCommand(db, { kind: 'note/update', id: 'n1', patch: malformedPatch });
+    expect(next.notes.n1).toMatchObject({
+      id: 'n1',
+      conversationId: 'conv1',
+      messageId: 'msg1',
+      messageIndex: 1,
+      role: 'assistant',
+      anchorText: null,
+      text: 'initial',
+      conversationTitle: 'Renamed',
+      createdAt: 55,
+      orphaned: true,
+    });
+    expect('extra' in (next.notes.n1 as Record<string, unknown>)).toBe(false);
+    expect(() => DbSchema.parse(next)).not.toThrow();
+  });
+
+  it('ignores unexpected keys, pins id and createdAt, and skips undefined in prompt/update', () => {
+    let db = createDefaultDb(1000);
+    const prompt: Prompt = {
+      id: 'p1',
+      label: 'Original Label',
+      content: 'Original Content',
+      source: 'pack:starter',
+      sourceMessageId: 'src-msg',
+      createdAt: 77,
+      updatedAt: 77,
+    };
+    db = applyCommand(db, { kind: 'prompt/add', prompt });
+
+    const malformedPatch = {
+      label: 'Updated Label',
+      content: undefined,
+      id: 'other-prompt',
+      createdAt: 1,
+      sourceMessageId: 'tampered',
+      extra: 'ignored',
+    } as unknown as Partial<Pick<Prompt, 'label' | 'content' | 'source'>>;
+
+    const next = applyCommand(db, { kind: 'prompt/update', id: 'p1', patch: malformedPatch });
+    expect(next.prompts.p1).toMatchObject({
+      id: 'p1',
+      label: 'Updated Label',
+      content: 'Original Content',
+      source: 'manual',
+      sourceMessageId: 'src-msg',
+      createdAt: 77,
+    });
+    expect('extra' in (next.prompts.p1 as Record<string, unknown>)).toBe(false);
+    expect(() => DbSchema.parse(next)).not.toThrow();
+  });
+});
