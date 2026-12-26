@@ -18,6 +18,16 @@ export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-react'],
   manifestVersion: 3,
+  hooks: {
+    'entrypoints:found': (wxt, infos) => {
+      if (wxt.config.command !== 'build') return;
+      for (let i = infos.length - 1; i >= 0; i -= 1) {
+        if (infos[i]?.name === 'lab') {
+          infos.splice(i, 1);
+        }
+      }
+    },
+  },
   vite: () => ({
     define: {
       __ANEXO_OPEN_SHADOW__: JSON.stringify(openShadow),

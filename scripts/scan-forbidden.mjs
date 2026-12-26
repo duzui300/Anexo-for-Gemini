@@ -31,6 +31,19 @@ const FORBIDDEN_BUILT_PATTERNS = [
   },
 ];
 
+const FORBIDDEN_BUILT_FILE_PATTERNS = [
+  {
+    label: 'forbidden sourcemap file in production build',
+    test: (builtRel) => builtRel.toLowerCase().endsWith('.map'),
+  },
+  {
+    label: 'forbidden internal lab asset in production build',
+    test: (builtRel) =>
+      /(?:^|\/)lab\.html$/i.test(builtRel) ||
+      /^(?:chunks|assets)\/lab(?:[.-].*)?\.(?:js|css)$/i.test(builtRel),
+  },
+];
+
 const SKIP_DIRS = new Set([
   'node_modules',
   '.git',
@@ -62,6 +75,15 @@ const SCAN_FILES = ['wxt.config.ts', 'package.json'];
 
 const ALLOWED_PERMISSIONS = ['storage'];
 const ALLOWED_HOST_PERMISSIONS = ['https://gemini.google.com/*'];
+const ALLOWED_OPTIONAL_HOST_PERMISSIONS = [
+  'https://api.openai.com/*',
+  'https://api.anthropic.com/*',
+  'https://openrouter.ai/*',
+  'https://api.groq.com/*',
+  'https://*/*',
+  'http://localhost/*',
+  'http://127.0.0.1/*',
+];
 const ALLOWED_CONTENT_SCRIPT_MATCHES = ['https://gemini.google.com/*'];
 const ALLOWED_CSP_EXTENSION_PAGES = "script-src 'self'; object-src 'self'";
 
@@ -89,6 +111,10 @@ function isAbsentOrEmptyObject(value) {
       !Array.isArray(value) &&
       Object.keys(value).length === 0)
   );
+}
+
+function isAbsentOrEmptyString(value) {
+  return value === undefined || value === '';
 }
 
 async function* walk(dir, { required = false } = {}) {
@@ -131,19 +157,35 @@ export function validateManifest(manifest) {
     );
   }
 
+  if (!arraysEqual(manifest.optional_host_permissions, ALLOWED_OPTIONAL_HOST_PERMISSIONS)) {
+    findings.push(
+      `${BUILT_MANIFEST_REL}: optional_host_permissions must equal ${JSON.stringify(ALLOWED_OPTIONAL_HOST_PERMISSIONS)}, got ${JSON.stringify(manifest.optional_host_permissions)}`,
+    );
+  }
+
   if (!Array.isArray(manifest.content_scripts) || manifest.content_scripts.length === 0) {
     findings.push(
       `${BUILT_MANIFEST_REL}: content_scripts must be a non-empty array matching only ${JSON.stringify(ALLOWED_CONTENT_SCRIPT_MATCHES)}`,
     );
   } else {
     manifest.content_scripts.forEach((entry, index) => {
-      const matches =
-        typeof entry === 'object' && entry !== null && !Array.isArray(entry)
-          ? entry.matches
-          : undefined;
+      const isEntryObject = typeof entry === 'object' && entry !== null && !Array.isArray(entry);
+      const matches = isEntryObject ? entry.matches : undefined;
       if (!arraysEqual(matches, ALLOWED_CONTENT_SCRIPT_MATCHES)) {
         findings.push(
           `${BUILT_MANIFEST_REL}: content_scripts[${index}].matches must equal ${JSON.stringify(ALLOWED_CONTENT_SCRIPT_MATCHES)}, got ${JSON.stringify(matches)}`,
+        );
+      }
+
+      if (isEntryObject && entry.all_frames !== undefined && entry.all_frames !== false) {
+        findings.push(
+          `${BUILT_MANIFEST_REL}: content_scripts[${index}].all_frames must be absent or false, got ${JSON.stringify(entry.all_frames)}`,
+        );
+      }
+
+      if (isEntryObject && entry.world !== undefined && entry.world !== 'ISOLATED') {
+        findings.push(
+          `${BUILT_MANIFEST_REL}: content_scripts[${index}].world must be absent or "ISOLATED", got ${JSON.stringify(entry.world)}`,
         );
       }
     });
@@ -176,6 +218,18 @@ export function validateManifest(manifest) {
   if (!isAbsentOrEmptyObject(manifest.externally_connectable)) {
     findings.push(
       `${BUILT_MANIFEST_REL}: externally_connectable must be absent or empty, got ${JSON.stringify(manifest.externally_connectable)}`,
+    );
+  }
+
+  if (!isAbsentOrEmptyObject(manifest.sandbox)) {
+    findings.push(
+      `${BUILT_MANIFEST_REL}: sandbox must be absent or empty, got ${JSON.stringify(manifest.sandbox)}`,
+    );
+  }
+
+  if (!isAbsentOrEmptyString(manifest.devtools_page)) {
+    findings.push(
+      `${BUILT_MANIFEST_REL}: devtools_page must be absent or empty, got ${JSON.stringify(manifest.devtools_page)}`,
     );
   }
 
@@ -238,6 +292,10 @@ export async function scanForbidden(rootDir = DEFAULT_ROOT) {
       if (lower.includes(needle)) findings.push(`${rel}: contains "${needle}"`);
     }
     if (rel.startsWith(`${BUILT_OUTPUT_REL}/`)) {
+      const builtRel = rel.slice(`${BUILT_OUTPUT_REL}/`.length);
+      for (const fileRule of FORBIDDEN_BUILT_FILE_PATTERNS) {
+        if (fileRule.test(builtRel)) findings.push(`${rel}: ${fileRule.label}`);
+      }
       for (const pattern of FORBIDDEN_BUILT_PATTERNS) {
         if (pattern.regex.test(text)) findings.push(`${rel}: contains ${pattern.label}`);
       }
