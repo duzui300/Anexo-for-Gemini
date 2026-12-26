@@ -945,4 +945,142 @@ describe('jumpToMessage', () => {
       expect(modelNode.style.outline).toBe('');
     });
   });
+
+  describe('SKIP_TEXT_SELECTOR filtering in findRange and jumpToMessage', () => {
+    it('skips Classic Angular screen-reader labels and matches visible .query-text-line text', async () => {
+      document.body.innerHTML = `
+        <div class="conversation-container" id="turn-classic-sr">
+          <user-query>
+            <span class="user-query-bubble-with-background">
+              <div class="query-text">
+                <h5 class="cdk-visually-hidden screen-reader-user-query-label">You said Compare caching strategies for Gemini</h5>
+                <p class="query-text-line">Compare caching strategies for Gemini</p>
+              </div>
+            </span>
+          </user-query>
+        </div>
+      `;
+
+      const userQuery = document.querySelector<HTMLElement>('user-query')!;
+      const hiddenLabel = document.querySelector<HTMLElement>(
+        '.cdk-visually-hidden.screen-reader-user-query-label',
+      )!;
+      const visibleLine = document.querySelector<HTMLElement>('.query-text-line')!;
+      mockLayout(userQuery, { height: 80 });
+      mockLayout(hiddenLabel, { top: 100, height: 1 });
+      mockLayout(visibleLine, { top: 140, height: 28 });
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(makeRect(140, 20));
+
+      const range = findRange(userQuery, 'Compare caching strategies');
+      expect(range).not.toBeNull();
+      expect(range?.toString()).toBe('Compare caching strategies');
+      expect(visibleLine.contains(range!.startContainer)).toBe(true);
+      expect(hiddenLabel.contains(range!.startContainer)).toBe(false);
+
+      // Text that only exists inside the hidden screen-reader label must not match.
+      expect(findRange(userQuery, 'You said')).toBeNull();
+
+      const ok = await jumpToMessage({
+        messageId: 'turn-classic-sr:user',
+        index: 0,
+        total: 1,
+        preview: 'Compare caching strategies',
+        role: 'user',
+      });
+      expect(ok).toBe(true);
+      expect(visibleLine.style.outline).toContain('2px solid');
+      expect(hiddenLabel.style.outline).toBe('');
+    });
+
+    it('skips Island UI spark-thinking-steps and outlines the visible .markdown paragraph', async () => {
+      document.body.innerHTML = `
+        <declared-route-island-page>
+          <article>
+            <section data-testid="model-response" data-turn-id="turn-island-think">
+              <div data-testid="spark-thinking-steps">
+                <div class="markdown">
+                  <p id="p-thinking">Let me verify the retry backoff policy before answering.</p>
+                </div>
+              </div>
+              <div class="markdown" id="visible-answer">
+                <p id="p-answer">Use the retry backoff policy with jitter for transient errors.</p>
+              </div>
+              <div data-testid="chat-response-action-bar">
+                <button type="button">Copy</button>
+                <span>Export to Docs</span>
+              </div>
+            </section>
+          </article>
+        </declared-route-island-page>
+      `;
+
+      const response = document.querySelector<HTMLElement>('[data-testid="model-response"]')!;
+      const thinkingBlock = document.querySelector<HTMLElement>(
+        '[data-testid="spark-thinking-steps"]',
+      )!;
+      const thinkingParagraph = document.getElementById('p-thinking')!;
+      const answerParagraph = document.getElementById('p-answer')!;
+      mockLayout(response, { height: 240 });
+      mockLayout(thinkingParagraph, { top: 80, height: 24 });
+      mockLayout(answerParagraph, { top: 220, height: 28 });
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(makeRect(220, 20));
+
+      const range = findRange(response, 'retry backoff policy');
+      expect(range).not.toBeNull();
+      expect(range?.toString()).toBe('retry backoff policy');
+      expect(answerParagraph.contains(range!.startContainer)).toBe(true);
+      expect(thinkingBlock.contains(range!.startContainer)).toBe(false);
+
+      const ok = await jumpToMessage({
+        messageId: 'turn-island-think:assistant',
+        index: 0,
+        total: 1,
+        preview: 'retry backoff policy',
+        role: 'assistant',
+      });
+      expect(ok).toBe(true);
+      expect(answerParagraph.style.outline).toContain('2px solid');
+      expect(thinkingParagraph.style.outline).toBe('');
+    });
+
+    it('ignores text inside buttons, action bars, user turn actions, and collapse pills', () => {
+      document.body.innerHTML = `
+        <section id="chrome-root">
+          <button type="button"><span>Copy response</span></button>
+          <div data-testid="chat-response-action-bar">
+            <span>Export to Docs</span>
+          </div>
+          <div data-testid="user-turn-actions">
+            <span>Edit prompt</span>
+          </div>
+          <div data-testid="user-prompt-collapse-pill">
+            <span>Show more</span>
+          </div>
+          <div class="markdown">
+            <p id="p-visible">Copy response and Export to Docs in visible text.</p>
+          </div>
+        </section>
+      `;
+
+      const root = document.getElementById('chrome-root')!;
+      const visibleParagraph = document.getElementById('p-visible')!;
+
+      const copyRange = findRange(root, 'Copy response');
+      expect(copyRange).not.toBeNull();
+      expect(visibleParagraph.contains(copyRange!.startContainer)).toBe(true);
+
+      const exportRange = findRange(root, 'Export to Docs');
+      expect(exportRange).not.toBeNull();
+      expect(visibleParagraph.contains(exportRange!.startContainer)).toBe(true);
+
+      expect(findRange(root, 'Edit prompt')).toBeNull();
+      expect(findRange(root, 'Show more')).toBeNull();
+
+      // If the root itself matches SKIP_TEXT_SELECTOR, findRange returns null.
+      const actionBar = document.querySelector<HTMLElement>(
+        '[data-testid="chat-response-action-bar"]',
+      )!;
+      expect(findRange(actionBar, 'Export to Docs')).toBeNull();
+    });
+  });
 });

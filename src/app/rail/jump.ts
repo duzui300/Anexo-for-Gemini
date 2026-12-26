@@ -6,6 +6,7 @@ import {
   getMessageText,
   MESSAGE_SELECTOR,
   MODEL_MESSAGE_SELECTOR,
+  SKIP_TEXT_SELECTOR,
   USER_MESSAGE_SELECTOR,
 } from '@/gemini/selectors';
 
@@ -250,9 +251,18 @@ export function findTarget(target: JumpTarget): JumpHit | null {
 
 export function findRange(root: HTMLElement, rawNeedle: string): Range | null {
   const exactNeedle = normalize(rawNeedle);
-  if (!exactNeedle) return null;
+  if (!exactNeedle || root.matches(SKIP_TEXT_SELECTOR)) return null;
 
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node: Node): number {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        return (node as Element).matches(SKIP_TEXT_SELECTOR)
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_SKIP;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
   const nodes: Text[] = [];
   let current = walker.nextNode();
   while (current) {
