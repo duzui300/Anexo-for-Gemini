@@ -184,7 +184,7 @@ describe('jumpToMessage', () => {
       });
     });
 
-    it('honors a literal DOM container id like turn-1 instead of falling back to text matching', async () => {
+    it('honors a literal DOM container id like turn-1 and preserves preview text for range flashing', async () => {
       renderClassicTurn(
         'turn-1',
         'How should I design bookmarks that survive DOM changes?',
@@ -193,13 +193,28 @@ describe('jumpToMessage', () => {
       const userNode = document.querySelector<HTMLElement>('user-query')!;
       const modelNode = document.querySelector<HTMLElement>('model-response')!;
       const queryLine = document.querySelector<HTMLElement>('.query-text-line')!;
+      const answerParagraph = modelNode.querySelector<HTMLElement>('.markdown p')!;
       mockLayout(userNode, { height: 48 });
       mockLayout(modelNode, { height: 64 });
       mockLayout(queryLine, { height: 24 });
+      mockLayout(answerParagraph, { height: 24 });
       Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
         value: () => makeRect(120, 24),
         writable: true,
         configurable: true,
+      });
+
+      expect(
+        findTarget({
+          messageId: 'turn-1:user',
+          index: 0,
+          total: 2,
+          preview: 'How should I design bookmarks that survive DOM changes?',
+          role: 'user',
+        }),
+      ).toEqual({
+        element: userNode,
+        text: 'how should i design bookmarks that survive dom changes?',
       });
 
       const userHit = await jumpToMessage({
@@ -210,8 +225,21 @@ describe('jumpToMessage', () => {
         role: 'user',
       });
       expect(userHit).toBe(true);
-      expect(userNode.style.outline).toContain('2px solid');
-      expect(queryLine.style.outline).toBe('');
+      expect(queryLine.style.outline).toContain('2px solid');
+      expect(userNode.style.outline).toBe('');
+
+      expect(
+        findTarget({
+          messageId: 'turn-1:assistant',
+          index: 1,
+          total: 2,
+          preview: 'Anchor to stable identifiers.',
+          role: 'assistant',
+        }),
+      ).toEqual({
+        element: modelNode,
+        text: 'anchor to stable identifiers.',
+      });
 
       const assistantHit = await jumpToMessage({
         messageId: 'turn-1:assistant',
@@ -221,7 +249,8 @@ describe('jumpToMessage', () => {
         role: 'assistant',
       });
       expect(assistantHit).toBe(true);
-      expect(modelNode.style.outline).toContain('2px solid');
+      expect(answerParagraph.style.outline).toContain('2px solid');
+      expect(modelNode.style.outline).toBe('');
     });
   });
 
@@ -691,6 +720,124 @@ describe('jumpToMessage', () => {
       });
 
       expect(ok).toBe(false);
+    });
+
+    it('skips non-overflowing overflow-y: auto inner wrappers and scrolls the outer overflowing ancestor', async () => {
+      document.body.innerHTML = `
+        <div id="outer-scroller" style="overflow-y: auto">
+          <div id="inner-wrapper" style="overflow-y: auto">
+            <declared-route-island-page>
+              <article>
+                <section>
+                  <div data-test-id="model-response">
+                    <div class="markdown">
+                      <p>Paragraph inside a non-overflowing inner wrapper and overflowing outer container.</p>
+                    </div>
+                  </div>
+                </section>
+              </article>
+            </declared-route-island-page>
+          </div>
+        </div>
+      `;
+
+      const outerScroller = document.getElementById('outer-scroller')!;
+      const innerWrapper = document.getElementById('inner-wrapper')!;
+      const outerScrollTo = vi.fn();
+      const innerScrollTo = vi.fn();
+      outerScroller.scrollTop = 200;
+      mockLayout(outerScroller, {
+        clientHeight: 500,
+        scrollHeight: 2000,
+        top: 50,
+        height: 500,
+        scrollTo: outerScrollTo,
+      });
+      mockLayout(innerWrapper, {
+        clientHeight: 600,
+        scrollHeight: 600,
+        top: 50,
+        height: 600,
+        scrollTo: innerScrollTo,
+      });
+
+      const paragraph = document.querySelector<HTMLElement>('.markdown p')!;
+      mockLayout(paragraph, { top: 350, height: 24 });
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(makeRect(350, 24));
+
+      const ok = await jumpToMessage({
+        index: 0,
+        total: 1,
+        preview:
+          'Paragraph inside a non-overflowing inner wrapper and overflowing outer container.',
+        role: 'assistant',
+      });
+
+      expect(ok).toBe(true);
+      expect(innerScrollTo).not.toHaveBeenCalled();
+      // top = 200 + (350 - 50) - 500 * 0.28 = 200 + 300 - 140 = 360
+      expect(outerScrollTo).toHaveBeenCalledWith({ top: 360, behavior: 'smooth' });
+      expect(paragraph.style.outline).toContain('2px solid');
+    });
+
+    it('skips non-overflowing overflow-y: auto ancestors and falls back to document.scrollingElement', async () => {
+      document.body.innerHTML = `
+        <div id="static-wrapper" style="overflow-y: auto">
+          <declared-route-island-page>
+            <article>
+              <section>
+                <div data-test-id="model-response">
+                  <div class="markdown">
+                    <p>Paragraph under a non-overflowing wrapper with root scrolling enabled.</p>
+                  </div>
+                </div>
+              </section>
+            </article>
+          </declared-route-island-page>
+        </div>
+      `;
+
+      const staticWrapper = document.getElementById('static-wrapper')!;
+      const wrapperScrollTo = vi.fn();
+      mockLayout(staticWrapper, {
+        clientHeight: 600,
+        scrollHeight: 600,
+        top: 0,
+        height: 600,
+        scrollTo: wrapperScrollTo,
+      });
+
+      const root = document.documentElement;
+      const rootScrollTo = vi.fn();
+      root.scrollTop = 400;
+      mockLayout(root, {
+        clientHeight: 1000,
+        scrollHeight: 3000,
+        top: -400,
+        height: 3000,
+        scrollTo: rootScrollTo,
+      });
+      Object.defineProperty(document, 'scrollingElement', {
+        value: root,
+        configurable: true,
+      });
+
+      const paragraph = document.querySelector<HTMLElement>('.markdown p')!;
+      mockLayout(paragraph, { top: 200, height: 24 });
+      vi.spyOn(Range.prototype, 'getBoundingClientRect').mockReturnValue(makeRect(200, 20));
+
+      const ok = await jumpToMessage({
+        index: 0,
+        total: 1,
+        preview: 'Paragraph under a non-overflowing wrapper with root scrolling enabled.',
+        role: 'assistant',
+      });
+
+      expect(ok).toBe(true);
+      expect(wrapperScrollTo).not.toHaveBeenCalled();
+      // top = 400 + 200 - 1000 * 0.28 = 320
+      expect(rootScrollTo).toHaveBeenCalledWith({ top: 320, behavior: 'smooth' });
+      expect(paragraph.style.outline).toContain('2px solid');
     });
   });
 
@@ -1205,18 +1352,32 @@ describe('jumpToMessage', () => {
       expect(turn1AnchorP.style.outline).toContain('2px solid');
       expect(responses[0]!.style.outline).toBe('');
 
-      // Without passageAnchor, a short whole-message preview does NOT substring-match a long reply.
-      const nonAnchorHit = findTarget({
+      // Even without passageAnchor, verifying positional turn-1:assistant against
+      // a short preview resolves the node and preserves normalized anchor text.
+      const implicitAnchorHit = findTarget({
         messageId: 'turn-1:assistant',
         index: 1,
         total: 4,
         preview: 'ERR_TIMEOUT',
         role: 'assistant',
       });
-      expect(nonAnchorHit).toBeNull();
+      expect(implicitAnchorHit).toEqual({
+        element: responses[0],
+        text: 'err_timeout',
+      });
+
+      // A positional turn ID with a short preview absent from the DOM is still rejected.
+      const missingShortHit = findTarget({
+        messageId: 'turn-1:assistant',
+        index: 1,
+        total: 4,
+        preview: 'ERR_NOT_FOUND',
+        role: 'assistant',
+      });
+      expect(missingShortHit).toBeNull();
     });
 
-    it('falls back to substring matching with role and proximity disambiguation for drifted short passage anchors', async () => {
+    it('falls back to substring matching with role and proximity disambiguation for drifted short anchors even without passageAnchor', async () => {
       renderIslandTurn('Prepended prompt', 'Prepended reply without the target symbol.');
       renderIslandTurn(
         'Short user mention of useMemo',
@@ -1243,7 +1404,6 @@ describe('jumpToMessage', () => {
         total: 6,
         preview: 'useMemo',
         role: 'assistant',
-        passageAnchor: true,
       });
       expect(hit).toEqual({
         element: responses[2],
@@ -1256,7 +1416,6 @@ describe('jumpToMessage', () => {
         total: 6,
         preview: 'useMemo',
         role: 'assistant',
-        passageAnchor: true,
       });
       expect(ok).toBe(true);
       expect(paragraphs[2]!.scrollIntoView).toHaveBeenCalledWith({
@@ -1264,6 +1423,49 @@ describe('jumpToMessage', () => {
         behavior: 'smooth',
       });
       expect(paragraphs[2]!.style.outline).toContain('2px solid');
+      expect(responses[0]!.scrollIntoView).not.toHaveBeenCalled();
+
+      // When a short anchor is absent from the mounted DOM, drifted positional turn returns false.
+      const missed = await jumpToMessage({
+        messageId: 'turn-1:assistant',
+        index: 1,
+        total: 6,
+        preview: 'useImperativeHandle',
+        role: 'assistant',
+      });
+      expect(missed).toBe(false);
+      expect(responses[0]!.scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('prioritizes exact full-message match over substring match for short previews and keeps uniqueOnly strict', () => {
+      document.body.insertAdjacentHTML('beforeend', '<div data-turn-id="stable-marker"></div>');
+      renderIslandTurn('Prompt 1', 'This longer reply mentions retry backoff.');
+      renderIslandTurn('Prompt 2', 'retry');
+
+      const responses = document.querySelectorAll<HTMLElement>('[data-test-id="model-response"]');
+
+      // Without uniqueOnly, exact full-message match wins over the earlier substring match.
+      const exactFirst = findTarget({
+        index: 1,
+        total: 4,
+        preview: 'retry',
+        role: 'assistant',
+      });
+      expect(exactFirst).toEqual({
+        element: responses[1],
+        text: undefined,
+      });
+
+      // With uniqueOnly (missing stable ID while ID attributes exist in DOM),
+      // a short preview that only appears as a substring is rejected.
+      const strictMiss = findTarget({
+        messageId: 'missing-stable-id:assistant',
+        index: 1,
+        total: 4,
+        preview: 'backoff',
+        role: 'assistant',
+      });
+      expect(strictMiss).toBeNull();
     });
   });
 });

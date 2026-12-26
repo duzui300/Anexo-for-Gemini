@@ -185,13 +185,14 @@ function findByText(target: JumpTarget, uniqueOnly = false): JumpHit | null {
   }
 
   const plain = plainNeedle(preview);
-  const anchorText = passageAnchor ? normalize(preview) || undefined : undefined;
+  const normalizedPreview = normalize(preview) || undefined;
   for (const needle of needles) {
     const exact = candidates.filter((candidate) => candidate.text === needle.value);
+    const usedSubstringFallback = exact.length === 0 && needle.exact && !uniqueOnly;
     const matches =
       exact.length > 0
         ? exact
-        : needle.exact
+        : needle.exact && uniqueOnly
           ? []
           : candidates.filter((candidate) => candidate.text.includes(needle.value));
     if (uniqueOnly) {
@@ -200,7 +201,7 @@ function findByText(target: JumpTarget, uniqueOnly = false): JumpHit | null {
       if (matches.length === 1) {
         return {
           element: matches[0]!.element,
-          text: passageAnchor ? anchorText : needle.exact ? undefined : (plain ?? undefined),
+          text: passageAnchor ? normalizedPreview : needle.exact ? undefined : (plain ?? undefined),
         };
       }
       continue;
@@ -209,11 +210,12 @@ function findByText(target: JumpTarget, uniqueOnly = false): JumpHit | null {
     if (picked) {
       return {
         element: picked.element,
-        text: passageAnchor
-          ? anchorText
-          : matches.length === 1 && !needle.exact
-            ? (plain ?? undefined)
-            : undefined,
+        text:
+          passageAnchor || usedSubstringFallback
+            ? normalizedPreview
+            : matches.length === 1 && !needle.exact
+              ? (plain ?? undefined)
+              : undefined,
       };
     }
   }
@@ -260,19 +262,23 @@ export function findTarget(target: JumpTarget): JumpHit | null {
       // `turn-1`; honor exact DOM ids before falling back to preview matching.
       const byDirectId = findByDirectDomId(target.messageId);
       if (byDirectId) {
-        const text =
-          target.passageAnchor && target.preview
-            ? normalize(target.preview) || undefined
-            : undefined;
+        const text = target.preview ? normalize(target.preview) || undefined : undefined;
         return text ? { element: byDirectId, text } : { element: byDirectId };
       }
-      // For passage anchors on Island UI positional turn IDs, verify whether
-      // the positional turn still contains the anchor before falling back.
+      // For Island UI positional turn IDs with a non-empty preview, verify
+      // whether the positional turn still contains the preview before falling back.
       const preview = target.preview?.trim() ?? '';
-      if (target.passageAnchor && preview) {
+      if (preview) {
         const byPositionalId = findById(target.messageId);
-        if (byPositionalId && findRange(byPositionalId, preview)) {
-          return { element: byPositionalId, text: normalize(preview) || undefined };
+        if (byPositionalId) {
+          const cleanPreview = searchable(preview);
+          const matches =
+            Boolean(findRange(byPositionalId, preview)) ||
+            (cleanPreview.length > 0 &&
+              searchable(getMessageText(byPositionalId)).includes(cleanPreview));
+          if (matches) {
+            return { element: byPositionalId, text: normalize(preview) || undefined };
+          }
         }
       }
     }
@@ -453,7 +459,8 @@ function threadScroller(): HTMLElement | null {
         (style.overflowY === 'auto' ||
           style.overflowY === 'scroll' ||
           style.overflowY === 'overlay') &&
-        current.clientHeight > 240
+        current.clientHeight > 240 &&
+        current.scrollHeight > current.clientHeight
       ) {
         return current;
       }
