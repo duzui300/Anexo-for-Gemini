@@ -499,8 +499,8 @@ describe('post-switch deferred live scrape', () => {
 
     const earlySearch = await searchConversationPage('secret', null, { account: 'u/1' });
     expect(rememberSpy).not.toHaveBeenCalled();
-    // Outgoing row remains owned by u/0 (from cross-account cache) and is not overwritten with u/1.
-    expect(earlySearch.items.find((item) => item.id === 'prev_a')?.account).toBe('u/0');
+    // Outgoing u/0 row is excluded from u/1 search results and remains owned by u/0 in cache.
+    expect(earlySearch.items.find((item) => item.id === 'prev_a')).toBeUndefined();
     expect(await conversationCache.cachedConversationAccount('prev_a')).toBe('u/0');
 
     // Once DOM swaps to u/1's rows, search resumes and persists u/1's rows.
