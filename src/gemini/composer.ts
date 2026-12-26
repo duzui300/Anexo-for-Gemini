@@ -7,9 +7,161 @@ export interface ComposerReplacementSpan {
   expectedText: string;
 }
 
-function readEditableText(composer: HTMLElement): string {
-  const raw = (composer.innerText ?? composer.textContent ?? '').replace(/\u200b/g, '');
+const BLOCK_TAGS = new Set(['P', 'DIV', 'LI']);
+
+interface TextCharMapping {
+  node: Text;
+  offset: number;
+}
+
+interface CaretPosition {
+  node: Node;
+  offset: number;
+}
+
+interface LinearizedComposer {
+  text: string;
+  caretOffset: number | null;
+  chars: Array<TextCharMapping | null>;
+}
+
+function isPlaceholderBr(br: Element, block: Element | null): boolean {
+  if (!block) return false;
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let node = walker.nextNode();
+  while (node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if ((node as Text).data.replace(/\u200b/g, '').length > 0) {
+        return false;
+      }
+    } else if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element;
+      const tag = el.tagName.toUpperCase();
+      if (BLOCK_TAGS.has(tag)) return false;
+      if (tag === 'BR' && el !== br) return false;
+    }
+    node = walker.nextNode();
+  }
+  return true;
+}
+
+function linearizeComposerDom(
+  composer: HTMLElement,
+  caret: CaretPosition | null = null,
+): LinearizedComposer {
+  const parts: string[] = [];
+  const chars: Array<TextCharMapping | null> = [];
+  let caretOffset: number | null = null;
+  let pendingBlockBreak = false;
+  let hasInlineContent = false;
+
+  const pushNewline = () => {
+    parts.push('\n');
+    chars.push(null);
+  };
+
+  const pushChar = (ch: string, node: Text, offset: number) => {
+    parts.push(ch);
+    chars.push({ node, offset });
+  };
+
+  const walk = (node: Node, currentBlock: Element | null): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const textNode = node as Text;
+      const data = textNode.data;
+      const hasVisibleText = data.replace(/\u200b/g, '').length > 0;
+      if (hasVisibleText && pendingBlockBreak) {
+        pushNewline();
+        pendingBlockBreak = false;
+      }
+
+      const isCaretNode = caret !== null && caret.node === textNode;
+      const clampedCaretOffset = isCaretNode
+        ? Math.max(0, Math.min(caret.offset, data.length))
+        : -1;
+
+      for (let i = 0; i < data.length; i += 1) {
+        if (isCaretNode && i === clampedCaretOffset) {
+          caretOffset = chars.length;
+        }
+        const ch = data[i]!;
+        if (ch === '\u200b') continue;
+        pushChar(ch, textNode, i);
+        hasInlineContent = true;
+      }
+
+      if (isCaretNode && clampedCaretOffset === data.length) {
+        caretOffset = chars.length;
+      }
+      return;
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+
+    const el = node as Element;
+    const tag = el.tagName.toUpperCase();
+
+    if (tag === 'BR') {
+      if (caret !== null && caret.node === el) {
+        caretOffset = chars.length;
+      }
+      if (!isPlaceholderBr(el, currentBlock)) {
+        if (pendingBlockBreak) {
+          pushNewline();
+          pendingBlockBreak = false;
+        }
+        pushNewline();
+        hasInlineContent = true;
+      }
+      return;
+    }
+
+    const isBlock = el !== composer && BLOCK_TAGS.has(tag);
+    if (isBlock && (pendingBlockBreak || hasInlineContent)) {
+      pushNewline();
+      pendingBlockBreak = false;
+      hasInlineContent = false;
+    }
+
+    const isCaretNode = caret !== null && caret.node === el;
+    const children = el.childNodes;
+    const clampedCaretOffset = isCaretNode
+      ? Math.max(0, Math.min(caret.offset, children.length))
+      : -1;
+    const nextBlock = isBlock ? el : currentBlock;
+
+    for (let i = 0; i < children.length; i += 1) {
+      if (isCaretNode && i === clampedCaretOffset) {
+        caretOffset = chars.length;
+      }
+      walk(children[i]!, nextBlock);
+    }
+
+    if (isCaretNode && clampedCaretOffset === children.length) {
+      caretOffset = chars.length;
+    }
+
+    if (isBlock) {
+      pendingBlockBreak = true;
+      hasInlineContent = false;
+    }
+  };
+
+  walk(composer, null);
+
+  return {
+    text: parts.join(''),
+    caretOffset,
+    chars,
+  };
+}
+
+function normalizeEditableText(raw: string): string {
   return raw.trim().length === 0 ? '' : raw;
+}
+
+function readEditableText(composer: HTMLElement): string {
+  return normalizeEditableText(linearizeComposerDom(composer).text);
 }
 
 function focusComposer(composer: HTMLElement): void {
@@ -37,65 +189,23 @@ function selectAllIn(composer: HTMLElement): void {
 }
 
 function findDomRangeForTextSpan(
-  composer: HTMLElement,
+  model: LinearizedComposer,
   start: number,
   end: number,
   expectedSlice: string,
 ): Range | null {
-  const walker = document.createTreeWalker(composer, NodeFilter.SHOW_TEXT);
-  const textNodes: Text[] = [];
-  let node = walker.nextNode();
-  while (node) {
-    textNodes.push(node as Text);
-    node = walker.nextNode();
-  }
+  if (start < 0 || end > model.text.length || start >= end) return null;
+  if (model.text.slice(start, end) !== expectedSlice) return null;
 
-  let cursor = 0;
-  let startNode: Text | null = null;
-  let startOffset = 0;
-  let endNode: Text | null = null;
-  let endOffset = 0;
+  const startMapping = model.chars[start];
+  const endMapping = model.chars[end - 1];
+  if (!startMapping || !endMapping) return null;
 
-  for (const textNode of textNodes) {
-    const raw = textNode.data;
-    for (let i = 0; i < raw.length; i += 1) {
-      if (raw[i] === '\u200b') continue;
-      if (startNode === null && cursor === start) {
-        startNode = textNode;
-        startOffset = i;
-      }
-      cursor += 1;
-      if (endNode === null && cursor === end) {
-        endNode = textNode;
-        endOffset = i + 1;
-        break;
-      }
-    }
-    if (startNode && endNode) break;
-  }
-
-  if (startNode && endNode) {
-    const range = document.createRange();
-    range.setStart(startNode, startOffset);
-    range.setEnd(endNode, endOffset);
-    if (range.toString().replace(/\u200b/g, '') === expectedSlice) {
-      return range;
-    }
-  }
-
-  // Fallback for multi-block editors where innerText includes block newlines
-  // absent from text nodes: locate the matching trigger token near the end.
-  for (let i = textNodes.length - 1; i >= 0; i -= 1) {
-    const textNode = textNodes[i]!;
-    const idx = textNode.data.lastIndexOf(expectedSlice);
-    if (idx !== -1) {
-      const range = document.createRange();
-      range.setStart(textNode, idx);
-      range.setEnd(textNode, idx + expectedSlice.length);
-      if (range.toString().replace(/\u200b/g, '') === expectedSlice) {
-        return range;
-      }
-    }
+  const range = document.createRange();
+  range.setStart(startMapping.node, startMapping.offset);
+  range.setEnd(endMapping.node, endMapping.offset + 1);
+  if (range.toString().replace(/\u200b/g, '') === expectedSlice) {
+    return range;
   }
 
   return null;
@@ -190,27 +300,31 @@ export function detectComposerSlashTrigger(): ComposerReplacementSpan | null {
 
   if (!isEditableElement(composer)) return null;
 
-  const text = readEditableText(composer);
-  let caretOffset: number | null = null;
   const selection = window.getSelection();
-  if (
+  const caret =
     selection &&
     selection.rangeCount > 0 &&
     selection.isCollapsed &&
     selection.focusNode &&
     composer.contains(selection.focusNode)
-  ) {
-    const prefixRange = document.createRange();
-    prefixRange.selectNodeContents(composer);
-    prefixRange.setEnd(selection.focusNode, selection.focusOffset);
-    const prefixText = prefixRange.toString().replace(/\u200b/g, '');
-    if (text.startsWith(prefixText)) {
-      caretOffset = prefixText.length;
-    }
-  }
+      ? { node: selection.focusNode, offset: selection.focusOffset }
+      : null;
 
-  const match = findSlashTrigger(text, caretOffset);
+  const { text: rawText, caretOffset } = linearizeComposerDom(composer, caret);
+  const text = normalizeEditableText(rawText);
+  if (caretOffset !== null && caretOffset < 2) return null;
+  const match = findSlashTrigger(text, text.length === 0 ? null : caretOffset);
   return match ? { ...match, expectedText: text } : null;
+}
+
+function isValidReplacementSpan(currentText: string, span: ComposerReplacementSpan): boolean {
+  return (
+    currentText === span.expectedText &&
+    span.start >= 0 &&
+    span.end <= currentText.length &&
+    span.start < span.end &&
+    currentText.slice(span.start, span.end) === '//'
+  );
 }
 
 export function setComposerText(text: string): boolean {
@@ -256,28 +370,29 @@ export function insertComposerText(text: string, span?: ComposerReplacementSpan 
   const composer = getComposer();
   if (!composer) return false;
 
-  const currentText = getComposerText();
-  const isValidSpan =
-    span.start >= 0 &&
-    span.end <= currentText.length &&
-    span.start < span.end &&
-    currentText.slice(span.start, span.end) === '//';
-
-  if (!isValidSpan) {
-    return setComposerText(text);
-  }
-
-  const nextFullText = currentText.slice(0, span.start) + text + currentText.slice(span.end);
-
-  focusComposer(composer);
-
   if (composer instanceof HTMLTextAreaElement) {
+    const currentText = composer.value;
+    if (!isValidReplacementSpan(currentText, span)) {
+      return setComposerText(text);
+    }
+
+    const nextFullText = currentText.slice(0, span.start) + text + currentText.slice(span.end);
+    focusComposer(composer);
     writeTextareaValue(composer, nextFullText, span.start + text.length);
     return true;
   }
 
   if (isEditableElement(composer)) {
-    const domRange = findDomRangeForTextSpan(composer, span.start, span.end, '//');
+    const model = linearizeComposerDom(composer);
+    const currentText = normalizeEditableText(model.text);
+    if (!isValidReplacementSpan(currentText, span)) {
+      return setComposerText(text);
+    }
+
+    const nextFullText = currentText.slice(0, span.start) + text + currentText.slice(span.end);
+    focusComposer(composer);
+
+    const domRange = findDomRangeForTextSpan(model, span.start, span.end, '//');
     if (domRange && selectRangeIn(composer, domRange)) {
       const inserted =
         typeof document.execCommand === 'function' &&
