@@ -510,4 +510,154 @@ describe('listConversationPage live paging, timeouts, and confirmed exhaustion',
     expect(onComplete).not.toHaveBeenCalled();
     expect((await cachedConversationSummaries('u/0')).map((item) => item.id)).toContain('cached_1');
   });
+
+  it('resumes after the nearest surviving fallback anchor when a live cursor vanishes', async () => {
+    vi.useFakeTimers();
+    const { list, scroller } = renderExpandedHistoryWithScroller([
+      { id: 'live_1', title: 'Live 1' },
+      { id: 'live_2', title: 'Live 2' },
+      // live_3 (the cursor) vanished before local cache removal ran.
+      { id: 'live_4', title: 'Live 4' },
+    ]);
+    scroller.addEventListener(
+      'scroll',
+      () => {
+        list.insertAdjacentHTML('beforeend', rowHtml('live_5', 'Live 5'));
+      },
+      { once: true },
+    );
+
+    const pending = listConversationPage({
+      cursor: 'live_3',
+      fallbackAnchors: ['live_1', 'live_2'],
+      limit: 40,
+      account: 'u/0',
+    });
+    await vi.advanceTimersByTimeAsync(150);
+    const page = await pending;
+
+    expect(page.status).toBe('ok');
+    expect(page.items.map((item) => item.id)).toEqual(['live_4', 'live_5']);
+    expect(page.cursor).toBe('live_5');
+    expect(page.liveItemCount).toBe(2);
+  });
+
+  it('resumes after the nearest surviving fallback anchor when a cache cursor vanishes', async () => {
+    mockState.store[CACHE_KEY] = {
+      c1: { id: 'c1', title: 'Cached 1', lastSeen: 5000, account: 'u/0' },
+      c2: { id: 'c2', title: 'Cached 2', lastSeen: 4000, account: 'u/0' },
+      // c3 vanished from cache.
+      c4: { id: 'c4', title: 'Cached 4', lastSeen: 2000, account: 'u/0' },
+      c5: { id: 'c5', title: 'Cached 5', lastSeen: 1000, account: 'u/0' },
+    };
+
+    const page = await listConversationPage({
+      cursor: 'cache:c3',
+      fallbackAnchors: ['c1', 'c2'],
+      limit: 2,
+      account: 'u/0',
+    });
+
+    expect(page.items.map((item) => item.id)).toEqual(['c4', 'c5']);
+    expect(page.cursor).toBeNull();
+    expect(page.status).toBe('exhausted');
+    expect(page.liveItemCount).toBe(0);
+  });
+
+  it('resumes from index 0 when a vanished live or cache cursor has no surviving fallback anchors', async () => {
+    vi.useFakeTimers();
+    const { list, scroller } = renderExpandedHistoryWithScroller([
+      { id: 'live_a', title: 'Live A' },
+      { id: 'live_b', title: 'Live B' },
+    ]);
+    scroller.addEventListener(
+      'scroll',
+      () => {
+        list.insertAdjacentHTML('beforeend', rowHtml('live_c', 'Live C'));
+      },
+      { once: true },
+    );
+
+    const livePending = listConversationPage({
+      cursor: 'vanished_live',
+      fallbackAnchors: ['also_vanished'],
+      limit: 2,
+      account: 'u/0',
+    });
+    await vi.advanceTimersByTimeAsync(150);
+    const livePage = await livePending;
+
+    expect(livePage.status).toBe('ok');
+    expect(livePage.items.map((item) => item.id)).toEqual(['live_a', 'live_b']);
+    expect(livePage.cursor).toBe('live_b');
+    expect(livePage.liveItemCount).toBe(2);
+
+    // Cache phase with no surviving anchors also resumes from index 0.
+    document.body.innerHTML = '';
+    await clearConversationCache();
+    mockState.store[CACHE_KEY] = {
+      cache_a: { id: 'cache_a', title: 'Cache A', lastSeen: 3000, account: 'u/0' },
+      cache_b: { id: 'cache_b', title: 'Cache B', lastSeen: 2000, account: 'u/0' },
+      cache_c: { id: 'cache_c', title: 'Cache C', lastSeen: 1000, account: 'u/0' },
+    };
+
+    const cachePage = await listConversationPage({
+      cursor: 'cache:vanished_cache',
+      fallbackAnchors: ['also_vanished'],
+      limit: 2,
+      account: 'u/0',
+    });
+
+    expect(cachePage.status).toBe('ok');
+    expect(cachePage.items.map((item) => item.id)).toEqual(['cache_a', 'cache_b']);
+    expect(cachePage.cursor).toBe('cache:cache_b');
+    expect(cachePage.liveItemCount).toBe(0);
+  });
+
+  it('never echoes a dead cursor when liveItems is empty after olderResult === grew', async () => {
+    vi.useFakeTimers();
+    const { list, scroller } = renderExpandedHistoryWithScroller([
+      { id: 'live_1', title: 'Live 1' },
+      { id: 'live_2', title: 'Live 2' },
+    ]);
+    // Growth prepends a row above the surviving anchor live_2, so start === hydratedLive.length
+    // and liveItems is empty while olderResult === 'grew'.
+    scroller.addEventListener(
+      'scroll',
+      () => {
+        list.insertAdjacentHTML('afterbegin', rowHtml('live_0', 'Live 0'));
+      },
+      { once: true },
+    );
+
+    const pending = listConversationPage({
+      cursor: 'vanished_live_3',
+      fallbackAnchors: ['live_1', 'live_2'],
+      limit: 40,
+      account: 'u/0',
+    });
+    await vi.advanceTimersByTimeAsync(150);
+    const page = await pending;
+
+    expect(page.status).toBe('ok');
+    expect(page.items).toEqual([]);
+    expect(page.cursor).toBe('live_2');
+    expect(page.cursor).not.toBe('vanished_live_3');
+  });
+
+  it('records liveItemCount on mixed transition pages separating live and cached-only rows', async () => {
+    mockState.store[CACHE_KEY] = {
+      live_1: { id: 'live_1', title: 'Live 1', lastSeen: 4000, account: 'u/0' },
+      cached_1: { id: 'cached_1', title: 'Cached 1', lastSeen: 3000, account: 'u/0' },
+      cached_2: { id: 'cached_2', title: 'Cached 2', lastSeen: 2000, account: 'u/0' },
+    };
+    // Render live row without bard-sidenav so live rows finish immediately and transition to cache.
+    document.body.innerHTML = `<div class="chat-history">${rowHtml('live_1', 'Live 1')}</div>`;
+
+    const page = await listConversationPage({ limit: 2, account: 'u/0' });
+
+    expect(page.items.map((item) => item.id)).toEqual(['live_1', 'cached_1']);
+    expect(page.liveItemCount).toBe(1);
+    expect(page.cursor).toBe('cache:cached_1');
+  });
 });

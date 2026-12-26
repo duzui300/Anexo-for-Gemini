@@ -24,6 +24,61 @@ import type { ConversationDetail, ConversationSummary } from '@/types/conversati
 import { conversationKeys } from './query-keys';
 
 const PAGE_SIZE = 40;
+const MAX_FALLBACK_ANCHORS = PAGE_SIZE * 2;
+const CACHE_CURSOR_PREFIX = 'cache:';
+
+export interface ConversationIndexPageParam {
+  cursor: string | null;
+  fallbackAnchors?: readonly string[];
+}
+
+export type ConversationIndexParam = string | ConversationIndexPageParam | null;
+
+type PaginationPhase = 'live' | 'cache';
+
+function isCacheCursor(cursor: string | null | undefined): boolean {
+  return typeof cursor === 'string' && cursor.startsWith(CACHE_CURSOR_PREFIX);
+}
+
+function pageLiveItemCount(page: ConversationPage, previousPageWasCache: boolean): number {
+  if (typeof page.liveItemCount === 'number') {
+    return Math.max(0, Math.min(page.liveItemCount, page.items.length));
+  }
+  if (isCacheCursor(page.cursor) || previousPageWasCache) return 0;
+  return page.items.length;
+}
+
+function phaseItemsForPage(
+  page: ConversationPage,
+  liveCount: number,
+  phase: PaginationPhase,
+): readonly ConversationSummary[] {
+  return phase === 'live' ? page.items.slice(0, liveCount) : page.items.slice(liveCount);
+}
+
+function collectFallbackAnchors(allPages: readonly ConversationPage[], cursor: string): string[] {
+  const phase: PaginationPhase = isCacheCursor(cursor) ? 'cache' : 'live';
+  const activeAfterId =
+    phase === 'cache' ? cursor.slice(CACHE_CURSOR_PREFIX.length) || null : cursor;
+  const seen = new Set<string>();
+  const anchors: string[] = [];
+  let previousPageWasCache = false;
+
+  for (const page of allPages) {
+    const liveCount = pageLiveItemCount(page, previousPageWasCache);
+    for (const item of phaseItemsForPage(page, liveCount, phase)) {
+      if (item.id === activeAfterId || seen.has(item.id)) continue;
+      seen.add(item.id);
+      anchors.push(item.id);
+    }
+    previousPageWasCache =
+      previousPageWasCache || isCacheCursor(page.cursor) || liveCount < page.items.length;
+  }
+
+  return anchors.length > MAX_FALLBACK_ANCHORS
+    ? anchors.slice(anchors.length - MAX_FALLBACK_ANCHORS)
+    : anchors;
+}
 
 export function lastConversationPageStatus(
   data: InfiniteData<ConversationPage> | undefined,
@@ -40,12 +95,38 @@ export function isPaginationPausedStatus(
 export function conversationIndexQueryOptions(account: string) {
   return {
     queryKey: conversationKeys.indexFor(account),
-    queryFn: ({ pageParam, signal }: { pageParam: string | null; signal?: AbortSignal }) =>
-      listConversationPage({ cursor: pageParam, limit: PAGE_SIZE, account, signal }),
-    initialPageParam: null as string | null,
+    queryFn: ({
+      pageParam,
+      signal,
+    }: {
+      pageParam: ConversationIndexParam;
+      signal?: AbortSignal;
+    }) => {
+      const cursor = typeof pageParam === 'string' ? pageParam : (pageParam?.cursor ?? null);
+      const fallbackAnchors =
+        typeof pageParam === 'object' && pageParam !== null ? pageParam.fallbackAnchors : undefined;
+      return listConversationPage({
+        cursor,
+        fallbackAnchors,
+        limit: PAGE_SIZE,
+        account,
+        signal,
+      });
+    },
+    initialPageParam: null as ConversationIndexParam,
     // The adapter returns the id of the last item it handed out; the next page
-    // starts after it. Ids survive Gemini re-ordering or growing its list.
-    getNextPageParam: (lastPage: ConversationPage) => lastPage.cursor ?? undefined,
+    // starts after it. Recent same-phase fallback anchors let the adapter recover
+    // if the boundary id vanished in Gemini before local removal reconciled it.
+    getNextPageParam: (
+      lastPage: ConversationPage,
+      allPages: ConversationPage[],
+    ): ConversationIndexParam | undefined => {
+      if (!lastPage.cursor) return undefined;
+      const fallbackAnchors = collectFallbackAnchors(allPages, lastPage.cursor);
+      return fallbackAnchors.length > 0
+        ? { cursor: lastPage.cursor, fallbackAnchors }
+        : lastPage.cursor;
+    },
   };
 }
 
@@ -122,6 +203,20 @@ export function conversationItems(
   return result;
 }
 
+function lastSurvivingPhaseItemId(
+  pages: readonly ConversationPage[],
+  liveCounts: readonly number[],
+  upToIndex: number,
+  phase: PaginationPhase,
+): string | null {
+  for (let i = upToIndex; i >= 0; i -= 1) {
+    const items = phaseItemsForPage(pages[i]!, liveCounts[i]!, phase);
+    const last = items[items.length - 1];
+    if (last) return last.id;
+  }
+  return null;
+}
+
 function patchPages(
   data: InfiniteData<ConversationPage> | undefined,
   id: string,
@@ -130,27 +225,23 @@ function patchPages(
   if (!data) return data;
 
   const remove = patch.isArchived === true || patch.isVisible === false;
+  if (remove) return removeFromPages(data, id);
+
   return {
     ...data,
-    pages: data.pages.map((page) => {
-      const found = remove && page.items.some((item) => item.id === id);
-      return {
-        ...page,
-        items: remove
-          ? page.items.filter((item) => item.id !== id)
-          : page.items.map((item) =>
-              item.id === id
-                ? {
-                    ...item,
-                    ...(patch.title !== undefined ? { title: patch.title } : {}),
-                    ...(patch.isStarred !== undefined ? { isStarred: patch.isStarred } : {}),
-                    ...(patch.gizmoId !== undefined ? { gizmoId: patch.gizmoId } : {}),
-                  }
-                : item,
-            ),
-        total: found && page.total !== null ? Math.max(0, page.total - 1) : page.total,
-      };
-    }),
+    pages: data.pages.map((page) => ({
+      ...page,
+      items: page.items.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              ...(patch.title !== undefined ? { title: patch.title } : {}),
+              ...(patch.isStarred !== undefined ? { isStarred: patch.isStarred } : {}),
+              ...(patch.gizmoId !== undefined ? { gizmoId: patch.gizmoId } : {}),
+            }
+          : item,
+      ),
+    })),
   };
 }
 
@@ -159,16 +250,56 @@ function removeFromPages(
   id: string,
 ): InfiniteData<ConversationPage> | undefined {
   if (!data) return data;
+
+  const cacheTarget = `${CACHE_CURSOR_PREFIX}${id}`;
+  const nextPages: ConversationPage[] = [];
+  const nextLiveCounts: number[] = [];
+  let previousPageWasCache = false;
+
+  for (let i = 0; i < data.pages.length; i += 1) {
+    const page = data.pages[i]!;
+    const liveCount = pageLiveItemCount(page, previousPageWasCache);
+    let found = false;
+    let removedLiveCount = 0;
+    const nextItems: ConversationSummary[] = [];
+
+    for (let j = 0; j < page.items.length; j += 1) {
+      const item = page.items[j]!;
+      if (item.id === id) {
+        found = true;
+        if (j < liveCount) removedLiveCount += 1;
+        continue;
+      }
+      nextItems.push(item);
+    }
+
+    const nextLiveCount = liveCount - removedLiveCount;
+    const updatedPage: ConversationPage = {
+      ...page,
+      items: nextItems,
+      total: found && page.total !== null ? Math.max(0, page.total - 1) : page.total,
+      ...(typeof page.liveItemCount === 'number' ? { liveItemCount: nextLiveCount } : {}),
+    };
+
+    nextPages.push(updatedPage);
+    nextLiveCounts.push(nextLiveCount);
+
+    if (page.cursor === id) {
+      updatedPage.cursor = lastSurvivingPhaseItemId(nextPages, nextLiveCounts, i, 'live');
+    } else if (page.cursor === cacheTarget) {
+      const survivingCacheId = lastSurvivingPhaseItemId(nextPages, nextLiveCounts, i, 'cache');
+      updatedPage.cursor = survivingCacheId
+        ? `${CACHE_CURSOR_PREFIX}${survivingCacheId}`
+        : CACHE_CURSOR_PREFIX;
+    }
+
+    previousPageWasCache =
+      previousPageWasCache || isCacheCursor(page.cursor) || liveCount < page.items.length;
+  }
+
   return {
     ...data,
-    pages: data.pages.map((page) => {
-      const found = page.items.some((item) => item.id === id);
-      return {
-        ...page,
-        items: page.items.filter((item) => item.id !== id),
-        total: found && page.total !== null ? Math.max(0, page.total - 1) : page.total,
-      };
-    }),
+    pages: nextPages,
   };
 }
 
