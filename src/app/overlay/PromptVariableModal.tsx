@@ -26,7 +26,7 @@ function PromptVariableModalInner({
   });
   const [notice, setNotice] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const firstInputRef = useRef<HTMLInputElement>(null);
+  const firstInputRef = useRef<HTMLTextAreaElement>(null);
 
   const focusLayer = useDialogFocus(dialogRef, onClose, firstInputRef);
 
@@ -95,9 +95,10 @@ function PromptVariableModalInner({
             {variables.map((variable, index) => (
               <label key={variable.name} className="ax-field">
                 <span>{variable.name}</span>
-                <input
+                <textarea
                   ref={index === 0 ? firstInputRef : undefined}
-                  className="ax-input"
+                  className="ax-input ax-var-modal__textarea"
+                  rows={2}
                   value={values[variable.name] ?? ''}
                   placeholder={
                     variable.defaultValue ||
@@ -109,13 +110,6 @@ function PromptVariableModalInner({
                       [variable.name]: event.target.value,
                     }))
                   }
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing) return;
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      submit();
-                    }
-                  }}
                 />
               </label>
             ))}

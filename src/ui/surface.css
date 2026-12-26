@@ -1887,6 +1887,15 @@ textarea.ax-input {
   gap: 10px;
 }
 
+.ax-var-modal__textarea {
+  min-height: 56px;
+  max-height: 180px;
+  overflow-y: auto;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.45;
+}
+
 .ax-var-modal__preview-block {
   display: flex;
   flex-direction: column;

@@ -276,8 +276,7 @@ export const en = {
   'prompts.tabPrompts': 'Prompts',
   'prompts.tabPacks': 'Packs',
   'prompts.variablesTitle': 'Fill prompt variables',
-  'prompts.variablesHint':
-    'Tab moves between fields · Enter or Ctrl/Cmd+Enter inserts · Esc cancels',
+  'prompts.variablesHint': 'Tab moves between fields · Ctrl/Cmd+Enter inserts · Esc cancels',
   'prompts.variablesPreview': 'Preview',
   'prompts.variablesPlaceholder': 'Enter {name}…',
   'prompts.packsInstalled': 'Installed packs',

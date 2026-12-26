@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CommandPalette } from '@/app/overlay/CommandPalette';
 import { ComposerTools } from '@/app/overlay/ComposerTools';
@@ -135,7 +136,7 @@ beforeEach(() => {
 });
 
 describe('variable fill modal across all insertion surfaces', () => {
-  it('opens modal from PromptPalette, substitutes variables with defaults, and inserts on Enter', () => {
+  it('opens modal from PromptPalette, keeps modal open on plain Enter, and inserts via Insert button', () => {
     renderComposer('');
     useUiStore.setState({ promptPaletteOpen: true });
 
@@ -148,12 +149,14 @@ describe('variable fill modal across all insertion surfaces', () => {
 
     fireEvent.click(screen.getByRole('option', { name: /Topic Review/i }));
 
-    // Modal opens with inputs for topic (empty) and tone (default: concise).
+    // Modal opens with textareas for topic (empty) and tone (default: concise).
     const dialog = screen.getByRole('dialog', { name: 'Fill prompt variables' });
     expect(dialog).toBeInTheDocument();
 
     const topicInput = screen.getByLabelText('topic');
     const toneInput = screen.getByLabelText('tone');
+    expect(topicInput.tagName).toBe('TEXTAREA');
+    expect(toneInput.tagName).toBe('TEXTAREA');
     expect(document.activeElement).toBe(topicInput);
     expect(toneInput).toHaveValue('concise');
 
@@ -164,10 +167,50 @@ describe('variable fill modal across all insertion surfaces', () => {
 
     fireEvent.keyDown(topicInput, { key: 'Enter' });
 
+    expect(screen.getByRole('dialog', { name: 'Fill prompt variables' })).toBeInTheDocument();
+    expect(getComposerText()).toBe('');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Insert' }));
+
     expect(screen.queryByRole('dialog', { name: 'Fill prompt variables' })).toBeNull();
     expect(getComposerText()).toBe(
       'Explain WebSockets in a concise way. Repeat WebSockets key takeaways.',
     );
+  });
+
+  it('preserves pasted multiline text in both preview and inserted composer text', async () => {
+    const user = userEvent.setup();
+    const composer = renderComposer('');
+    useUiStore.setState({ promptPaletteOpen: true });
+
+    render(
+      <>
+        <PromptPalette />
+        <PromptVariableModal />
+      </>,
+    );
+
+    fireEvent.click(screen.getByRole('option', { name: /Topic Review/i }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Fill prompt variables' });
+    const topicInput = screen.getByLabelText('topic');
+    const multilineValue = 'const a = 1;\nconst b = 2;\nreturn a + b;';
+
+    await user.click(topicInput);
+    await user.paste(multilineValue);
+
+    expect(topicInput).toHaveValue(multilineValue);
+
+    const expectedResolved = `Explain ${multilineValue} in a concise way. Repeat ${multilineValue} key takeaways.`;
+    const preview = dialog.querySelector('.ax-var-modal__preview');
+    expect(preview).not.toBeNull();
+    expect(preview!.textContent).toBe(expectedResolved);
+
+    fireEvent.keyDown(topicInput, { key: 'Enter', ctrlKey: true });
+
+    expect(screen.queryByRole('dialog', { name: 'Fill prompt variables' })).toBeNull();
+    const composerLines = Array.from(composer.querySelectorAll('p')).map((p) => p.textContent);
+    expect(composerLines.join('\n')).toBe(expectedResolved);
   });
 
   it('bypasses modal for plain prompts and inserts directly from PromptLibrary', () => {
