@@ -7,6 +7,7 @@ import { t } from '@/i18n';
 import { useDbStore } from '@/stores/db-store';
 import { useUiStore } from '@/stores/ui-store';
 import { useFocusLayer } from '@/ui/use-dialog-focus';
+import { dispatchTrustedKeyDown, dispatchTrustedPointerDown } from './helpers';
 
 const mocks = vi.hoisted(() => ({
   locationListeners: new Set<() => void>(),
@@ -319,7 +320,7 @@ describe('SidebarApp', () => {
     expect(useUiStore.getState().organizerOpen).toBe(true);
 
     // Non-left pointerdown outside does not close
-    fireEvent.pointerDown(document.body, { button: 2 });
+    dispatchTrustedPointerDown(document.body, { button: 2 });
     expect(useUiStore.getState().organizerOpen).toBe(true);
 
     // Portaled .ax-conv-menu click does not close drawer
@@ -328,7 +329,7 @@ describe('SidebarApp', () => {
     const convMenuItem = document.createElement('button');
     convMenu.appendChild(convMenuItem);
     document.body.appendChild(convMenu);
-    fireEvent.pointerDown(convMenuItem, { button: 0 });
+    dispatchTrustedPointerDown(convMenuItem, { button: 0 });
     expect(useUiStore.getState().organizerOpen).toBe(true);
 
     // Portaled .ax-folder-menu click does not close drawer
@@ -337,13 +338,17 @@ describe('SidebarApp', () => {
     const folderMenuItem = document.createElement('button');
     folderMenu.appendChild(folderMenuItem);
     document.body.appendChild(folderMenu);
-    fireEvent.pointerDown(folderMenuItem, { button: 0 });
+    dispatchTrustedPointerDown(folderMenuItem, { button: 0 });
     expect(useUiStore.getState().organizerOpen).toBe(true);
 
-    // Left pointerdown outside closes drawer
+    // Untrusted synthetic left pointerdown outside does not close drawer
     const outside = document.createElement('div');
     document.body.appendChild(outside);
     fireEvent.pointerDown(outside, { button: 0 });
+    expect(useUiStore.getState().organizerOpen).toBe(true);
+
+    // Trusted left pointerdown outside closes drawer
+    dispatchTrustedPointerDown(outside, { button: 0 });
     expect(useUiStore.getState().organizerOpen).toBe(false);
 
     // Reopen drawer and stack a modal on top; Escape should close only the modal first.
@@ -355,11 +360,11 @@ describe('SidebarApp', () => {
       </>,
     );
 
-    fireEvent.keyDown(document, { key: 'Escape' });
+    dispatchTrustedKeyDown(document, { key: 'Escape' });
     expect(onModalClose).toHaveBeenCalledTimes(1);
     expect(useUiStore.getState().organizerOpen).toBe(true);
 
-    // Once the modal closes, Escape closes the drawer.
+    // Once the modal closes, untrusted Escape is ignored and trusted Escape closes the drawer.
     rerender(
       <>
         <SidebarApp host={host} />
@@ -367,6 +372,9 @@ describe('SidebarApp', () => {
       </>,
     );
     fireEvent.keyDown(document, { key: 'Escape' });
+    expect(useUiStore.getState().organizerOpen).toBe(true);
+
+    dispatchTrustedKeyDown(document, { key: 'Escape' });
     expect(useUiStore.getState().organizerOpen).toBe(false);
   });
 

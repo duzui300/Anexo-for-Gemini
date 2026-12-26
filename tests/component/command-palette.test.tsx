@@ -5,6 +5,7 @@ import type { ConversationSummary } from '@/types/conversation';
 import { useToastStore } from '@/stores/toast-store';
 import { useUiStore } from '@/stores/ui-store';
 import {
+  dispatchTrustedKeyDown,
   makeConversationSummary,
   makeFolder,
   makePrompt,
@@ -136,20 +137,17 @@ describe('CommandPaletteShortcut', () => {
   it('opens the command palette on Ctrl+Shift+K and Cmd+Shift+K and ignores repeat or other keys', () => {
     render(<CommandPaletteShortcut />);
 
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true, shiftKey: true, repeat: true });
+    dispatchTrustedKeyDown(window, { key: 'k', ctrlKey: true, shiftKey: true, repeat: true });
     expect(useUiStore.getState().paletteOpen).toBe(false);
 
-    fireEvent.keyDown(window, { key: 'p', ctrlKey: true, shiftKey: true });
+    dispatchTrustedKeyDown(window, { key: 'p', ctrlKey: true, shiftKey: true });
     expect(useUiStore.getState().paletteOpen).toBe(false);
 
-    const ctrlEvent = new KeyboardEvent('keydown', {
+    const ctrlEvent = dispatchTrustedKeyDown(window, {
       key: 'K',
       ctrlKey: true,
       shiftKey: true,
       cancelable: true,
-    });
-    act(() => {
-      window.dispatchEvent(ctrlEvent);
     });
     expect(ctrlEvent.defaultPrevented).toBe(true);
     expect(useUiStore.getState().paletteOpen).toBe(true);
@@ -158,17 +156,31 @@ describe('CommandPaletteShortcut', () => {
       useUiStore.getState().closePalette();
     });
 
-    const metaEvent = new KeyboardEvent('keydown', {
+    const metaEvent = dispatchTrustedKeyDown(window, {
       key: 'k',
       metaKey: true,
       shiftKey: true,
       cancelable: true,
     });
-    act(() => {
-      window.dispatchEvent(metaEvent);
-    });
     expect(metaEvent.defaultPrevented).toBe(true);
     expect(useUiStore.getState().paletteOpen).toBe(true);
+  });
+
+  it('rejects untrusted synthetic Ctrl/Cmd+Shift+K events without preventing default', () => {
+    render(<CommandPaletteShortcut />);
+
+    const untrustedEvent = new KeyboardEvent('keydown', {
+      key: 'k',
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(untrustedEvent);
+    });
+
+    expect(untrustedEvent.defaultPrevented).toBe(false);
+    expect(useUiStore.getState().paletteOpen).toBe(false);
   });
 });
 
@@ -197,11 +209,11 @@ describe('CommandPalette', () => {
 
     // Tab stays trapped inside the palette dialog (input is the sole tabbable control).
     input.focus();
-    fireEvent.keyDown(window, { key: 'Tab' });
+    dispatchTrustedKeyDown(window, { key: 'Tab' });
     expect(document.activeElement).toBe(input);
 
     // Escape closes palette.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(useUiStore.getState().paletteOpen).toBe(false);
 
     // Backdrop mousedown closes palette.

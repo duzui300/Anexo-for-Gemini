@@ -9,6 +9,7 @@ import { useUiStore } from '@/stores/ui-store';
 import { getSurfaceShadowRoot } from '@/app/surface-host';
 import { AnexoMark, SessionLauncherMark } from '@/ui/AnexoMark';
 import { formatShortcut } from '@/ui/shortcuts';
+import { isTrustedUserEvent } from '@/ui/trusted-events';
 import { getFocusableElements, hasActiveModalLayer, useFocusLayer } from '@/ui/use-dialog-focus';
 import { SidebarBody } from './SidebarBody';
 import { takePendingFolderAssignment } from './pending-folder';
@@ -196,6 +197,7 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
     };
 
     const onShadowPointerDown = (event: Event) => {
+      if (!isTrustedUserEvent(event)) return;
       const pointer = event as PointerEvent;
       if (pointer.button !== 0) return;
       if (hasActiveModalLayer()) return;
@@ -204,6 +206,7 @@ export function SidebarApp({ host }: { host: HTMLElement }) {
     };
 
     const onDocumentPointerDown = (event: PointerEvent) => {
+      if (!isTrustedUserEvent(event)) return;
       if (event.button !== 0) return;
       if (hasActiveModalLayer()) return;
       const path = event.composedPath();

@@ -13,7 +13,15 @@ function settingsError(code: string | undefined): boolean {
   return code === 'not_configured' || code === 'host_permission_required';
 }
 
-function OptimizerDialogInner({ initial, onClose }: { initial: string; onClose: () => void }) {
+function OptimizerDialogInner({
+  initial,
+  autoRun,
+  onClose,
+}: {
+  initial: string;
+  autoRun: boolean;
+  onClose: () => void;
+}) {
   const stream = useAiStream();
   const [input, setInput] = useState(initial.trim() || getComposerText().trim());
   const [preparing, setPreparing] = useState(false);
@@ -58,12 +66,12 @@ function OptimizerDialogInner({ initial, onClose }: { initial: string; onClose: 
 
   const started = useRef(false);
   useEffect(() => {
-    if (started.current) return;
+    if (!autoRun || started.current) return;
     started.current = true;
     void run(input);
-    // The dialog opens once per click; subsequent runs are explicit.
+    // The dialog auto-runs only when opened from a trusted user action; subsequent runs are explicit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [autoRun]);
 
   const busy = preparing || stream.status === 'streaming';
   const display = busy
@@ -181,8 +189,9 @@ function OptimizerDialogInner({ initial, onClose }: { initial: string; onClose: 
 export function OptimizerDialog() {
   const open = useUiStore((state) => state.optimizerOpen);
   const initial = useUiStore((state) => state.optimizerInput);
+  const autoRun = useUiStore((state) => state.optimizerAutoRun);
   const close = useUiStore((state) => state.closeOptimizer);
 
   if (!open) return null;
-  return <OptimizerDialogInner key={initial} initial={initial} onClose={close} />;
+  return <OptimizerDialogInner key={initial} initial={initial} autoRun={autoRun} onClose={close} />;
 }

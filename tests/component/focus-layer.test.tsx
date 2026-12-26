@@ -22,6 +22,7 @@ import {
   useDialogFocus,
   useFocusLayer,
 } from '@/ui/use-dialog-focus';
+import { dispatchTrustedKeyDown, dispatchTrustedPointerDown } from './helpers';
 
 const mocks = vi.hoisted(() => ({
   composerEl: null as HTMLElement | null,
@@ -241,22 +242,28 @@ describe('shared focus-layer manager', () => {
     const topLast = screen.getByRole('button', { name: 'Top last' });
     expect(document.activeElement).toBe(topFirst);
 
-    // Shift+Tab wraps from first to last inside the top dialog.
+    // Untrusted synthetic Tab and Escape events are ignored.
     fireEvent.keyDown(topFirst, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(topFirst);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: 'Top dialog' })).toBeInTheDocument();
+
+    // Shift+Tab wraps from first to last inside the top dialog.
+    dispatchTrustedKeyDown(topFirst, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(topLast);
 
     // Tab wraps from last to first inside the top dialog.
-    fireEvent.keyDown(topLast, { key: 'Tab' });
+    dispatchTrustedKeyDown(topLast, { key: 'Tab' });
     expect(document.activeElement).toBe(topFirst);
 
     // First Escape closes only the top dialog and restores focus to Base action.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Top dialog' })).toBeNull();
     expect(screen.getByRole('dialog', { name: 'Base dialog' })).toBeInTheDocument();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Base action' }));
 
     // Second Escape closes the base dialog and restores focus to opener.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Base dialog' })).toBeNull();
     expect(document.activeElement).toBe(opener);
 
@@ -290,11 +297,11 @@ describe('shared focus-layer manager', () => {
     render(<PopoverDialog />);
     expect(screen.getByRole('menu')).toBeInTheDocument();
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -348,7 +355,7 @@ describe('shared focus-layer manager', () => {
 
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close modal' }));
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fallback launcher' }));
   });
 
@@ -381,7 +388,7 @@ describe('shared focus-layer manager', () => {
     render(<ShadowDialog />);
     expect(getDeepActiveElement()).toBe(screen.getByLabelText('Modal input'));
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(getDeepActiveElement()).toBe(shadowOpener);
 
     host.remove();
@@ -403,12 +410,15 @@ describe('organizer drawer and stacked overlay integration', () => {
     expect(drawer.contains(document.activeElement)).toBe(true);
 
     // Tab is NOT trapped inside the non-modal drawer.
-    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    window.dispatchEvent(tabEvent);
+    const tabEvent = dispatchTrustedKeyDown(window, {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
+    });
     expect(tabEvent.defaultPrevented).toBe(false);
 
     // Escape closes the drawer and restores focus to launcherRef.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(document.activeElement).toBe(launcher);
 
     // Opening via organizerRequest moves focus into the drawer; Close button restores launcherRef.
@@ -456,7 +466,7 @@ describe('organizer drawer and stacked overlay integration', () => {
     );
 
     // Pressing Escape closes CommandPalette and returns focus to launcherRef instead of inert header button.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(useUiStore.getState().paletteOpen).toBe(false);
     expect(document.activeElement).toBe(launcher);
 
@@ -527,13 +537,16 @@ describe('organizer drawer and stacked overlay integration', () => {
     expect(document.activeElement).toBe(paletteInput);
 
     // Tab stays trapped inside CommandPalette.
-    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-    window.dispatchEvent(tabEvent);
+    const tabEvent = dispatchTrustedKeyDown(window, {
+      key: 'Tab',
+      bubbles: true,
+      cancelable: true,
+    });
     expect(tabEvent.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(paletteInput);
 
     // First Escape closes only CommandPalette and keeps CommandCenter open with focus restored.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(useUiStore.getState().paletteOpen).toBe(false);
     expect(useUiStore.getState().commandCenterOpen).toBe(true);
     expect(document.activeElement).toBe(ccClose);
@@ -760,11 +773,11 @@ describe('cross-surface focus handoff and modal containment', () => {
 
     // Clicking inside CommandCenter must not collapse RailApp underneath.
     const dialog = screen.getByRole('dialog', { name: t('settings.title') });
-    fireEvent.pointerDown(dialog, { button: 0 });
+    dispatchTrustedPointerDown(dialog, { button: 0 });
     expect(mocks.updateSettings).not.toHaveBeenCalledWith({ ui: { railOpen: false } });
 
     // Escape closes CommandCenter and restores focus to the rail Settings button.
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(useUiStore.getState().commandCenterOpen).toBe(false);
     expect(document.activeElement).toBe(railSettingsBtn);
 
@@ -801,7 +814,7 @@ describe('cross-surface focus handoff and modal containment', () => {
     expect(useUiStore.getState().organizerOpen).toBe(false);
     expect(useUiStore.getState().commandCenterOpen).toBe(true);
 
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(useUiStore.getState().commandCenterOpen).toBe(false);
     expect(document.activeElement).toBe(launcher);
 
@@ -843,7 +856,7 @@ describe('cross-surface focus handoff and modal containment', () => {
     fireEvent.click(screen.getByRole('option', { name: t('palette.openOrganizer') }));
     expect(useUiStore.getState().paletteOpen).toBe(false);
     expect(useUiStore.getState().organizerOpen).toBe(true);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(useUiStore.getState().organizerOpen).toBe(false);
     expect(document.activeElement).toBe(priorBtn);
 
@@ -855,7 +868,7 @@ describe('cross-surface focus handoff and modal containment', () => {
     fireEvent.click(screen.getByRole('option', { name: t('sidebar.openBoard') }));
     expect(useUiStore.getState().paletteOpen).toBe(false);
     expect(useUiStore.getState().boardOpen).toBe(true);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(useUiStore.getState().boardOpen).toBe(false);
     expect(document.activeElement).toBe(priorBtn);
 
@@ -867,7 +880,7 @@ describe('cross-surface focus handoff and modal containment', () => {
     fireEvent.click(screen.getByRole('option', { name: t('settings.title') }));
     expect(useUiStore.getState().paletteOpen).toBe(false);
     expect(useUiStore.getState().commandCenterOpen).toBe(true);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(useUiStore.getState().commandCenterOpen).toBe(false);
     expect(document.activeElement).toBe(priorBtn);
 
@@ -880,7 +893,7 @@ describe('cross-surface focus handoff and modal containment', () => {
     fireEvent.click(screen.getByRole('option', { name: /Explain Topic/i }));
     expect(useUiStore.getState().paletteOpen).toBe(false);
     expect(screen.getByRole('dialog', { name: t('prompts.variablesTitle') })).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: t('prompts.variablesTitle') })).toBeNull();
     expect(document.activeElement).toBe(priorBtn);
 
@@ -912,7 +925,7 @@ describe('cross-surface focus handoff and modal containment', () => {
     fireEvent.click(screen.getByRole('button', { name: t('prompts.openLibrary') }));
 
     expect(useUiStore.getState().commandCenterOpen).toBe(true);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    dispatchTrustedKeyDown(window, { key: 'Escape' });
     expect(useUiStore.getState().commandCenterOpen).toBe(false);
     expect(document.activeElement).toBe(priorBtn);
 
