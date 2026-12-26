@@ -26,7 +26,3 @@ export const useDbStore = create<DbState>((set) => ({
 export function useSettings(): Settings {
   return useDbStore((state) => state.db.settings);
 }
-
-export function useFeatures() {
-  return useDbStore((state) => state.db.settings.features);
-}

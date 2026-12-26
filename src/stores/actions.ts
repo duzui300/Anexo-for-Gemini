@@ -1,6 +1,6 @@
 import { applyCommand, type DbCommand } from '@/data/commands';
 import { dispatchDbCommand } from '@/data/repository';
-import type { AnexoDb, DeepPartial, LocalFlags, Settings } from '@/data/schema';
+import type { AnexoDb, DeepPartial, Settings } from '@/data/schema';
 import { clearConversationCache } from '@/gemini/conversation-cache';
 import { useDbStore } from './db-store';
 
@@ -109,10 +109,6 @@ export async function dispatchAndCommit(command: DbCommand): Promise<AnexoDb> {
 
 export async function updateSettings(patch: DeepPartial<Settings>): Promise<void> {
   await dispatchAndCommit({ kind: 'settings/patch', patch });
-}
-
-export async function updateFlags(patch: Partial<LocalFlags>): Promise<void> {
-  await dispatchAndCommit({ kind: 'flags/patch', patch });
 }
 
 export async function resetData(): Promise<void> {

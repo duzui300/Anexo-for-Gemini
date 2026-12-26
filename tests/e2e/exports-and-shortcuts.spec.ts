@@ -150,7 +150,7 @@ test('exports annotated Markdown, HTML, and Print-to-PDF from sidebar, Quick Swi
   const sidebarPdf = await captureRunnerPrint(
     context,
     () => convMenu.getByRole('menuitem', { name: /Export PDF/ }).click(),
-    { screenshotPath: '/tmp/e2e-annotated-print-preview.png' },
+    { screenshotPath: test.info().outputPath('annotated-print-preview.png') },
   );
   expect(sidebarPdf.printCallCount).toBe(1);
   expect(sidebarPdf.title).toContain(EXPECTED_TITLE);

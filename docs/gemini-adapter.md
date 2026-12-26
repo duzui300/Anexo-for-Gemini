@@ -70,8 +70,10 @@ organizer or board re-enables its query. A cached empty page must not hide a new
 
 ## Export
 
-Markdown and HTML export use the same current-conversation detail. The row menu offers export only
-for the open conversation. Bulk ZIP export was removed because it would require navigating every
+Markdown, HTML, and print-to-PDF export use the same current-conversation detail (with an optional
+notes and bookmarks appendix) and route through the isolated extension-origin `export-runner.html`
+page. Export is offered only for the open conversation (from the sidebar row menu, right rail
+header, or Quick Switch). Bulk ZIP export was removed because it would require navigating every
 selected chat.
 
 ## Composer and context

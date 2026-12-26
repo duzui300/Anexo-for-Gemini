@@ -13,7 +13,7 @@ npm run build         # production build for the live smoke
 npm run test:live
 npm run mock:openai   # http://127.0.0.1:11435/v1
 npm run scan:forbidden
-npm run check         # typecheck + lint + unit tests + production build + forbidden-string scan
+npm run check         # format check + typecheck + lint + coverage + build + forbidden-string scan
 npm run format:check
 ```
 
@@ -62,6 +62,9 @@ hidden on empty `/app` routes. Query parameters control fixture variants:
 - `?ui=island`: renders Island UI markup (`declared-route-island-page`, `[data-testid="user-query"]`,
   `[data-testid="user-prompt-content"]`, `[data-testid="model-response"]`, code blocks, action bars,
   and a non-Quill `contenteditable="true"` composer).
+- `?testid=hyphen`: uses hyphenated `data-test-id` attributes instead of `data-testid` on Island UI
+  nodes.
+- `?clean=1`: starts the fixture with a clean default state without extra variant chrome.
 
 It deliberately does not model native rename, star, archive, delete, timestamps, or a live Gemini
 backend.
@@ -72,7 +75,7 @@ bookmarks and notes, current-conversation export, extension pages, and BYOK conf
 streaming through the mock OpenAI server.
 
 `scripts/mock-openai-server.mjs` provides SSE responses with `mock-ok`, `mock-optimizer`,
-`mock-followups`, `mock-401`, `mock-429`, `mock-slow`, and `mock-abort`.
+`mock-followups`, `mock-copilot`, `mock-401`, `mock-429`, `mock-slow`, and `mock-abort`.
 
 ## Live smoke
 

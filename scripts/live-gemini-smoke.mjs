@@ -528,10 +528,30 @@ try {
       .filter({ hasText: /Export Markdown/ })
       .first();
     if (await exportButton.isVisible().catch(() => false)) {
-      const [download] = await Promise.all([
-        page.waitForEvent('download', { timeout: 20_000 }),
-        exportButton.click(),
-      ]);
+      let onRunnerPage;
+      let runnerTimer;
+      const downloadPromise = new Promise((resolveDownload, rejectDownload) => {
+        runnerTimer = setTimeout(() => {
+          if (onRunnerPage) context.off('page', onRunnerPage);
+          rejectDownload(new Error('Timed out waiting for extension-origin export download'));
+        }, 20_000);
+        onRunnerPage = (runnerPage) => {
+          runnerPage.once('download', (dl) => {
+            clearTimeout(runnerTimer);
+            context.off('page', onRunnerPage);
+            resolveDownload(dl);
+          });
+        };
+        context.on('page', onRunnerPage);
+      });
+      try {
+        await exportButton.click();
+      } catch (error) {
+        clearTimeout(runnerTimer);
+        if (onRunnerPage) context.off('page', onRunnerPage);
+        throw error;
+      }
+      const download = await downloadPromise;
       const path = await download.path();
       const text = path ? await readFile(path, 'utf8') : '';
       check(text.includes('live test ok'), 'Markdown export contains the real prompt');

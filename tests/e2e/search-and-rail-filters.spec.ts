@@ -5,13 +5,13 @@ import {
   newGeminiPage,
   openRailTab,
   openSidebar,
+  seedConversationCache,
   type IsolatedExtensionContext,
 } from './helpers';
 import {
   buildRecencyBucketTimestamps,
   createSidebarFolder,
   deleteSidebarFolder,
-  seedConversationCacheWithActivity,
 } from './search-export-helpers';
 
 const NOTE_TEXT_CONV1 = 'QUARTZ_NOTE_TOKEN_77 remember stable ids';
@@ -159,7 +159,7 @@ test('searches local metadata across sidebar, Quick Switch, and Session Board wi
     await expect(card.locator('.ax-match-hint')).toHaveText(expectedBadge);
   }
 
-  await page.screenshot({ path: '/tmp/e2e-session-board-metadata-search.png' });
+  await page.screenshot({ path: test.info().outputPath('session-board-metadata-search.png') });
 
   await boardSearch.fill('');
   await expect(board.locator('.ax-board-card')).toHaveCount(3);
@@ -368,7 +368,7 @@ test('renders all five sidebar recency bucket headers from seeded conversation c
   const timestamps = buildRecencyBucketTimestamps(now);
 
   await clearConversationCache(context);
-  await seedConversationCacheWithActivity(context, {
+  await seedConversationCache(context, {
     'bucket-today': {
       id: 'bucket-today',
       title: 'Today architecture sync',
@@ -441,7 +441,7 @@ test('renders all five sidebar recency bucket headers from seeded conversation c
     await expect(group.locator('.ax-conv-row__link').first()).toContainText(chatTitle);
   }
 
-  await page.screenshot({ path: '/tmp/e2e-sidebar-recency-buckets.png' });
+  await page.screenshot({ path: test.info().outputPath('sidebar-recency-buckets.png') });
 
   await clearConversationCache(context);
   await page.close();

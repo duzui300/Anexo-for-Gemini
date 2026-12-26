@@ -1,16 +1,11 @@
 export const en = {
   'app.name': 'Anexo for Gemini',
-  'app.tagline': 'Local-first Gemini companion',
 
   'common.close': 'Close',
   'common.cancel': 'Cancel',
   'common.save': 'Save',
   'common.delete': 'Delete',
   'common.confirm': 'Confirm',
-  'common.reload': 'Reload Gemini',
-  'common.reloadHint': 'Reload Gemini to apply this change.',
-  'common.comingSoon': 'Coming soon',
-  'common.phase2': 'Phase 2',
   'common.localOnly': 'Stored on this device only.',
 
   'sidebar.title': 'Anexo for Gemini',
@@ -46,7 +41,6 @@ export const en = {
   'sidebar.subfolderIn': 'Subfolder in “{name}”',
   'sidebar.rename': 'Rename',
   'sidebar.deleteFolder': 'Delete folder',
-  'sidebar.deleteFolderConfirm': 'Delete “{name}”? Its conversations move to Unfiled.',
   'sidebar.changeColor': 'Change color',
   'sidebar.addSubfolder': 'Add subfolder',
   'sidebar.moveUp': 'Move up',
@@ -59,7 +53,6 @@ export const en = {
   'sidebar.noConversations': 'No conversations yet.',
   'sidebar.noFolderConversations': 'This folder is empty. Move a conversation here from its menu.',
   'sidebar.loading': 'Loading conversations…',
-  'sidebar.loadMore': 'Load more',
   'sidebar.retry': 'Retry',
   'sidebar.signIn': 'Sign in to Gemini to load your history.',
   'sidebar.rateLimited': 'Gemini is rate limiting requests. Try again shortly.',
@@ -70,7 +63,6 @@ export const en = {
   'sidebar.copied': 'Copied',
   'sidebar.more': 'More actions',
   'sidebar.searchResults': 'Results for “{query}”',
-  'sidebar.countTotal': '{count} chats',
   'sidebar.dropToRoot': 'Drop to move to the top level',
   'sidebar.dropHint': 'Drag a folder onto another to nest it',
   'sidebar.select': 'Select',
@@ -122,8 +114,6 @@ export const en = {
   'rail.viewPrompts': 'Prompts',
   'rail.noPrompts': 'This chat has no text prompts',
   'rail.code': 'Code',
-  'rail.navigate': 'navigate',
-  'rail.jump': 'jump',
   'rail.minimapEmpty': 'Open a chat to use the minimap.',
   'rail.minimapHint': 'No messages match these filters.',
   'rail.minimapLoading': 'Loading messages…',
@@ -150,8 +140,6 @@ export const en = {
   'rail.notesEmpty': 'No notes yet. Add one above.',
   'rail.notesAllEmpty': 'No notes yet.',
   'rail.notesPlaceholder': 'New note…',
-  'rail.sideChatEmpty': 'Ask side questions without polluting your main chat.',
-  'rail.sideChatPhase': 'Side Chat uses your own AI provider.',
   'rail.footer': 'Anexo',
   'rail.export': 'Export chat',
 
@@ -238,16 +226,12 @@ export const en = {
   'settings.exportData': 'Export data',
   'settings.importData': 'Import data',
   'settings.resetData': 'Clear all data',
-  'settings.resetConfirm': 'Delete all Anexo folders, bookmarks, notes and prompts?',
   'settings.storage': 'Storage',
-  'settings.storageDesc': 'Local data usage.',
   'settings.ai': 'AI provider',
   'settings.aiDesc': 'Bring your own OpenAI-compatible endpoint. Configure it in the options page.',
   'settings.openOptions': 'Open AI settings',
   'settings.aiReady': 'Configured',
   'settings.aiNotConfigured': 'Not configured',
-  'settings.libraryTitle': 'Prompt library',
-  'settings.libraryDesc': 'Local prompts, the // palette, and JSON import/export.',
 
   'prompts.title': 'Prompt library',
   'prompts.new': 'New prompt',
@@ -296,7 +280,6 @@ export const en = {
   'settings.aboutBody':
     'A local-first companion for Gemini. Open source under the MIT license. Not affiliated with Google.',
   'settings.version': 'Version',
-  'settings.source': 'Source code',
   'settings.privacyTitle': 'Privacy',
   'settings.privacyBody':
     'No account, no telemetry, no Anexo server. Your data stays in this browser profile.',
@@ -334,7 +317,6 @@ export const en = {
   'welcome.next': 'Next',
   'welcome.finish': 'Start using Anexo for Gemini',
   'welcome.skip': 'Skip guide',
-  'welcome.openChat': 'Open Gemini',
   'welcome.openAi': 'Open AI settings',
   'welcome.step': '{current} of {total}',
   'welcome.featureFolders': 'Nested folders and bulk actions',
@@ -383,7 +365,6 @@ export const en = {
   'options.save': 'Save',
   'options.saved': 'Saved',
   'options.test': 'Test connection',
-  'options.phase2': 'Phase 2',
   'options.dataTitle': 'Data',
   'options.dataDesc':
     'Everything is stored locally with chrome.storage. Export a backup before clearing data.',
@@ -398,7 +379,6 @@ export const en = {
   'options.presetLmstudio': 'LM Studio',
   'options.presetCustom': 'Custom',
 
-  'settings.diagnostics': 'Diagnostics',
   'settings.adapterTitle': 'Gemini adapter',
   'settings.adapterDesc':
     'Reads the Gemini page as it renders in this tab. It cannot rename, star, archive or delete conversations, and export only covers the conversation currently open. This is an unofficial interface and may break when Gemini changes.',

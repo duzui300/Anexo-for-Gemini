@@ -11,7 +11,6 @@ text for each package is distributed in `node_modules/<package>/LICENSE` after `
 | `zustand`               | MIT                   |
 | `@tanstack/react-query` | MIT                   |
 | `zod`                   | MIT                   |
-| `@floating-ui/dom`      | MIT                   |
 | `lucide-react`          | ISC                   |
 | `marked`                | MIT                   |
 | `dompurify`             | MPL-2.0 OR Apache-2.0 |
