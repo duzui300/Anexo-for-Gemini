@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { applyCommand, type DbCommand } from '@/data/commands';
 import { createDefaultDb } from '@/data/defaults';
 import type { ConversationDetail } from '@/types/conversation';
@@ -295,7 +295,9 @@ describe('NotesPanel', () => {
         { id: 'm1', role: 'user', text: 'First user prompt', hasCode: false, createTime: null },
       ],
     };
-    seedNotes(true, false);
+    act(() => {
+      seedNotes(true, false);
+    });
     rerender(<NotesPanel />);
 
     fireEvent.click(screen.getByRole('button', { name: t('rail.currentChat') }));
@@ -474,7 +476,9 @@ describe('NotesPanel', () => {
     // When there is no note target (no active conversation), deleting the last visible note falls back to filter input
     mocks.conversationId = null;
     mocks.detail = null;
-    seedNotes(false, true);
+    act(() => {
+      seedNotes(false, true);
+    });
     rerender(<NotesPanel />);
     fireEvent.click(screen.getByRole('button', { name: t('rail.all') }));
     const crossChatDeleteBtn = screen.getByRole('button', { name: t('common.delete') });

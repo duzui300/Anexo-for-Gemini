@@ -497,7 +497,7 @@ describe('organizer drawer and stacked overlay integration', () => {
     host.remove();
   });
 
-  it('traps Tab in CommandPalette and closes only CommandPalette on Escape when stacked over CommandCenter', () => {
+  it('traps Tab in CommandPalette and closes only CommandPalette on Escape when stacked over CommandCenter', async () => {
     function Harness() {
       const commandCenterOpen = useUiStore((state) => state.commandCenterOpen);
       const closeCommandCenter = useUiStore((state) => state.closeCommandCenter);
@@ -512,6 +512,9 @@ describe('organizer drawer and stacked overlay integration', () => {
 
     useUiStore.setState({ commandCenterOpen: true, paletteOpen: false });
     renderWithQuery(<Harness />);
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     const ccClose = screen.getByRole('button', { name: t('common.close') });
     expect(document.activeElement).toBe(ccClose);
@@ -600,7 +603,7 @@ describe('composer handoff and hidden input / option exclusion', () => {
     composer.remove();
   });
 
-  it('skips prior focus restoration when PromptPalette transitions to CommandCenter', () => {
+  it('skips prior focus restoration when PromptPalette transitions to CommandCenter', async () => {
     const priorBtn = document.createElement('button');
     priorBtn.textContent = 'Prior';
     document.body.appendChild(priorBtn);
@@ -625,6 +628,9 @@ describe('composer handoff and hidden input / option exclusion', () => {
 
     const openLibraryBtn = screen.getByRole('button', { name: t('prompts.openLibrary') });
     fireEvent.click(openLibraryBtn);
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     expect(useUiStore.getState().promptPaletteOpen).toBe(false);
     expect(useUiStore.getState().commandCenterOpen).toBe(true);
@@ -634,9 +640,12 @@ describe('composer handoff and hidden input / option exclusion', () => {
     priorBtn.remove();
   });
 
-  it('excludes hidden file inputs from focusable controls in CommandCenter and PromptLibrary', () => {
+  it('excludes hidden file inputs from focusable controls in CommandCenter and PromptLibrary', async () => {
     useUiStore.setState({ commandCenterOpen: true, commandCenterSection: 'general' });
     const { rerender } = renderWithQuery(<CommandCenter onClose={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     const generalDialog = screen.getByRole('dialog');
     const generalFocusables = getFocusableElements(generalDialog);
@@ -646,7 +655,9 @@ describe('composer handoff and hidden input / option exclusion', () => {
       ),
     ).toBe(false);
 
-    useUiStore.setState({ commandCenterOpen: true, commandCenterSection: 'library' });
+    act(() => {
+      useUiStore.setState({ commandCenterOpen: true, commandCenterSection: 'library' });
+    });
     rerender(
       <QueryClientProvider client={new QueryClient()}>
         <CommandCenter onClose={vi.fn()} />

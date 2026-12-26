@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CommandPalette } from '@/app/overlay/CommandPalette';
@@ -230,7 +230,7 @@ describe('variable fill modal across all insertion surfaces', () => {
     expect(getComposerText()).toBe('Please summarize this cleanly.');
   });
 
-  it('cancels on Escape without modifying the composer when stacked over CommandCenter', () => {
+  it('cancels on Escape without modifying the composer when stacked over CommandCenter', async () => {
     renderComposer('keep this draft');
     useUiStore.setState({ commandCenterOpen: true, commandCenterSection: 'library' });
 
@@ -240,6 +240,9 @@ describe('variable fill modal across all insertion surfaces', () => {
         <PromptVariableModal />
       </>,
     );
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     const insertButtons = screen.getAllByRole('button', { name: 'Insert' });
     fireEvent.click(insertButtons[0]!);

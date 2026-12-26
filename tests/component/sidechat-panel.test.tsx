@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createDefaultDb } from '@/data/defaults';
 import type { PageContextMessage } from '@/gemini/context';
 
@@ -126,6 +126,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   useSideChatStore.setState({ conversationId: null, messages: [] });
   vi.clearAllMocks();
 });
